@@ -44,6 +44,29 @@ const renderLedgerDescription = (value) => {
   ).replace(/\r?\n/g, "<br />")}</p></section>`;
 };
 
+const renderPaymentDetails = (rows = [], total = "") => {
+  if (!Array.isArray(rows) || rows.length === 0) return "";
+
+  return `<section class="section">
+    <h3>Payment Details</h3>
+    <table>
+      <thead><tr><th>Payment Account</th><th>Method</th><th class="right">Amount</th></tr></thead>
+      <tbody>
+        ${rows
+          .map(
+            (row) => `<tr><td>${escapeHtml(row.account || "-")}</td><td>${escapeHtml(
+              row.method || "-",
+            )}</td><td class="right amount-cell">${escapeHtml(row.amount || "-")}</td></tr>`,
+          )
+          .join("")}
+        <tr><td colspan="2"><strong>Total Received</strong></td><td class="right amount-cell"><strong>${escapeHtml(
+          total,
+        )}</strong></td></tr>
+      </tbody>
+    </table>
+  </section>`;
+};
+
 const renderTravelInvoiceHtml = (data, options = {}) => `
 <!doctype html>
 <html>
@@ -230,6 +253,8 @@ const renderTravelInvoiceHtml = (data, options = {}) => `
       </section>
 
       ${renderLedgerDescription(data.ledgerDescription)}
+
+      ${renderPaymentDetails(data.paymentDetails, data.totals.received)}
 
       <section class="totals">
         <div class="total-line"><span>Original Service Amount</span><strong>${escapeHtml(data.totals.serviceSale)}</strong></div>

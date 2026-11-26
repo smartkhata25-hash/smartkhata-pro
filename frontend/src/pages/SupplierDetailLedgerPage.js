@@ -12,6 +12,8 @@ import { fetchTravelVendors } from '../services/travelMasterService';
 import { t, getCurrentLanguage } from '../i18n/i18n';
 import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
 import WhatsAppShareModal from '../components/WhatsAppShareModal';
+import CompactDateInput from '../components/CompactDateInput';
+import LedgerSummaryFooter from '../components/LedgerSummaryFooter';
 import { FaWhatsapp } from 'react-icons/fa';
 import usePageMemory from '../hooks/usePageMemory';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
@@ -530,31 +532,9 @@ export default function SupplierDetailLedgerPage() {
             )}
           </div>
 
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            style={{
-              height: 36,
-              borderRadius: 8,
-              border: '1px solid #fca5a5',
-              padding: '0 10px',
-              background: '#ffffff',
-            }}
-          />
+          <CompactDateInput value={startDate} onChange={setStartDate} label={t('date.from')} variant="from" max={endDate || undefined} />
 
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            style={{
-              height: 36,
-              borderRadius: 8,
-              border: '1px solid #fca5a5',
-              padding: '0 10px',
-              background: '#ffffff',
-            }}
-          />
+          <CompactDateInput value={endDate} onChange={setEndDate} label={t('date.to')} variant="to" min={startDate || undefined} />
 
           <button
             className="btn btn-primary"
@@ -872,6 +852,13 @@ export default function SupplierDetailLedgerPage() {
             ))}
           </div>
         </div>
+      )}
+      {blocks.length > 0 && (
+        <LedgerSummaryFooter
+          moneyIn={summaryMoneyIn}
+          moneyOut={summaryMoneyOut}
+          closing={summary.closing}
+        />
       )}
       <WhatsAppShareModal
         open={showShareModal}

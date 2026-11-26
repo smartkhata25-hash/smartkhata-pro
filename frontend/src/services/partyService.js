@@ -339,22 +339,6 @@ export const confirmMergeParties = async (mergeData, token = null) => {
   return res.data;
 };
 
-export const convertPartyToCustomer = async (id, token = null) => {
-  const res = await axios.post(`${API_URL}/${id}/convert-to-customer`, {}, getAuthHeaders(token));
-
-  clearPartyCaches();
-
-  return res.data;
-};
-
-export const convertPartyToSupplier = async (id, token = null) => {
-  const res = await axios.post(`${API_URL}/${id}/convert-to-supplier`, {}, getAuthHeaders(token));
-
-  clearPartyCaches();
-
-  return res.data;
-};
-
 export const searchPartiesLocal = (parties = [], search = '', allowedRoles = []) => {
   const q = String(search || '')
     .toLowerCase()
@@ -398,9 +382,6 @@ const partyService = {
   deleteParty,
   restoreParty,
   confirmMergeParties,
-
-  convertPartyToCustomer,
-  convertPartyToSupplier,
 
   clearPartyCaches,
   searchPartiesLocal,

@@ -4,6 +4,7 @@ import { getCashSummary, getAccountTransactions, getAccounts } from '../services
 import AccountTransactionTable from '../components/AccountTransactionTable';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
+import { attachAccountRunningBalances } from '../utils/accountRunningBalance';
 
 const AccountDetailPage = () => {
   const location = useLocation();
@@ -99,15 +100,17 @@ const AccountDetailPage = () => {
     (account, txns = []) => {
       const activityBalance = calculateBalanceFromTxns(txns);
 
+      const scopedBalance = getSafeBalance(account);
+      const actualBalance = Number.isFinite(Number(account.actualBalance)) ? Number(account.actualBalance) : scopedBalance;
+
       if (!isTravelScoped && !isInstallmentsScoped) {
         return {
           ...account,
-          balance: activityBalance,
+          actualBalance,
+          accountActivityBalance: activityBalance,
+          balance: scopedBalance,
         };
       }
-
-      const scopedBalance = getSafeBalance(account);
-      const actualBalance = Number.isFinite(Number(account.actualBalance)) ? Number(account.actualBalance) : scopedBalance;
 
       if (isInstallmentsScoped) {
         return {
@@ -239,7 +242,12 @@ const AccountDetailPage = () => {
           setAccounts(selectableAccounts);
           setSelectedAccount(selected);
           setTransactions(
-            selected?.isCombined ? allTxns : txnCacheRef.current[getTxnCacheKey(selected?._id)] || []
+            selected?.isCombined
+              ? attachAccountRunningBalances(allTxns, {
+                  closingBalance: selected.balance,
+                  normalBalance: 'debit',
+                })
+              : txnCacheRef.current[getTxnCacheKey(selected?._id)] || []
           );
           return;
         }
@@ -379,7 +387,12 @@ const AccountDetailPage = () => {
             setTransactions(txnCacheRef.current[getTxnCacheKey(selectedFromQuery._id)] || []);
           } else {
             setSelectedAccount(combinedWithBalance);
-            setTransactions(allTxns);
+            setTransactions(
+              attachAccountRunningBalances(allTxns, {
+                closingBalance: combinedWithBalance.balance,
+                normalBalance: 'debit',
+              })
+            );
           }
         }
       } catch (err) {
@@ -426,12 +439,17 @@ const AccountDetailPage = () => {
         allTxns.push(...cached);
       }
 
-      allTxns.sort((a, b) => new Date(a.date) - new Date(b.date));
-      setTransactions(allTxns);
+      const combinedBalance = getSafeBalance(acc);
+      setTransactions(
+        attachAccountRunningBalances(allTxns, {
+          closingBalance: combinedBalance,
+          normalBalance: 'debit',
+        })
+      );
 
       setSelectedAccount({
         ...acc,
-        balance: (isTravelScoped || isInstallmentsScoped) ? getSafeBalance(acc) : calculateBalanceFromTxns(allTxns),
+        balance: combinedBalance,
          actualBalance: Number.isFinite(Number(acc.actualBalance)) ? Number(acc.actualBalance) : getSafeBalance(acc),
         travelActivityBalance: calculateBalanceFromTxns(allTxns),
       });
@@ -441,7 +459,7 @@ const AccountDetailPage = () => {
   };
 
   return (
-    <div className="p-3 md:p-5">
+    <div className="min-h-0 p-3 md:flex md:h-full md:flex-1 md:flex-col md:overflow-hidden md:p-3 print:block print:h-auto print:overflow-visible">
       {selectedAccount ? (
         <AccountTransactionTable
           transactions={transactions}

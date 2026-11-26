@@ -96,7 +96,6 @@ const PERMISSIONS = {
     DELETE: "parties.delete",
     RESTORE: "parties.restore",
     MERGE: "parties.merge",
-    CONVERT: "parties.convert",
     VIEW_LEDGER: "parties.view_ledger",
   },
 

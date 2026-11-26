@@ -5,6 +5,8 @@ import ProfitSummaryModal from '../components/profit/ProfitSummaryModal';
 import { t } from '../i18n/i18n';
 import PermissionGuard from '../components/PermissionGuard';
 import { hasPermission } from '../utils/permissionHelper';
+import { getAccounts, getCashSummary } from '../services/accountService';
+import { getTradingDashboardAccountBalances } from '../utils/tradingDashboardAccountBalances';
 
 const getCardsSessionKey = () => {
   const userId = localStorage.getItem('userId') || 'default';
@@ -30,6 +32,11 @@ const DashboardPage = () => {
 
   const [showProfitModal, setShowProfitModal] = useState(false);
   const [profitData, setProfitData] = useState(null);
+  const [currentAccountBalances, setCurrentAccountBalances] = useState({
+    totalCash: null,
+    totalBank: null,
+  });
+  const [accountBalancesLoading, setAccountBalancesLoading] = useState(false);
 
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
 
@@ -45,7 +52,25 @@ const DashboardPage = () => {
     netProfit: 0,
   };
 
-  const summaryLoading = Boolean(dashboardSummaryLoading);
+  const summaryLoading = Boolean(dashboardSummaryLoading || accountBalancesLoading);
+
+  const loadCurrentAccountBalances = useCallback(async ({ forceRefresh = false } = {}) => {
+    try {
+      setAccountBalancesLoading(true);
+      const [cashSummary, accounts] = await Promise.all([
+        getCashSummary({ moduleScope: 'trading' }),
+        getAccounts({ moduleScope: 'trading', forceRefresh }),
+      ]);
+      const balances = getTradingDashboardAccountBalances(cashSummary, accounts);
+      setCurrentAccountBalances(balances);
+      return balances;
+    } catch (error) {
+      console.error('Trading dashboard account balances fetch failed:', error);
+      return null;
+    } finally {
+      setAccountBalancesLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -133,6 +158,20 @@ const DashboardPage = () => {
     loadSummary();
   }, [canViewSummaryCards, showCards, loadSummary]);
 
+  useEffect(() => {
+    if (!canViewSummaryCards || !showCards) return;
+    loadCurrentAccountBalances();
+  }, [canViewSummaryCards, loadCurrentAccountBalances, showCards]);
+
+  const refreshCards = useCallback(
+    () =>
+      Promise.all([
+        loadSummary({ forceRefresh: true }),
+        loadCurrentAccountBalances({ forceRefresh: true }),
+      ]),
+    [loadCurrentAccountBalances, loadSummary]
+  );
+
   const handleToggleCards = () => {
     setShowCards((previous) => !previous);
   };
@@ -149,11 +188,7 @@ const DashboardPage = () => {
             {showCards && (
               <button
                 type="button"
-                onClick={() =>
-                  loadSummary({
-                    forceRefresh: true,
-                  })
-                }
+                onClick={refreshCards}
                 disabled={summaryLoading}
                 className="text-xs md:text-sm px-3 rounded-full
 bg-white/80 backdrop-blur-md border border-gray-300
@@ -257,14 +292,14 @@ font-medium h-[36px]"
 
           <DashboardCard
             title={t('handCash')}
-            value={summary.totalCash}
+            value={currentAccountBalances.totalCash ?? 0}
             accent="bg-green-500"
             onClick={() => navigate('/accounts/cash')}
           />
 
           <DashboardCard
             title={t('bankAccounts')}
-            value={summary.totalBank}
+            value={currentAccountBalances.totalBank ?? 0}
             accent="bg-indigo-500"
             onClick={() => navigate('/accounts/bank')}
           />

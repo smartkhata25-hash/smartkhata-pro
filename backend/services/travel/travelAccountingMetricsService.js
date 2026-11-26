@@ -66,6 +66,7 @@ const TRAVEL_PARTY_BALANCE_ORIGINS = Object.freeze([
   TRAVEL_PARTY_OPENING_ORIGIN,
   TRAVEL_CUSTOMER_OPENING_ORIGIN,
   TRAVEL_VENDOR_OPENING_ORIGIN,
+  ...TRAVEL_BUSINESS_VALUE_ACCOUNT_ORIGINS,
 ]);
 
 const CASH_ACCOUNT_CATEGORIES = Object.freeze(["cash"]);
@@ -198,6 +199,11 @@ const getTravelEffectiveJournalFilter = () => ({
   isReversed: { $ne: true },
   isReversal: { $ne: true },
   sourceType: { $ne: "reversal" },
+});
+
+const getTravelPartyEffectiveJournalFilter = () => ({
+  ...getTravelPartyJournalFilter(),
+  ...getTravelEffectiveJournalFilter(),
 });
 
 const getTravelProfitJournalFilter = () => ({
@@ -351,7 +357,7 @@ const getTravelPartyBalanceMap = async (
   const rows = await aggregateAccountLines({
     userId,
     accountIds,
-    journalFilter: getTravelPartyJournalFilter(),
+    journalFilter: getTravelPartyEffectiveJournalFilter(),
     session: options.session || null,
   });
 
@@ -1237,6 +1243,7 @@ module.exports = {
   TRAVEL_EXPENSE_ORIGINS,
   TRAVEL_CUSTOMER_OPENING_ORIGIN,
   TRAVEL_VENDOR_OPENING_ORIGIN,
+  TRAVEL_PARTY_BALANCE_ORIGINS,
 
   getTravelCustomerBalanceMap,
   getTravelCustomerBalanceTotals,
@@ -1248,6 +1255,7 @@ module.exports = {
 
   getTravelVendorBalanceMap,
   getTravelPartyBalanceMap,
+  getTravelPartyEffectiveJournalFilter,
   getTravelPartyJournalFilter,
   getTravelVendorBalanceTotals,
   getNonTravelVendorJournalFilter,

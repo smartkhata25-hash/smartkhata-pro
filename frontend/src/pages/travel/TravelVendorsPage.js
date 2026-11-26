@@ -428,6 +428,17 @@ setPageError(t('travel.alerts.permissionDenied'));
     [canManage]
   );
 
+  useEffect(() => {
+    const editId = searchParams.get('editId');
+    if (!editId || loading || detailsOpen) return;
+    const vendor = vendors.find((row) => String(row._id) === String(editId));
+    if (!vendor) return;
+    openDetails(vendor);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('editId');
+    setSearchParams(nextParams, { replace: true });
+  }, [detailsOpen, loading, openDetails, searchParams, setSearchParams, vendors]);
+
   const openQuickAdd = useCallback(
     (draftName = '') => {
       if (!canManage) {

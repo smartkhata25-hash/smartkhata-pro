@@ -1,15 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FaEraser, FaFilePdf, FaHistory, FaMoneyBillWave, FaPrint, FaSave, FaTimes, FaUserTie } from 'react-icons/fa';
 
 import { t } from '../../i18n/i18n';
 import {
   createTravelVendorPayment,
+  fetchTravelVendorPayment,
   fetchTravelParties,
   fetchTravelPaymentAccounts,
   fetchTravelVendors,
   getTravelVendorPaymentPdfUrl,
   getTravelVendorPaymentPrintUrl,
+  updateTravelVendorPayment,
 } from '../../services/travelMasterService';
 import { getLocalDateInputValue, getLocalTimeInputValue } from '../../utils/localDateTime';
 import { downloadBackendPdf, openBackendPrintWindow } from '../../utils/backendPrintDocument';
@@ -191,6 +193,7 @@ const BalanceBox = ({ balance }) => {
 const TravelVendorPaymentPage = ({ modeActions = null }) => {
   const { showSuccess, showWarning } = useTravelModal();
   const navigate = useNavigate();
+  const { id: routePaymentId = '' } = useParams();
   const [searchParams] = useSearchParams();
 
   const [formState, setFormState] = useState(createInitialForm);
@@ -204,10 +207,12 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
   const [savedReceipt, setSavedReceipt] = useState(null);
 
   const [formError, setFormError] = useState('');
+  const loadedPaymentIdRef = useRef('');
 
   const queryVendorId = searchParams.get('vendorId') || '';
   const queryVendorType = searchParams.get('vendorType') === 'party' ? 'party' : 'vendor';
   const queryVendorPartyId = searchParams.get('vendorPartyId') || '';
+  const paymentId = routePaymentId || searchParams.get('paymentId') || '';
 
   const getDefaultAccountId = useCallback(
     () =>
@@ -220,10 +225,10 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
   const resetCreateForm = useCallback(() => {
     setFormState({ ...createInitialForm(), accountId: getDefaultAccountId() });
     setFormError('');
-    if (queryVendorId || queryVendorPartyId) {
+    if (queryVendorId || queryVendorPartyId || paymentId) {
       navigate(modeActions ? '/travel/payments?mode=vendor' : '/travel/vendor-payments/new', { replace: true });
     }
-  }, [getDefaultAccountId, modeActions, navigate, queryVendorId, queryVendorPartyId]);
+  }, [getDefaultAccountId, modeActions, navigate, paymentId, queryVendorId, queryVendorPartyId]);
 
   const vendorOptions = useMemo(
     () => [
@@ -324,6 +329,53 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
     }));
   }, [queryVendorId, queryVendorPartyId, queryVendorType]);
 
+  useEffect(() => {
+    if (!paymentId || loading || paymentAccounts.length === 0 || loadedPaymentIdRef.current === paymentId) return;
+
+    let active = true;
+    loadedPaymentIdRef.current = paymentId;
+    const loadPayment = async () => {
+      try {
+        setLoading(true);
+        setFormError('');
+        const payment = await fetchTravelVendorPayment(paymentId);
+        if (!active) return;
+        const partyId = getRecordId(payment?.partyId);
+        const vendorId = getRecordId(payment?.supplier);
+        setFormState({
+          vendorType: partyId ? 'party' : 'vendor',
+          vendorId: partyId ? '' : vendorId,
+          vendorPartyId: partyId,
+          amount: String(payment?.amount ?? ''),
+          accountId: getRecordId(payment?.account),
+          paymentType: payment?.paymentType || 'cash',
+          date: String(payment?.date || '').slice(0, 10),
+          time: payment?.time || '',
+          adjustmentType: payment?.adjustmentType || 'none',
+          adjustmentAmount: payment?.adjustmentAmount
+            ? String(payment.adjustmentAmount)
+            : '',
+          notes: payment?.notes || payment?.description || '',
+        });
+        setSavedReceipt({
+          id: getRecordId(payment?.journalEntryId),
+          number: payment?.billNo || payment?._id,
+        });
+      } catch (error) {
+        if (active) {
+          loadedPaymentIdRef.current = '';
+          setFormError(getTravelErrorMessage(error, t('travel.payments.loadFailed')));
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadPayment();
+    return () => {
+      active = false;
+    };
+  }, [loading, paymentAccounts.length, paymentId]);
+
   const updateVendorCounterparty = (value, record) => {
     const selection = getCounterpartySelection(value, record, 'vendor');
 
@@ -413,10 +465,10 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
       setSaving(true);
       setFormError('');
 
-      const saved = await createTravelVendorPayment({
-        ...formState,
-        amount: numericAmount,
-      });
+      const payload = { ...formState, amount: numericAmount };
+      const saved = paymentId
+        ? await updateTravelVendorPayment(paymentId, payload)
+        : await createTravelVendorPayment(payload);
 
       setSavedReceipt({
         id: getRecordId(saved.journalEntryId),
@@ -461,7 +513,11 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
         );
       }
 
-      resetCreateForm();
+      if (paymentId) {
+        navigate('/travel/payments/vendors');
+      } else {
+        resetCreateForm();
+      }
     } catch (error) {
       console.error('Travel vendor payment failed:', error);
 

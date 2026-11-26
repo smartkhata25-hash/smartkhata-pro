@@ -21,6 +21,36 @@ const recalculateUniqueAccounts = async (lines = []) => {
   );
 };
 
+const buildPaymentLines = ({
+  sourceType,
+  accountId,
+  counterPartyAccountId,
+  amount,
+  paymentType,
+}) => {
+  const paymentAccount = new mongoose.Types.ObjectId(accountId);
+  const counterpartyAccount = new mongoose.Types.ObjectId(counterPartyAccountId);
+  const line = (account, type) => ({
+    account,
+    type,
+    amount,
+    paymentType: paymentType || "cash",
+  });
+
+  switch (sourceType) {
+    case "receive_payment":
+      return [line(paymentAccount, "debit"), line(counterpartyAccount, "credit")];
+    case "pay_bill":
+    case "purchase_payment":
+    case "refund_payment":
+      return [line(counterpartyAccount, "debit"), line(paymentAccount, "credit")];
+    case "purchase_return_payment":
+      return [line(paymentAccount, "debit"), line(counterpartyAccount, "credit")];
+    default:
+      throw new Error(`Unsupported payment sourceType: ${sourceType}`);
+  }
+};
+
 const createPaymentEntry = async ({
   userId,
   referenceId,
@@ -36,6 +66,9 @@ const createPaymentEntry = async ({
   customerId = null,
   supplierId = null,
   partyId = null,
+  paymentComponentId = null,
+  invoiceId = null,
+  invoiceModel = null,
   entryDate = new Date(),
   entryTime = getCurrentBusinessTimeInput(),
   session = null,
@@ -57,81 +90,13 @@ const createPaymentEntry = async ({
     throw new Error("Invalid payment amount");
   }
 
-  let lines = [];
-
-  switch (sourceType) {
-    case "receive_payment":
-      lines = [
-        {
-          account: new mongoose.Types.ObjectId(accountId),
-          type: "debit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-        {
-          account: new mongoose.Types.ObjectId(counterPartyAccountId),
-          type: "credit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-      ];
-      break;
-
-    case "pay_bill":
-    case "purchase_payment":
-      lines = [
-        {
-          account: new mongoose.Types.ObjectId(counterPartyAccountId),
-          type: "debit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-        {
-          account: new mongoose.Types.ObjectId(accountId),
-          type: "credit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-      ];
-      break;
-
-    case "refund_payment":
-      lines = [
-        {
-          account: new mongoose.Types.ObjectId(counterPartyAccountId),
-          type: "debit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-        {
-          account: new mongoose.Types.ObjectId(accountId),
-          type: "credit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-      ];
-      break;
-
-    case "purchase_return_payment":
-      lines = [
-        {
-          account: new mongoose.Types.ObjectId(accountId),
-          type: "debit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-        {
-          account: new mongoose.Types.ObjectId(counterPartyAccountId),
-          type: "credit",
-          amount,
-          paymentType: paymentType || "cash",
-        },
-      ];
-      break;
-
-    default:
-      throw new Error(`Unsupported payment sourceType: ${sourceType}`);
-  }
+  const lines = buildPaymentLines({
+    sourceType,
+    accountId,
+    counterPartyAccountId,
+    amount,
+    paymentType,
+  });
 
   const journal = new JournalEntry({
     date: parseBusinessDateTime(entryDate || new Date(), entryTime, {
@@ -143,6 +108,9 @@ const createPaymentEntry = async ({
     originModule,
     moduleScope,
     referenceId,
+    paymentComponentId: paymentComponentId || null,
+    invoiceId: invoiceId || null,
+    invoiceModel: invoiceModel || null,
     billNo,
     createdBy: userId,
     description,
@@ -421,6 +389,7 @@ const createReceivePaymentDiscountEntry = async ({
 };
 
 module.exports = {
+  buildPaymentLines,
   createPaymentEntry,
   createDiscountEntry,
   createReceivePaymentDiscountEntry,

@@ -449,6 +449,49 @@ const getVendorKey = (source = {}) => {
   return id ? `${isParty ? "party" : "vendor"}:${String(id)}` : "";
 };
 
+const normalizePaymentComponentId = (value, seenIds) => {
+  const supplied = cleanString(value);
+  const componentId = supplied || new mongoose.Types.ObjectId().toString();
+
+  if (componentId.length > 100 || seenIds.has(componentId)) {
+    throw createHttpError(400, "Invalid or duplicate payment component identity");
+  }
+  seenIds.add(componentId);
+  return componentId;
+};
+
+const normalizeCustomerPayments = (value) => {
+  const rows = parseJsonField(value, []);
+  if (!Array.isArray(rows)) {
+    throw createHttpError(400, "Invalid customer payments");
+  }
+
+  const seenIds = new Set();
+  return rows.map((row = {}) => {
+    const receivedAmount = moneyNumber(row.receivedAmount ?? row.amount);
+    const normalized = {
+      componentId: normalizePaymentComponentId(row.componentId, seenIds),
+      receivedAmount,
+      paymentType: "credit",
+      accountId: null,
+      journalEntryId: null,
+    };
+
+    if (receivedAmount > 0) {
+      normalized.paymentType = normalizePaymentType(row.paymentType);
+      normalized.accountId =
+        ensureObjectIdString(row.accountId, "customer payment account") || null;
+      if (!normalized.accountId) {
+        throw createHttpError(
+          400,
+          "Customer payment account is required when received amount is greater than zero",
+        );
+      }
+    }
+    return normalized;
+  });
+};
+
 const normalizeVendorPayments = (value) => {
   const rows = parseJsonField(value, []);
 
@@ -456,28 +499,25 @@ const normalizeVendorPayments = (value) => {
     throw createHttpError(400, "Invalid vendor payments");
   }
 
-  const seenKeys = new Set();
+  const seenIds = new Set();
 
   return rows.map((row = {}) => {
     const counterparty = normalizeVendorCounterpartyInput(row);
     const normalized = {
+      componentId: normalizePaymentComponentId(row.componentId, seenIds),
       vendorType: counterparty.vendorType,
       vendorId: counterparty.vendorId || null,
       vendorPartyId: counterparty.vendorPartyId || null,
       paidAmount: moneyNumber(row.paidAmount),
       paymentType: "credit",
       accountId: null,
+      journalEntryId: null,
     };
     const key = getVendorKey(normalized);
 
     if (!key) {
       throw createHttpError(400, "Vendor is required for each vendor payment row");
     }
-
-    if (seenKeys.has(key)) {
-      throw createHttpError(400, "Duplicate vendor payment row");
-    }
-    seenKeys.add(key);
 
     if (normalized.paidAmount > 0) {
       normalized.paymentType = normalizePaymentType(row.paymentType);
@@ -2532,22 +2572,46 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
     );
   }
 
-  const receivedAmount = moneyNumber(body.receivedAmount || body.paidAmount);
+  const customerPaymentsSupplied = Object.prototype.hasOwnProperty.call(
+    body,
+    "customerPayments",
+  );
+  const existingCustomerPayments = Array.isArray(existingBooking?.customerPayments)
+    ? existingBooking.customerPayments
+    : null;
+  const usesCustomerPayments =
+    customerPaymentsSupplied || existingCustomerPayments !== null;
+  const customerPayments = usesCustomerPayments
+    ? normalizeCustomerPayments(
+        customerPaymentsSupplied ? body.customerPayments : existingCustomerPayments,
+      )
+    : null;
+  const receivedAmount = usesCustomerPayments
+    ? roundMoney(
+        customerPayments.reduce(
+          (sum, payment) => sum + Number(payment.receivedAmount || 0),
+          0,
+        ),
+      )
+    : moneyNumber(body.receivedAmount || body.paidAmount);
+  const primaryCustomerPayment = usesCustomerPayments
+    ? customerPayments.find((payment) => Number(payment.receivedAmount || 0) > 0)
+    : null;
 
-  const paymentType =
-    receivedAmount > 0
-      ? normalizePaymentType(
-          body.paymentType || existingBooking?.paymentType || "cash",
-        )
-      : "credit";
+  const paymentType = receivedAmount > 0
+    ? usesCustomerPayments
+      ? primaryCustomerPayment?.paymentType || "cash"
+      : normalizePaymentType(body.paymentType || existingBooking?.paymentType || "cash")
+    : "credit";
 
-  const accountId =
-    receivedAmount > 0
-      ? ensureObjectIdString(
+  const accountId = receivedAmount > 0
+    ? usesCustomerPayments
+      ? primaryCustomerPayment?.accountId || null
+      : ensureObjectIdString(
           body.accountId || existingBooking?.accountId,
           "payment account",
         )
-      : null;
+    : null;
 
   if (!customerId && !customerPartyId) {
     throw createHttpError(400, "Customer is required");
@@ -2734,7 +2798,7 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
 
   const paymentAccountPromises = [];
 
-  if (receivedAmount > 0) {
+  if (!usesCustomerPayments && receivedAmount > 0) {
     if (!accountId) {
       throw createHttpError(
         400,
@@ -2749,6 +2813,20 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
         label: "Payment account",
       }),
     );
+  }
+
+  if (usesCustomerPayments) {
+    customerPayments
+      .filter((payment) => Number(payment.receivedAmount || 0) > 0)
+      .forEach((payment) => {
+        paymentAccountPromises.push(
+          getPaymentAccount({
+            userId,
+            accountId: payment.accountId,
+            label: "Customer payment account",
+          }),
+        );
+      });
   }
 
   if (!usesVendorPayments && vendorPaidTotal > 0) {
@@ -2854,6 +2932,8 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
 
     receivedAmount: roundMoney(receivedAmount),
 
+    ...(usesCustomerPayments ? { customerPayments } : {}),
+
     customerDue: invoiceTotals.customerDue,
 
     vendorPaidTotal,
@@ -2954,6 +3034,7 @@ const populateBooking = (query) =>
       "name iataCode icaoCode country",
     )
     .populate("accountId", "name code category type")
+    .populate("customerPayments.accountId", "name code category type")
     .populate("vendorPaymentAccountId", "name code category type")
     .populate("vendorPayments.vendorId", "name phone travelVendorType moduleScope")
     .populate("vendorPayments.vendorPartyId", "name phone email role moduleScope")

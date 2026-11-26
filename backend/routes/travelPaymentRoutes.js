@@ -101,6 +101,18 @@ router.post(
   ctrl.createTravelVendorPayment,
 );
 
+router.get(
+  "/vendors/:id",
+  requirePermission("travel.vendors.view", "travel.vendors.manage", "travel.payments"),
+  ctrl.getTravelVendorPayment,
+);
+
+router.put(
+  "/vendors/:id",
+  requirePermission("travel.vendors.view", "travel.vendors.manage", "travel.payments"),
+  ctrl.createTravelVendorPayment,
+);
+
 router.delete(
   "/vendors/:id",
   requirePermission("travel.vendors.view", "travel.vendors.manage", "travel.payments"),

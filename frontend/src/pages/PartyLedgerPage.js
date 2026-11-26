@@ -413,7 +413,7 @@ const PartyLedgerPage = () => {
             style={{
               flex: 1,
               minHeight: 0,
-              overflowY: 'auto',
+              overflow: 'hidden',
             }}
           >
             <LedgerTable

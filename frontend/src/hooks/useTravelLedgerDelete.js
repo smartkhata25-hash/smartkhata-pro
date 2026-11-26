@@ -4,10 +4,17 @@ import { useTravelModal } from '../components/travel/master/TravelMasterUI';
 import { t } from '../i18n/i18n';
 import {
   deleteTravelBooking,
+  deleteTravelInvoicePayment,
   deleteTravelReceivePayment,
   deleteTravelRefund,
   deleteTravelVendorPayment,
   deleteTravelVendorReturn,
+  fetchTravelPartyById,
+  reverseTravelCustomerRefundPayment,
+  reverseTravelVendorRefundReceipt,
+  updateTravelCustomer,
+  updateTravelParty,
+  updateTravelVendor,
 } from '../services/travelMasterService';
 import { formatMoneyDisplay } from '../utils/money';
 import { hasPermission } from '../utils/permissionHelper';
@@ -19,12 +26,14 @@ const getErrorMessage = (error) =>
   error?.message ||
   t('travel.ledger.deleteFailed');
 
-const executeDelete = (target) => {
+const executeDelete = async (target) => {
   const options = { reason: 'Travel transaction reversed and archived from ledger' };
 
   switch (target.action) {
     case 'booking':
       return deleteTravelBooking(target.id, options);
+    case 'invoicePayment':
+      return deleteTravelInvoicePayment(target.id, target.journalId);
     case 'receivePayment':
       return deleteTravelReceivePayment(target.id, options);
     case 'vendorPayment':
@@ -33,6 +42,39 @@ const executeDelete = (target) => {
       return deleteTravelRefund(target.id, options);
     case 'vendorReturn':
       return deleteTravelVendorReturn(target.id, options);
+    case 'customerRefundSettlement':
+      return reverseTravelCustomerRefundPayment(target.id, target.journalId);
+    case 'vendorRefundSettlement':
+      return reverseTravelVendorRefundReceipt(target.sourceType, target.id, target.journalId);
+    case 'customerOpening':
+      return updateTravelCustomer(target.id, {
+        openingBalanceAmount: 0,
+        openingBalanceDirection: 'receivable',
+        moduleScope: 'travel',
+        openingBalanceResetTravelOnly: true,
+      });
+    case 'vendorOpening':
+      return updateTravelVendor(target.id, {
+        openingBalanceAmount: 0,
+        openingBalanceDirection: 'payable',
+        moduleScope: 'travel',
+        openingBalanceResetTravelOnly: true,
+      });
+    case 'partyOpening': {
+      const party = await fetchTravelPartyById(target.id);
+      return updateTravelParty(target.id, {
+        name: party.name,
+        phone: party.phone || '',
+        email: party.email || '',
+        address: party.address || '',
+        notes: party.notes || '',
+        role: party.role || 'both',
+        isActive: party.isActive !== false,
+        openingBalance: 0,
+        moduleScope: 'travel',
+        openingBalanceResetTravelOnly: true,
+      });
+    }
     default:
       throw new Error(t('travel.ledger.unsupportedDelete'));
   }

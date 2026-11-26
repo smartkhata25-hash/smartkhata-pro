@@ -8,18 +8,36 @@ const parseAmount = (value) => {
 const roundMoney = (value) => Number(parseAmount(value).toFixed(2));
 const roundAmount = (value) => Math.max(roundMoney(value), 0);
 
+export const createTravelPaymentComponentId = () =>
+  `travel-payment-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+export const createEmptyCustomerPayment = () => ({
+  componentId: createTravelPaymentComponentId(),
+  receivedAmount: '',
+  paymentType: 'cash',
+  accountId: '',
+});
+
 export const calculateInvoicePaymentSummary = ({
   localTotals = {},
   vendorGroups = [],
   vendorPayments = [],
+  customerPayments = [],
 } = {}) => {
   const invoiceTotal = roundAmount(localTotals.net);
-  const customerReceived = roundAmount(localTotals.received);
+  const customerReceived = roundAmount(
+    customerPayments.length
+      ? customerPayments.reduce(
+          (sum, payment) => sum + parseAmount(payment?.receivedAmount),
+          0
+        )
+      : localTotals.received
+  );
   const customerDue = roundAmount(Math.max(invoiceTotal - customerReceived, 0));
   const extraCustomerPayment = roundAmount(Math.max(customerReceived - invoiceTotal, 0));
 
   const vendorBalances = vendorGroups.map((group) => {
-    const payment = vendorPayments.find(
+    const payments = vendorPayments.filter(
       (candidate) => {
         const candidateType = candidate?.vendorType === 'party' || candidate?.vendorPartyId
           ? 'party'
@@ -31,7 +49,9 @@ export const calculateInvoicePaymentSummary = ({
       }
     );
     const invoiceVendorCost = roundAmount(group.totalCostBase);
-    const vendorPaidNow = roundAmount(payment?.paidAmount);
+    const vendorPaidNow = roundAmount(
+      payments.reduce((sum, payment) => sum + parseAmount(payment?.paidAmount), 0)
+    );
     return {
       ...group,
       invoiceVendorCost,
@@ -104,11 +124,51 @@ export const applyCustomerReceiptAmountChange = (currentState, receivedAmount) =
     nextState.paymentType = normalizeTravelPaymentTypeForEdit(currentState?.paymentType);
   }
 
+  if (Array.isArray(currentState?.customerPayments)) {
+    const rows = currentState.customerPayments.length
+      ? currentState.customerPayments
+      : [createEmptyCustomerPayment()];
+    nextState.customerPayments = rows.map((payment, index) =>
+      index === 0
+        ? {
+            ...payment,
+            receivedAmount,
+            paymentType: normalizeTravelPaymentTypeForEdit(payment.paymentType),
+          }
+        : payment
+    );
+  }
+
   return nextState;
 };
 
 export const normalizeCustomerReceiptForPayload = (source = {}) => {
   const normalized = { ...source };
+
+  if (Array.isArray(normalized.customerPayments)) {
+    normalized.customerPayments = normalized.customerPayments.map((payment) => {
+      const amount = roundAmount(payment?.receivedAmount);
+      return {
+        componentId: payment?.componentId || createTravelPaymentComponentId(),
+        receivedAmount: amount,
+        paymentType:
+          amount > 0 ? normalizeTravelPaymentTypeForEdit(payment?.paymentType) : undefined,
+        accountId: amount > 0 ? payment?.accountId || undefined : undefined,
+      };
+    });
+    normalized.receivedAmount = roundAmount(
+      normalized.customerPayments.reduce(
+        (sum, payment) => sum + parseAmount(payment.receivedAmount),
+        0
+      )
+    );
+    const firstPaid = normalized.customerPayments.find(
+      (payment) => parseAmount(payment.receivedAmount) > 0
+    );
+    normalized.paymentType = firstPaid?.paymentType;
+    normalized.accountId = firstPaid?.accountId;
+    return normalized;
+  }
 
   if (parseAmount(normalized.receivedAmount) <= 0) {
     normalized.accountId = undefined;

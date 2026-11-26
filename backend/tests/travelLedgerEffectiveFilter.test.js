@@ -4,8 +4,14 @@ const mongoose = require("mongoose");
 
 const JournalEntry = require("../models/JournalEntry");
 const {
+  getTravelCustomerJournalFilter,
   getTravelEffectiveJournalFilter,
+  getTravelPartyEffectiveJournalFilter,
+  getTravelVendorJournalFilter,
 } = require("../services/travel/travelAccountingMetricsService");
+const {
+  getCustomerJournalScopeFilter,
+} = require("../services/customerLedgerCoreService");
 const { createPaymentEntry } = require("../utils/paymentService");
 const { createReversalEntry } = require("../utils/journalReversal");
 
@@ -97,6 +103,101 @@ test("deleted and explicit reversal rows are never effective", () => {
     entries.filter((entry) => isVisibleWithFilter(entry, filter)).map((entry) => entry.id),
     ["active"],
   );
+});
+
+test("Travel Party list and ledger use one effective selector including converted openings and legacy scope", () => {
+  const filter = getTravelPartyEffectiveJournalFilter();
+  const origins = filter.originModule.$in;
+
+  assert.equal(filter.isDeleted, false);
+  assert.deepEqual(filter.isReversed, { $ne: true });
+  assert.deepEqual(filter.isReversal, { $ne: true });
+  assert.ok(origins.includes("travel_party_opening_balance"));
+  assert.ok(origins.includes("travel_customer_opening_balance"));
+  assert.ok(origins.includes("travel_vendor_opening_balance"));
+  assert.ok(origins.includes("travel_business_receivable_loan_payment"));
+
+  const entries = [
+    {
+      originModule: "travel_customer_opening_balance",
+      sourceType: "travel_adjustment",
+      moduleScope: "trading",
+      debit: 20000,
+      credit: 0,
+    },
+    {
+      originModule: "travel_invoice",
+      sourceType: "travel_booking",
+      moduleScope: "trading",
+      isReversed: true,
+      debit: 7500,
+      credit: 0,
+    },
+    {
+      originModule: "travel_invoice",
+      sourceType: "travel_booking",
+      moduleScope: "travel",
+      debit: 30000,
+      credit: 0,
+    },
+    {
+      originModule: "travel_invoice",
+      sourceType: "receive_payment",
+      paymentComponentId: "split-receipt-1",
+      moduleScope: "travel",
+      debit: 0,
+      credit: 12000,
+    },
+    {
+      originModule: "travel_invoice",
+      sourceType: "receive_payment",
+      paymentComponentId: "split-receipt-2",
+      moduleScope: "travel",
+      debit: 0,
+      credit: 8000,
+    },
+    {
+      originModule: "travel_invoice",
+      sourceType: "reversal",
+      isReversal: true,
+      debit: 0,
+      credit: 7500,
+    },
+  ];
+
+  const visible = entries.filter(
+    (entry) => origins.includes(entry.originModule) && isVisibleWithFilter(entry, filter),
+  );
+  const balance = visible.reduce(
+    (sum, entry) => sum + entry.debit - entry.credit,
+    0,
+  );
+
+  assert.equal(balance, 30000);
+  assert.ok(visible.some((entry) => entry.moduleScope === "trading"));
+  assert.equal(visible.some((entry) => entry.isReversed), false);
+  assert.equal(visible.some((entry) => entry.isReversal), false);
+});
+
+test("Travel customer and vendor list selectors retain active invoices, split payments and converted openings", () => {
+  const customerList = JSON.stringify(getTravelCustomerJournalFilter());
+  const customerLedger = JSON.stringify(getCustomerJournalScopeFilter("travel"));
+  const vendorListAndLedger = JSON.stringify(getTravelVendorJournalFilter());
+
+  for (const marker of ["travel_booking", "receive_payment"]) {
+    assert.match(customerList, new RegExp(marker));
+    assert.match(customerLedger, new RegExp(marker));
+  }
+  assert.match(customerList, /travel_customer_opening_balance/);
+  assert.match(customerLedger, /travel_adjustment/);
+
+  for (const marker of [
+    "travel_vendor_cost",
+    "travel_vendor_opening_balance",
+    "pay_bill",
+  ]) {
+    assert.match(vendorListAndLedger, new RegExp(marker));
+  }
 });
 
 test("voided latest invoice leaves no visible invoice journal while valid payments remain", () => {

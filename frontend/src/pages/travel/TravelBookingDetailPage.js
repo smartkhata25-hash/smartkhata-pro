@@ -2468,6 +2468,23 @@ const TravelBookingDetailPage = () => {
                     </span>
                   </div>
 
+                  {(booking.customerPayments || []).filter(
+                    (payment) => numberValue(payment.receivedAmount) > 0
+                  ).map((payment) => (
+                    <div
+                      key={payment.componentId}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-emerald-50/30 px-3 py-2"
+                    >
+                      <span className="truncate text-[11px] font-bold text-slate-600">
+                        {payment.accountId?.name || payment.accountId?.code || 'Payment Account'} ·{' '}
+                        {String(payment.paymentType || '').toUpperCase()}
+                      </span>
+                      <span className="text-xs font-black text-emerald-700">
+                        {formatBookingMoney(payment.receivedAmount, baseCurrency)}
+                      </span>
+                    </div>
+                  ))}
+
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-3 py-2.5">
                     <span className="text-xs font-bold text-slate-500">Customer Due</span>
                     <span className="text-sm font-black text-rose-700">
@@ -2488,6 +2505,24 @@ const TravelBookingDetailPage = () => {
                       {formatBookingMoney(booking.vendorPaidTotal, baseCurrency)}
                     </span>
                   </div>
+
+                  {(booking.vendorPayments || []).filter(
+                    (payment) => numberValue(payment.paidAmount) > 0
+                  ).map((payment) => (
+                    <div
+                      key={payment.componentId}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-amber-50/30 px-3 py-2"
+                    >
+                      <span className="truncate text-[11px] font-bold text-slate-600">
+                        {getBookingVendor(payment)?.name || 'Vendor'} ·{' '}
+                        {payment.accountId?.name || payment.accountId?.code || 'Payment Account'} ·{' '}
+                        {String(payment.paymentType || '').toUpperCase()}
+                      </span>
+                      <span className="text-xs font-black text-amber-700">
+                        {formatBookingMoney(payment.paidAmount, baseCurrency)}
+                      </span>
+                    </div>
+                  ))}
 
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-3 py-2.5">
                     <span className="text-xs font-bold text-slate-500">Vendor Due</span>

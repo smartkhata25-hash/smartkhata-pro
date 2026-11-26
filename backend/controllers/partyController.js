@@ -27,18 +27,13 @@ const {
   TRAVEL_PARTY_OPENING_ORIGIN,
 } = require("../services/travel/travelCounterpartyService");
 const {
+  TRAVEL_PARTY_BALANCE_ORIGINS,
+  getTravelPartyBalanceMap,
+} = require("../services/travel/travelAccountingMetricsService");
+const {
   getCurrentBusinessTimeInput,
   parseBusinessDateTime,
 } = require("../utils/businessDate");
-
-const TRAVEL_PARTY_BALANCE_ORIGINS = Object.freeze([
-  "travel_invoice",
-  "travel_refund",
-  "travel_receive_payment",
-  "travel_vendor_payment",
-  "travel_vendor_return",
-  TRAVEL_PARTY_OPENING_ORIGIN,
-]);
 
 const escapeRegex = (text = "") => {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -461,6 +456,15 @@ const getPartyBalance = async (
   if (!partyAccountId) return 0;
 
   const objectId = new mongoose.Types.ObjectId(partyAccountId);
+
+  if (isTravelScope(moduleScope)) {
+    const balanceMap = await getTravelPartyBalanceMap(userId, [
+      { account: objectId },
+    ]);
+
+    return balanceMap.get(objectId.toString()) || 0;
+  }
+
   const match = applyJournalScopeFilter(
     {
       createdBy: new mongoose.Types.ObjectId(userId),
@@ -498,232 +502,6 @@ const getPartyBalance = async (
   ]);
 
   return result[0]?.balance || 0;
-};
-
-const createCustomerOpeningEntryFromParty = async ({
-  userId,
-  customer,
-  accountId,
-  openingBalance,
-}) => {
-  const amount = Number(openingBalance) || 0;
-  if (amount === 0) return null;
-
-  const openingBalanceAccount = await getOrCreateOpeningBalanceAccount(userId);
-
-  if (amount > 0) {
-    let counter = await Counter.findOne({
-      type: "sale_invoice",
-      userId,
-    });
-
-    if (!counter) {
-      counter = await Counter.create({
-        type: "sale_invoice",
-        userId,
-        seq: 1000,
-      });
-    }
-
-    counter.seq += 1;
-    await counter.save();
-
-    const openingInvoice = await Invoice.create({
-      billNo: counter.seq.toString(),
-      customerName: customer.name,
-      customerPhone: customer.phone || "",
-      invoiceDate: new Date(),
-      items: [],
-      totalAmount: amount,
-      paidAmount: 0,
-      status: "Unpaid",
-      notes: "Opening Balance From Party",
-      isOpening: true,
-      createdBy: userId,
-      accountId,
-      customerId: customer._id,
-    });
-
-    const journal = await JournalEntry.create({
-      ...currentBusinessJournalTimestamp(),
-      description: "Opening Balance Customer From Party",
-      createdBy: userId,
-      customerId: customer._id,
-      sourceType: "opening_sale_invoice",
-      invoiceId: openingInvoice._id,
-      referenceId: openingInvoice._id,
-      billNo: openingInvoice.billNo,
-      lines: [
-        {
-          account: accountId,
-          type: "debit",
-          amount,
-        },
-        {
-          account: openingBalanceAccount._id,
-          type: "credit",
-          amount,
-        },
-      ],
-    });
-
-    openingInvoice.journalEntryId = journal._id;
-    await openingInvoice.save();
-
-    return journal;
-  }
-
-  if (amount < 0) {
-    const absAmount = Math.abs(amount);
-
-    let counter = await Counter.findOne({
-      type: "refund_invoice",
-      userId,
-    });
-
-    if (!counter) {
-      counter = await Counter.create({
-        type: "refund_invoice",
-        userId,
-        seq: 1000,
-      });
-    }
-
-    counter.seq += 1;
-    await counter.save();
-
-    const openingRefund = await RefundInvoice.create({
-      billNo: counter.seq.toString(),
-      customerName: customer.name,
-      customerPhone: customer.phone || "",
-      invoiceDate: new Date(),
-      items: [],
-      totalAmount: absAmount,
-      paidAmount: 0,
-      paymentType: "credit",
-      notes: "Opening Balance From Party",
-      isOpening: true,
-      createdBy: userId,
-      accountId,
-      customerId: customer._id,
-    });
-
-    return await JournalEntry.create({
-      ...currentBusinessJournalTimestamp(),
-      description: "Opening Balance Customer Refund From Party",
-      createdBy: userId,
-      customerId: customer._id,
-      sourceType: "opening_refund_invoice",
-      invoiceId: openingRefund._id,
-      referenceId: openingRefund._id,
-      billNo: openingRefund.billNo,
-      lines: [
-        {
-          account: openingBalanceAccount._id,
-          type: "debit",
-          amount: absAmount,
-        },
-        {
-          account: accountId,
-          type: "credit",
-          amount: absAmount,
-        },
-      ],
-    });
-  }
-};
-
-const createSupplierOpeningEntryFromParty = async ({
-  userId,
-  supplier,
-  accountId,
-  openingBalance,
-}) => {
-  const amount = Number(openingBalance) || 0;
-  if (amount === 0) return null;
-
-  const openingBalanceAccount = await getOrCreateOpeningBalanceAccount(userId);
-
-  if (amount > 0) {
-    const openingInvoice = await PurchaseInvoice.create({
-      billNo: "OPENING",
-      invoiceDate: new Date(),
-      supplier: supplier._id,
-      supplierName: supplier.name,
-      supplierPhone: supplier.phone || "",
-      items: [],
-      totalAmount: amount,
-      grandTotal: amount,
-      paidAmount: 0,
-      status: "Unpaid",
-      paymentType: "credit",
-      userId,
-    });
-
-    return await JournalEntry.create({
-      ...currentBusinessJournalTimestamp(),
-      description: "Opening Purchase Invoice From Party",
-      createdBy: userId,
-      supplierId: supplier._id,
-      sourceType: "opening_purchase_invoice",
-      invoiceId: openingInvoice._id,
-      referenceId: openingInvoice._id,
-      billNo: openingInvoice.billNo,
-      lines: [
-        {
-          account: openingBalanceAccount._id,
-          type: "debit",
-          amount,
-        },
-        {
-          account: accountId,
-          type: "credit",
-          amount,
-        },
-      ],
-    });
-  }
-
-  if (amount < 0) {
-    const absAmount = Math.abs(amount);
-
-    const openingReturn = await PurchaseReturn.create({
-      billNo: "OPENING",
-      returnDate: new Date(),
-      supplierId: supplier._id,
-      supplierName: supplier.name,
-      supplierPhone: supplier.phone || "",
-      items: [],
-      totalAmount: absAmount,
-      paidAmount: 0,
-      paymentType: "",
-      notes: "Opening Purchase Return From Party",
-      createdBy: userId,
-    });
-
-    return await JournalEntry.create({
-      ...currentBusinessJournalTimestamp(),
-      description: "Opening Purchase Return From Party",
-      createdBy: userId,
-      supplierId: supplier._id,
-      sourceType: "opening_purchase_return",
-      invoiceId: openingReturn._id,
-      referenceId: openingReturn._id,
-      billNo: openingReturn.billNo,
-      lines: [
-        {
-          account: accountId,
-          type: "debit",
-          amount: absAmount,
-        },
-        {
-          account: openingBalanceAccount._id,
-          type: "credit",
-          amount: absAmount,
-        },
-      ],
-    });
-  }
 };
 
 exports.createParty = async (req, res) => {
@@ -959,6 +737,18 @@ exports.getParties = async (req, res) => {
 
     let balanceRows = [];
 
+    if (isTravelScope(moduleScope) && accountIds.length > 0) {
+      const travelBalanceMap = await getTravelPartyBalanceMap(userId, parties);
+      const result = parties.map((party) => ({
+        ...party,
+        balance: party.account
+          ? travelBalanceMap.get(party.account.toString()) || 0
+          : 0,
+      }));
+
+      return res.json(result);
+    }
+
     if (accountIds.length > 0) {
       // ✅ تمام Party balances صرف ایک query سے
       balanceRows = await JournalEntry.aggregate([
@@ -1086,6 +876,15 @@ exports.updateParty = async (req, res) => {
 
     if (!party) {
       return res.status(404).json({ message: "Party not found" });
+    }
+
+    if (
+      req.body?.openingBalanceResetTravelOnly === true &&
+      party.moduleScope === MODULE_SCOPES.BOTH
+    ) {
+      return res.status(409).json({
+        message: "Shared party opening balance cannot be removed from Travel without affecting Trading. Edit the shared account instead.",
+      });
     }
 
     const beforeUpdate = {
@@ -1861,236 +1660,3 @@ exports.confirmMergeParties = async (req, res) => {
   }
 };
 
-exports.convertPartyToCustomer = async (req, res) => {
-  try {
-    const userId = getUserId(req);
-    const partyId = req.params.id;
-
-    const party = await Party.findOne(
-      withPartyScope(
-        {
-          _id: partyId,
-          userId,
-          isDeleted: false,
-          isActive: true,
-        },
-        MODULE_SCOPES.TRADING,
-      ),
-    );
-
-    if (!party) {
-      return res.status(404).json({ message: "Party not found" });
-    }
-
-    const existingCustomer = await Customer.findOne({
-      name: new RegExp(`^${escapeRegex(party.name)}$`, "i"),
-      createdBy: userId,
-      isActive: true,
-    });
-
-    if (existingCustomer) {
-      return res.status(400).json({
-        message: "Customer with same name already exists",
-      });
-    }
-
-    const closingBalance = await getPartyBalance(party.account, userId);
-
-    const code = await generateAccountCode(userId);
-
-    const account = await Account.create({
-      userId,
-      name: `Customer: ${party.name}`,
-      code,
-      type: "Asset",
-      normalBalance: "debit",
-      category: "customer",
-      openingBalance: 0,
-    });
-
-    const customer = await Customer.create({
-      name: party.name,
-      email: party.email || "",
-      phone: party.phone || "",
-      address: party.address || "",
-      type: "regular",
-      openingBalance: closingBalance,
-      account: account._id,
-      createdBy: userId,
-    });
-
-    await createCustomerOpeningEntryFromParty({
-      userId,
-      customer,
-      accountId: account._id,
-      openingBalance: closingBalance,
-    });
-
-    party.isActive = false;
-    party.hiddenReason = "converted";
-
-    await party.save();
-
-    await Account.updateOne(
-      { _id: party.account, userId },
-      { $set: { isActive: false } },
-    );
-
-    await recalculateAccountBalance(account._id);
-
-    await logActivity({
-      req,
-      action: "convert",
-      module: "parties",
-      entityType: "Party",
-      entityId: party._id,
-      title: `Party ${party.name}`,
-      description: `${party.name} Party کو Customer میں Convert کیا گیا`,
-      before: {
-        partyId: party._id,
-        name: party.name,
-        role: party.role,
-        account: party.account,
-        closingBalance,
-        isActive: true,
-      },
-      after: {
-        customerId: customer._id,
-        customerAccount: account._id,
-        openingBalance: closingBalance,
-        partyStatus: "converted",
-      },
-    });
-
-    return res.status(201).json({
-      message: "Party converted to customer successfully",
-      customer,
-      openingBalance: closingBalance,
-    });
-  } catch (err) {
-    console.error("❌ Convert Party To Customer Error:", err);
-    return res.status(500).json({
-      message: "Convert party to customer failed",
-      error: err.message,
-    });
-  }
-};
-
-exports.convertPartyToSupplier = async (req, res) => {
-  try {
-    const userId = getUserId(req);
-    const partyId = req.params.id;
-
-    const party = await Party.findOne(
-      withPartyScope(
-        {
-          _id: partyId,
-          userId,
-          isDeleted: false,
-          isActive: true,
-        },
-        MODULE_SCOPES.TRADING,
-      ),
-    );
-
-    if (!party) {
-      return res.status(404).json({ message: "Party not found" });
-    }
-
-    const existingSupplier = await Supplier.findOne({
-      name: new RegExp(`^${escapeRegex(party.name)}$`, "i"),
-      userId,
-      isDeleted: false,
-    });
-
-    if (existingSupplier) {
-      return res.status(400).json({
-        message: "Supplier with same name already exists",
-      });
-    }
-
-    const partyClosingBalance = await getPartyBalance(party.account, userId);
-
-    const supplierOpeningBalance = partyClosingBalance * -1;
-
-    const code = await generateAccountCode(userId);
-
-    const account = await Account.create({
-      userId,
-      name: party.name,
-      code,
-      type: "Liability",
-      normalBalance: "credit",
-      category: "supplier",
-      openingBalance: 0,
-    });
-
-    const supplier = await Supplier.create({
-      name: party.name,
-      phone: party.phone || "",
-      email: party.email || "",
-      address: party.address || "",
-      notes: party.notes || "",
-      openingBalance: supplierOpeningBalance,
-      supplierType: "vendor",
-      userId,
-      account: account._id,
-    });
-
-    await createSupplierOpeningEntryFromParty({
-      userId,
-      supplier,
-      accountId: account._id,
-      openingBalance: supplierOpeningBalance,
-    });
-
-    party.isActive = false;
-    party.hiddenReason = "converted";
-
-    await party.save();
-
-    await Account.updateOne(
-      { _id: party.account, userId },
-      { $set: { isActive: false } },
-    );
-
-    await recalculateAccountBalance(account._id);
-
-    await logActivity({
-      req,
-      action: "convert",
-      module: "parties",
-      entityType: "Party",
-      entityId: party._id,
-      title: `Party ${party.name}`,
-      description: `${party.name} Party کو Supplier میں Convert کیا گیا`,
-      before: {
-        partyId: party._id,
-        name: party.name,
-        role: party.role,
-        account: party.account,
-        closingBalance: partyClosingBalance,
-        isActive: true,
-      },
-      after: {
-        supplierId: supplier._id,
-        supplierAccount: account._id,
-        openingBalance: supplierOpeningBalance,
-        partyStatus: "converted",
-      },
-    });
-
-    return res.status(201).json({
-      message: "Party converted to supplier successfully",
-      supplier,
-      partyClosingBalance,
-      supplierOpeningBalance,
-    });
-  } catch (err) {
-    console.error("❌ Convert Party To Supplier Error:", err);
-    return res.status(500).json({
-      message: "Convert party to supplier failed",
-      error: err.message,
-    });
-  }
-};

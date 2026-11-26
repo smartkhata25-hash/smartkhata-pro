@@ -161,6 +161,12 @@ const journalEntrySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       default: null,
     },
+    paymentComponentId: {
+      type: String,
+      trim: true,
+      default: null,
+      index: true,
+    },
     idempotencyKey: { type: String, trim: true, default: null },
     isReversed: {
       type: Boolean,

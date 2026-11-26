@@ -205,7 +205,7 @@ const LedgerTable = ({
         }}
       >
         {/* 🔒 HEADER */}
-        <table className="table w-full md:min-w-[900px] mobile-ledger">
+        <table className="table ledger-fixed-layout w-full md:min-w-[900px] mobile-ledger">
           <thead>
             <tr className="bg-white">
               {ALL_COLUMNS.map((col) =>
@@ -234,7 +234,7 @@ const LedgerTable = ({
             maxHeight: '100%',
           }}
         >
-          <table className="table w-full md:min-w-[900px] mobile-ledger">
+          <table className="table ledger-fixed-layout w-full md:min-w-[900px] mobile-ledger">
             <tbody>
               {filteredData.map((e, index) => (
                 <tr
@@ -251,27 +251,27 @@ const LedgerTable = ({
 
                     if (col === 'date') {
                       if (!e.date) {
-                        return <td key={col}>-</td>;
+                        return <td key={col} className="col-date">-</td>;
                       }
 
-                      return <td key={col}>{formatBusinessDateForDisplay(e.date)}</td>;
+                      return <td key={col} className="col-date">{formatBusinessDateForDisplay(e.date)}</td>;
                     }
                     if (col === 'time')
                       return (
-                        <td key={col} className="no-print">
+                        <td key={col} className="col-time no-print">
                           {e.time || '-'}
                         </td>
                       );
-                    if (col === 'billNo') return <td key={col}>{formatDocumentReference(e.billNo) || '-'}</td>;
+                    if (col === 'billNo') return <td key={col} className="col-billNo">{formatDocumentReference(e.billNo) || '-'}</td>;
                     if (col === 'source')
                       return (
-                        <td key={col}>
+                        <td key={col} className="col-source">
                           {e.isOpening ? t('ledger.openingBalance') : e.sourceLabel || e.sourceType}
                         </td>
                       );
                     if (col === 'via')
                       return (
-                        <td key={col} className="no-print">
+                        <td key={col} className="col-via no-print">
                           {e.paymentType || '-'}
                         </td>
                       );
@@ -279,7 +279,7 @@ const LedgerTable = ({
                       return (
                         <td
                           key={col}
-                          className="no-print max-w-[220px]"
+                          className="col-description no-print max-w-[220px]"
                           title={formatReferenceText(e.description) || '-'}
                         >
                           <div
@@ -295,31 +295,31 @@ const LedgerTable = ({
                       );
                     if (col === 'debit')
                       return (
-                        <td key={col} className="amount-debit">
+                        <td key={col} className="col-debit amount-debit">
                           {formatMoneyDisplay(e.credit)}
                         </td>
                       );
                     if (col === 'credit')
                       return (
-                        <td key={col} className="amount-credit">
+                        <td key={col} className="col-credit amount-credit">
                           {formatMoneyDisplay(e.debit)}
                         </td>
                       );
                     if (col === 'balance')
                       return (
-                        <td key={col} className="amount-balance">
+                        <td key={col} className="col-balance amount-balance">
                           {formatMoneyDisplay(e.balance)}
                         </td>
                       );
                     if (col === 'attachment')
                       return (
-                        <td key={col} className="no-print">
+                        <td key={col} className="col-attachment no-print">
                           {renderAttachment(e)}
                         </td>
                       );
                     if (col === 'actions')
                       return (
-                        <td key={col} className="no-print">
+                        <td key={col} className="col-actions no-print">
                           {canEditRow(e) &&
                             (compactActions ||
                               !(
@@ -383,48 +383,52 @@ const LedgerTable = ({
               ))}
             </tbody>
 
-            <tfoot>
-              <tr className="totals-row">
-                {ALL_COLUMNS.map((col) => {
-                  if (!columns.includes(col)) return null;
-
-                  if (columns.indexOf(col) === 0)
-                    return (
-                      <td key={col} style={{ textAlign: 'right', fontWeight: 700 }}>
-                        {t('ledger.totals')}:
-                      </td>
-                    );
-
-                  if (col === 'debit')
-                    return (
-                      <td key={col} className="amount-debit">
-                        {formatMoneyDisplay(ledgerData.reduce((s, e) => s + (e.credit || 0), 0))}
-                      </td>
-                    );
-
-                  if (col === 'credit')
-                    return (
-                      <td key={col} className="amount-credit">
-                        {formatMoneyDisplay(ledgerData.reduce((s, e) => s + (e.debit || 0), 0))}
-                      </td>
-                    );
-
-                  if (col === 'balance')
-                    return (
-                      <td key={col} className="amount-balance">
-                        {formatMoneyDisplay(ledgerData.length > 0
-                          ? ledgerData[ledgerData.length - 1].balance || 0
-                          : openingBalance
-                        )}
-                      </td>
-                    );
-
-                  return <td key={col}></td>;
-                })}
-              </tr>
-            </tfoot>
           </table>
         </div>
+
+        <table className="table ledger-fixed-layout w-full shrink-0 md:min-w-[900px] mobile-ledger">
+          <tfoot>
+            <tr className="totals-row">
+              {ALL_COLUMNS.map((col) => {
+                if (!columns.includes(col)) return null;
+
+                if (columns.indexOf(col) === 0)
+                  return (
+                    <td key={col} className={`col-${col}`} style={{ textAlign: 'right', fontWeight: 700 }}>
+                      {t('ledger.totals')}:
+                    </td>
+                  );
+
+                if (col === 'debit')
+                  return (
+                    <td key={col} className="col-debit amount-debit">
+                      {formatMoneyDisplay(ledgerData.reduce((s, e) => s + (e.credit || 0), 0))}
+                    </td>
+                  );
+
+                if (col === 'credit')
+                  return (
+                    <td key={col} className="col-credit amount-credit">
+                      {formatMoneyDisplay(ledgerData.reduce((s, e) => s + (e.debit || 0), 0))}
+                    </td>
+                  );
+
+                if (col === 'balance')
+                  return (
+                    <td key={col} className="col-balance amount-balance">
+                      {formatMoneyDisplay(
+                        ledgerData.length > 0
+                          ? ledgerData[ledgerData.length - 1].balance || 0
+                          : openingBalance
+                      )}
+                    </td>
+                  );
+
+                return <td key={col} className={`col-${col}`}></td>;
+              })}
+            </tr>
+          </tfoot>
+        </table>
 
         <div ref={tableEndRef} />
       </div>

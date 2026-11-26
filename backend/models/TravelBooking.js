@@ -141,8 +141,38 @@ const paxPricingRowSchema = new mongoose.Schema(
   },
 );
 
+const paymentComponentIdField = {
+  type: String,
+  trim: true,
+  default: () => new mongoose.Types.ObjectId().toString(),
+};
+
+const customerPaymentSchema = new mongoose.Schema(
+  {
+    componentId: paymentComponentIdField,
+    receivedAmount: amountField,
+    paymentType: {
+      type: String,
+      enum: ["cash", "online", "cheque", "credit"],
+      default: "credit",
+    },
+    accountId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Account",
+      default: null,
+    },
+    journalEntryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "JournalEntry",
+      default: null,
+    },
+  },
+  { _id: false },
+);
+
 const vendorPaymentSchema = new mongoose.Schema(
   {
+    componentId: paymentComponentIdField,
     vendorType: {
       type: String,
       enum: ["vendor", "party"],
@@ -167,6 +197,11 @@ const vendorPaymentSchema = new mongoose.Schema(
     accountId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Account",
+      default: null,
+    },
+    journalEntryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "JournalEntry",
       default: null,
     },
   },
@@ -1321,6 +1356,18 @@ const travelBookingSchema = new mongoose.Schema(
       ref: "Account",
       default: null,
     },
+
+    customerPayments: {
+      type: [customerPaymentSchema],
+      default: undefined,
+    },
+
+    customerPaymentJournalEntryIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "JournalEntry",
+      },
+    ],
 
     vendorPaymentType: {
       type: String,

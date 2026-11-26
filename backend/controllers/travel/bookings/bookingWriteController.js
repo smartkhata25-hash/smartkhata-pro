@@ -1,11 +1,13 @@
 const mongoose = require("mongoose");
 
 const TravelBooking = require("../../../models/TravelBooking");
+const JournalEntry = require("../../../models/JournalEntry");
 const TravelRefund = require("../../../models/TravelRefund");
 const TravelVendorReturn = require("../../../models/TravelVendorReturn");
 const { logActivity } = require("../../../utils/activityLogger");
 const {
   assertAccountingEditsAllowed,
+  getVendorCostKey,
   hasAccountingChanges,
   postTravelInvoiceAccounting,
   recalculateTravelAccountingAccounts,
@@ -355,6 +357,7 @@ exports.updateTravelBooking = async (req, res) => {
         booking.accountingPostedBy = null;
         booking.journalEntryId = null;
         booking.paymentJournalEntryId = null;
+        booking.customerPaymentJournalEntryIds = [];
         booking.vendorCostJournalEntryIds = [];
         booking.vendorPaymentJournalEntryIds = [];
       } else if (booking.accountingPosted) {
@@ -437,6 +440,224 @@ exports.updateTravelBooking = async (req, res) => {
     }
 
     return sendError(res, error, "Travel booking update failed");
+  } finally {
+    await session.endSession();
+  }
+};
+
+exports.removeTravelBookingPayment = async (req, res) => {
+  const session = await mongoose.startSession();
+  let booking = null;
+  let before = null;
+  let removedType = "";
+
+  try {
+    const userId = getUserId(req);
+    const actorId = getActorId(req);
+    if (
+      !mongoose.Types.ObjectId.isValid(String(req.params.id)) ||
+      !mongoose.Types.ObjectId.isValid(String(req.params.journalId))
+    ) {
+      return res.status(400).json({ message: "Invalid invoice payment identity" });
+    }
+
+    await session.withTransaction(async () => {
+      const journal = await JournalEntry.findOne({
+        _id: req.params.journalId,
+        createdBy: userId,
+        referenceId: req.params.id,
+        originModule: TRAVEL_INVOICE_ORIGIN,
+        sourceType: { $in: ["receive_payment", "pay_bill"] },
+        isDeleted: false,
+        isReversed: { $ne: true },
+      }).session(session);
+
+      if (!journal) {
+        throw Object.assign(new Error("Active invoice payment journal not found"), {
+          statusCode: 404,
+        });
+      }
+
+      booking = await TravelBooking.findOneAndUpdate(
+        {
+          _id: req.params.id,
+          userId,
+          isActive: true,
+          isDeleted: false,
+          isVoided: { $ne: true },
+          accountingPosted: true,
+          accountingStatus: { $ne: "posting" },
+        },
+        { $set: { accountingStatus: "posting" } },
+        { new: true, session },
+      );
+
+      if (!booking) {
+        throw Object.assign(
+          new Error("This invoice is unavailable or is already being updated. Reload and try again."),
+          { statusCode: 409 },
+        );
+      }
+
+      const [customerRefund, vendorReturn] = await Promise.all([
+        TravelRefund.findOne({
+          userId,
+          originalInvoiceId: booking._id,
+          isDeleted: false,
+          isReversed: { $ne: true },
+        }).select("refundNumber").session(session),
+        TravelVendorReturn.findOne({
+          userId,
+          originalInvoiceId: booking._id,
+          isDeleted: false,
+          isReversed: { $ne: true },
+        }).select("returnNumber").session(session),
+      ]);
+      if (customerRefund || vendorReturn) {
+        throw Object.assign(
+          new Error("Invoice payment cannot be removed while an active refund or vendor return exists."),
+          { statusCode: 409 },
+        );
+      }
+
+      before = booking.toObject();
+      if (journal.sourceType === "receive_payment") {
+        if (Array.isArray(booking.customerPayments)) {
+          const componentId = String(journal.paymentComponentId || "");
+          const index = booking.customerPayments.findIndex(
+            (payment) =>
+              componentId &&
+              String(payment.componentId || "") === componentId &&
+              String(payment.journalEntryId || "") === String(journal._id),
+          );
+          if (index < 0) {
+            throw Object.assign(
+              new Error("Exact customer payment component cannot be resolved safely"),
+              { statusCode: 409 },
+            );
+          }
+          booking.customerPayments.splice(index, 1);
+          booking.receivedAmount = booking.customerPayments.reduce(
+            (sum, payment) => sum + Number(payment.receivedAmount || 0),
+            0,
+          );
+        } else {
+          if (String(booking.paymentJournalEntryId || "") !== String(journal._id)) {
+            throw Object.assign(new Error("Customer payment identity does not match this invoice"), {
+              statusCode: 409,
+            });
+          }
+          booking.receivedAmount = 0;
+          booking.paymentType = "credit";
+          booking.accountId = null;
+        }
+        removedType = "customer payment";
+      } else {
+        if (
+          !Array.isArray(booking.vendorPayments) ||
+          !(booking.vendorPaymentJournalEntryIds || []).some(
+            (id) => String(id) === String(journal._id),
+          )
+        ) {
+          throw Object.assign(new Error("Exact vendor payment component cannot be resolved safely"), {
+            statusCode: 409,
+          });
+        }
+
+        const componentId = String(journal.paymentComponentId || "");
+        const index = booking.vendorPayments.findIndex(
+          (payment) =>
+            componentId &&
+            String(payment.componentId || "") === componentId &&
+            String(payment.journalEntryId || "") === String(journal._id),
+        );
+        if (index < 0) {
+          throw Object.assign(new Error("Exact vendor payment component cannot be resolved safely"), {
+            statusCode: 409,
+          });
+        }
+        booking.vendorPayments.splice(index, 1);
+        booking.vendorPaidTotal = booking.vendorPayments.reduce(
+          (sum, payment) => sum + Number(payment.paidAmount || 0),
+          0,
+        );
+        removedType = "vendor payment";
+      }
+
+      const reversal = await reverseTravelJournals({
+        userId,
+        referenceId: booking._id,
+        originModule: TRAVEL_INVOICE_ORIGIN,
+        sourceTypes: ["travel_booking", "travel_vendor_cost", "receive_payment", "pay_bill"],
+        session,
+        reason: `Travel invoice ${removedType} removed`,
+      });
+      if (!reversal.journals.length) {
+        throw Object.assign(new Error("Posted travel invoice journals were not found for reversal"), {
+          statusCode: 409,
+        });
+      }
+
+      booking.reversalJournalEntryIds = [
+        ...new Set([
+          ...(booking.reversalJournalEntryIds || []).map(String),
+          ...reversal.reversalIds.map(String),
+        ]),
+      ];
+      booking.accountingPosted = false;
+      booking.accountingStatus = "unposted";
+      booking.accountingPostedAt = null;
+      booking.accountingPostedBy = null;
+      booking.journalEntryId = null;
+      booking.paymentJournalEntryId = null;
+      booking.customerPaymentJournalEntryIds = [];
+      booking.vendorCostJournalEntryIds = [];
+      booking.vendorPaymentJournalEntryIds = [];
+      await booking.save({ session });
+
+      const accounting = await postTravelInvoiceAccounting({
+        booking,
+        userId,
+        actorId,
+        session,
+      });
+      if (!accounting.posted) {
+        throw Object.assign(new Error("Updated invoice accounting could not be reposted"), {
+          statusCode: 409,
+        });
+      }
+      await recalculateTravelAccountingAccounts(
+        [...new Set([...reversal.accountIds, ...accounting.accountIds])],
+        session,
+        { throwOnError: true },
+      );
+    });
+
+    clearTravelReportCache(userId);
+    try {
+      await logActivity({
+        req,
+        action: "update",
+        module: "travel.bookings",
+        entityType: "TravelBooking",
+        entityId: booking._id,
+        title: `Booking ${booking.bookingNumber}`,
+        billNo: booking.bookingNumber,
+        description: `Travel invoice ${removedType} removed with accounting reversal and repost`,
+        before,
+        after: booking,
+      });
+    } catch (logError) {
+      console.error("Travel invoice payment removal activity log failed:", logError.message);
+    }
+
+    return res.json({
+      message: "Invoice payment removed and accounting reposted successfully",
+      booking,
+      removedType,
+    });
+  } catch (error) {
+    return sendError(res, error, "Travel invoice payment removal failed");
   } finally {
     await session.endSession();
   }

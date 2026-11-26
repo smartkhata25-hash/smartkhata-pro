@@ -83,6 +83,38 @@ describe('Travel booking customer receipt edit normalization', () => {
 });
 
 describe('Travel invoice-only payment summary', () => {
+  test('three customer payment accounts aggregate once without changing invoice due logic', () => {
+    const customerPayments = [
+      { componentId: 'a', receivedAmount: 20000, paymentType: 'online', accountId: 'meezan' },
+      { componentId: 'b', receivedAmount: 30000, paymentType: 'online', accountId: 'alfalah' },
+      { componentId: 'c', receivedAmount: 20000, paymentType: 'cash', accountId: 'cash' },
+    ];
+    const summary = calculateInvoicePaymentSummary({
+      localTotals: { net: 70000, received: 70000 },
+      customerPayments,
+    });
+    const payload = normalizeCustomerReceiptForPayload({ customerPayments });
+
+    expect(summary.customerReceived).toBe(70000);
+    expect(summary.customerDue).toBe(0);
+    expect(payload.receivedAmount).toBe(70000);
+    expect(payload.customerPayments).toHaveLength(3);
+  });
+
+  test('multiple rows for the same vendor aggregate to one vendor due calculation', () => {
+    const summary = calculateInvoicePaymentSummary({
+      localTotals: { net: 70000, cost: 60000 },
+      vendorGroups: [{ key: 'vendor:v1', vendorId: 'v1', totalCostBase: 60000 }],
+      vendorPayments: [
+        { componentId: 'a', vendorId: 'v1', paidAmount: 25000 },
+        { componentId: 'b', vendorId: 'v1', paidAmount: 20000 },
+        { componentId: 'c', vendorId: 'v1', paidAmount: 10000 },
+      ],
+    });
+    expect(summary.vendorPaidNow).toBe(55000);
+    expect(summary.vendorDue).toBe(5000);
+  });
+
   const summaryForReceipt = (received) => calculateInvoicePaymentSummary({
     localTotals: { net: 50000, received, cost: 12000, profit: 38000 },
   });

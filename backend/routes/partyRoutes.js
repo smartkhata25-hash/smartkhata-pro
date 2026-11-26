@@ -14,8 +14,6 @@ const {
   deleteParty,
   restoreParty,
   confirmMergeParties,
-  convertPartyToCustomer,
-  convertPartyToSupplier,
 } = require("../controllers/partyController");
 
 // تمام Routes محفوظ کریں
@@ -38,20 +36,6 @@ router.post(
   "/merge/confirm",
   requirePermission("parties.merge"),
   confirmMergeParties,
-);
-
-// Convert Party To Customer
-router.post(
-  "/:id/convert-to-customer",
-  requirePermission("parties.convert"),
-  convertPartyToCustomer,
-);
-
-// Convert Party To Supplier
-router.post(
-  "/:id/convert-to-supplier",
-  requirePermission("parties.convert"),
-  convertPartyToSupplier,
 );
 
 // Restore Hidden Party

@@ -840,6 +840,15 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
   const layout = doc.layout || {};
   const currency = booking.baseCurrency || "PKR";
   const customer = booking.customer || booking.customerPartyId || booking.customerId;
+  const customerPayments = Array.isArray(booking.customerPayments)
+    ? booking.customerPayments
+    : safeNumber(booking.receivedAmount) > 0
+      ? [{
+          receivedAmount: booking.receivedAmount,
+          paymentType: booking.paymentType,
+          accountId: booking.accountId,
+        }]
+      : [];
 
   return {
     documentTitle: "Travel Invoice",
@@ -879,6 +888,16 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
       };
     }),
     ledgerDescription: String(booking.ledgerDescription || "").trim(),
+    paymentDetails:
+      settings.showPaid === false
+        ? []
+        : customerPayments
+            .filter((payment) => safeNumber(payment.receivedAmount) > 0)
+            .map((payment) => ({
+              account: getAccountLabel(payment.accountId),
+              method: humanize(payment.paymentType),
+              amount: formatMoney(payment.receivedAmount, currency),
+            })),
     totals: {
       serviceSale: formatMoney(
         safeNumber(booking.serviceSellingTotal) > 0

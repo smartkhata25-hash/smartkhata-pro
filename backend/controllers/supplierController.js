@@ -1110,6 +1110,15 @@ exports.updateSupplierTravelMetadata = async (req, res) => {
       return res.status(404).json({ message: "Travel vendor not found" });
     }
 
+    if (
+      req.body?.openingBalanceResetTravelOnly === true &&
+      supplier.moduleScope === MODULE_SCOPES.BOTH
+    ) {
+      return res.status(409).json({
+        message: "Shared vendor opening balance cannot be removed from Travel without affecting Trading. Edit the shared account instead.",
+      });
+    }
+
     const before = {
       name: supplier.name,
       phone: supplier.phone,

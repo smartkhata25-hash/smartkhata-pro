@@ -20,6 +20,7 @@ const {
   WEAVING_EMPLOYEE_ORIGIN_VALUES,
 } = require("../utils/employeePayrollOrigins");
 const {
+  buildBusinessDateRange,
   getCurrentBusinessTimeInput,
   parseBusinessDateTime,
 } = require("../utils/businessDate");
@@ -2259,21 +2260,16 @@ exports.getAccountTransactions = async (req, res) => {
       isDeleted: false,
       ...getJournalScopeFilter(moduleScope),
     };
-    if (req.query.startDate || req.query.endDate) {
-      transactionQuery.date = {};
-      if (req.query.startDate) transactionQuery.date.$gte = new Date(`${req.query.startDate}T00:00:00.000Z`);
-      if (req.query.endDate) transactionQuery.date.$lte = new Date(`${req.query.endDate}T23:59:59.999Z`);
-    }
-    if (req.query.sourceType) transactionQuery.sourceType = String(req.query.sourceType);
-    if (req.query.reference) {
-      const safeReference = String(req.query.reference).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      transactionQuery.$and = [...(transactionQuery.$and || []), { $or: [{ billNo: { $regex: safeReference, $options: "i" } }, { description: { $regex: safeReference, $options: "i" } }] }];
-    }
-
     if (moduleScope === MODULE_SCOPES.TRAVEL) {
       transactionQuery.isReversed = { $ne: true };
       transactionQuery.isReversal = { $ne: true };
     }
+
+    const [scopedAccount] = await attachScopedBalances({
+      userId,
+      accounts: [account],
+      moduleScope,
+    });
 
     const transactions = await JournalEntry.find(transactionQuery)
       .select(
@@ -2302,14 +2298,14 @@ exports.getAccountTransactions = async (req, res) => {
         date: -1,
         time: -1,
         createdAt: -1,
+        _id: -1,
       })
-      .limit(Math.min(Math.max(Number(req.query.limit) || 200, 1), 500))
       .lean();
 
     const flatEntries = transactions.flatMap((entry) =>
       (entry.lines || [])
         .filter((line) => line.account?.toString() === accountId.toString())
-        .map((line) => {
+        .map((line, lineIndex) => {
           const debit = line.type === "debit" ? Number(line.amount || 0) : 0;
           const credit = line.type === "credit" ? Number(line.amount || 0) : 0;
           const clickableReferenceId =
@@ -2338,12 +2334,77 @@ exports.getAccountTransactions = async (req, res) => {
             reversalOf: entry.reversalOf || null,
             paymentType: line.paymentType || "-",
             accountName: account.name || "",
+            accountId: account._id,
             accountModuleScope: account.moduleScope || MODULE_SCOPES.TRADING,
+            normalBalance: account.normalBalance || "debit",
+            createdAt: entry.createdAt,
+            lineIndex,
           };
         }),
     );
 
-    return res.status(200).json(flatEntries);
+    const balanceDirection = String(account.normalBalance || "debit").toLowerCase();
+    const orderedEntries = flatEntries.sort((left, right) => {
+      const dateDifference = new Date(left.date || 0).getTime() - new Date(right.date || 0).getTime();
+      if (dateDifference) return dateDifference;
+      const timeDifference = String(left.time || "").localeCompare(String(right.time || ""));
+      if (timeDifference) return timeDifference;
+      const createdDifference = new Date(left.createdAt || 0).getTime() - new Date(right.createdAt || 0).getTime();
+      if (createdDifference) return createdDifference;
+      const idDifference = String(left._id || "").localeCompare(String(right._id || ""));
+      if (idDifference) return idDifference;
+      return Number(left.lineIndex || 0) - Number(right.lineIndex || 0);
+    });
+    const getEffect = (entry) => balanceDirection === "credit"
+      ? Number(entry.credit || 0) - Number(entry.debit || 0)
+      : Number(entry.debit || 0) - Number(entry.credit || 0);
+    const totalEffect = orderedEntries.reduce((sum, entry) => sum + getEffect(entry), 0);
+    let runningBalance = Number((Number(scopedAccount?.balance || 0) - totalEffect).toFixed(2));
+    const entriesWithBalance = orderedEntries.map((entry) => {
+      runningBalance = Number((runningBalance + getEffect(entry)).toFixed(2));
+      const row = {
+        ...entry,
+        runningBalance: Number(runningBalance.toFixed(2)),
+      };
+      return row;
+    });
+
+    let responseEntries = entriesWithBalance;
+    if (req.query.startDate || req.query.endDate) {
+      const dateRange = buildBusinessDateRange({
+        startDate: req.query.startDate,
+        endDate: req.query.endDate,
+      }).date || {};
+      responseEntries = responseEntries.filter((entry) => {
+        const date = new Date(entry.date);
+        if (dateRange.$gte && date < dateRange.$gte) return false;
+        if (dateRange.$lte && date > dateRange.$lte) return false;
+        if (dateRange.$lt && date >= dateRange.$lt) return false;
+        return true;
+      });
+    }
+    if (req.query.sourceType) {
+      responseEntries = responseEntries.filter(
+        (entry) => entry.sourceType === String(req.query.sourceType),
+      );
+    }
+    if (req.query.reference) {
+      const reference = String(req.query.reference).trim().toLowerCase();
+      responseEntries = responseEntries.filter((entry) =>
+        [entry.billNo, entry.description]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(reference)),
+      );
+    }
+
+    if (req.query.limit) {
+      const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
+      const page = Math.max(Number(req.query.page) || 1, 1);
+      const startIndex = (page - 1) * limit;
+      responseEntries = responseEntries.slice(startIndex, startIndex + limit);
+    }
+
+    return res.status(200).json(responseEntries);
   } catch (err) {
     console.error("Account transactions error:", err);
 

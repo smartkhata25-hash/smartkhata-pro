@@ -1,3 +1,4 @@
+import axios from 'axios';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatMoneyDisplay } from '../utils/money';
 import PageLayout from '../components/PageLayout';
@@ -11,16 +12,17 @@ import {
   deleteParty,
   restoreParty,
   confirmMergeParties,
-  convertPartyToCustomer,
-  convertPartyToSupplier,
 } from '../services/partyService';
 import { getPartyLedger } from '../services/partyLedgerService';
-import { FaEdit, FaExchangeAlt, FaTrash } from 'react-icons/fa';
-import { t } from '../i18n/i18n';
+import { FaEdit, FaExchangeAlt, FaTrash, FaWhatsapp } from 'react-icons/fa';
+import { getCurrentLanguage, t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 import { useNavigate } from 'react-router-dom';
 import usePageMemory from '../hooks/usePageMemory';
 import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
+import { isValidPhone, sendWhatsAppReminder } from '../utils/whatsapp';
+import { fetchWhatsAppTemplate } from '../services/whatsAppTemplateService';
+import { useTravelModal } from '../components/travel/master/TravelMasterUI';
 
 const PARTY_PAGE_DEFAULTS = {
   searchTerm: '',
@@ -37,6 +39,7 @@ const PARTY_PAGE_DEFAULTS = {
 
 const PartiesPage = () => {
   const navigate = useNavigate();
+  const { showError } = useTravelModal();
 
   const canViewParties = hasPermission('parties.view');
   const canCreateParties = hasPermission('parties.create');
@@ -44,7 +47,6 @@ const PartiesPage = () => {
   const canDeleteParties = hasPermission('parties.delete');
   const canRestoreParties = hasPermission('parties.restore');
   const canMergeParties = hasPermission('parties.merge');
-  const canConvertParties = hasPermission('parties.convert');
   const canViewPartyLedger = hasPermission('parties.view_ledger');
   const ledgerRestoreRef = useRef(false);
   const [parties, setParties] = useState([]);
@@ -64,6 +66,8 @@ const PartiesPage = () => {
   const [mergeTargetId, setMergeTargetId] = useState('');
 
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const [businessName, setBusinessName] = useState('');
+  const [whatsAppTemplate, setWhatsAppTemplate] = useState(null);
 
   const {
     state: pageMemory,
@@ -153,6 +157,20 @@ const PartiesPage = () => {
   useEffect(() => {
     loadParties();
   }, [loadParties]);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    axios
+      .get(`${process.env.REACT_APP_API_BASE_URL}/api/users/profile`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .then((response) => setBusinessName(response.data?.businessName || ''))
+      .catch(() => setBusinessName(''));
+
+    fetchWhatsAppTemplate('trading')
+      .then(setWhatsAppTemplate)
+      .catch(() => setWhatsAppTemplate(null));
+  }, []);
 
   useEffect(() => {
     const resize = () => setIsMobile(window.innerWidth <= 768);
@@ -271,6 +289,24 @@ const PartiesPage = () => {
     setShowForm(true);
   };
 
+  const handleWhatsAppClick = (event, party) => {
+    event.stopPropagation();
+
+    try {
+      sendWhatsAppReminder({
+        phone: party.phone,
+        customerName: party.name,
+        balance: formatMoneyDisplay(party.balance),
+        businessName,
+        lang: getCurrentLanguage(),
+        template: whatsAppTemplate,
+      });
+    } catch (error) {
+      console.error('Party WhatsApp chat failed:', error);
+      showError(t('alerts.partyWhatsAppFailed'));
+    }
+  };
+
   const handleDeleteClick = (e, id) => {
     e.stopPropagation();
 
@@ -309,60 +345,6 @@ const PartiesPage = () => {
     } catch (err) {
       console.error('Party delete failed:', err);
       alert(t('alerts.partyDeleteFailed'));
-    }
-  };
-
-  const handleConvertToCustomer = async (e, party) => {
-    e.stopPropagation();
-
-    if (!canConvertParties) {
-      alert('You do not have permission to convert parties');
-      return;
-    }
-
-    if (!window.confirm(`${party.name} کو Customer میں convert کرنا ہے؟`)) return;
-
-    try {
-      await convertPartyToCustomer(party._id);
-
-      if (selectedPartyId === party._id) {
-        setSelectedPartyId('');
-        setSelectedPartyName('');
-        setLedgerData(null);
-      }
-
-      setActiveTab('hidden');
-
-      alert('Party customer میں convert ہو گئی');
-    } catch (err) {
-      alert(err?.response?.data?.message || 'Convert failed');
-    }
-  };
-
-  const handleConvertToSupplier = async (e, party) => {
-    e.stopPropagation();
-
-    if (!canConvertParties) {
-      alert('You do not have permission to convert parties');
-      return;
-    }
-
-    if (!window.confirm(`${party.name} کو Supplier میں convert کرنا ہے؟`)) return;
-
-    try {
-      await convertPartyToSupplier(party._id);
-
-      if (selectedPartyId === party._id) {
-        setSelectedPartyId('');
-        setSelectedPartyName('');
-        setLedgerData(null);
-      }
-
-      setActiveTab('hidden');
-
-      alert('Party supplier میں convert ہو گئی');
-    } catch (err) {
-      alert(err?.response?.data?.message || 'Convert failed');
     }
   };
 
@@ -812,22 +794,24 @@ const PartiesPage = () => {
                               <FaExchangeAlt size={11} />
                             </button>
                           )}
-                          {canConvertParties && (
+                          {isValidPhone(party.phone) && (
                             <button
-                              onClick={(e) => handleConvertToCustomer(e, party)}
-                              style={iconButton('#16a34a', '#f0fdf4', '#15803d')}
-                              title="Convert to Customer"
+                              type="button"
+                              onClick={(event) => handleWhatsAppClick(event, party)}
+                              style={{
+                                fontSize: 12,
+                                padding: '4px 8px',
+                                borderRadius: 6,
+                                border: '1px solid #22c55e',
+                                background: '#ecfdf5',
+                                color: '#16a34a',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                              }}
+                              title="WhatsApp"
+                              aria-label={`WhatsApp ${party.name}`}
                             >
-                              C
-                            </button>
-                          )}
-                          {canConvertParties && (
-                            <button
-                              onClick={(e) => handleConvertToSupplier(e, party)}
-                              style={iconButton('#7c3aed', '#f5f3ff', '#6d28d9')}
-                              title="Convert to Supplier"
-                            >
-                              S
+                              <FaWhatsapp size={12} />
                             </button>
                           )}
                         </>
@@ -921,7 +905,7 @@ const PartiesPage = () => {
                 printSize="A5"
               />
 
-              <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+              <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                 <LedgerTable
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}

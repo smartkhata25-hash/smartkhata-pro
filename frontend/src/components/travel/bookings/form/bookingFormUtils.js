@@ -12,6 +12,8 @@ export const sanitizeDraftState = (state) => ({
 
   vendorPayments: (state.vendorPayments || []).map((payment) => ({ ...payment })),
 
+  customerPayments: (state.customerPayments || []).map((payment) => ({ ...payment })),
+
   bookingItems: (state.bookingItems || []).map((item) => ({
     ...item,
 
@@ -995,7 +997,14 @@ export const calculateLocalTotals = (formState, currencySettings) => {
 
   const discount = roundMoney(parseMoney(formState.discountAmount));
 
-  const received = roundMoney(parseMoney(formState.receivedAmount));
+  const received = roundMoney(
+    Array.isArray(formState.customerPayments)
+      ? formState.customerPayments.reduce(
+          (sum, payment) => sum + parseMoney(payment?.receivedAmount),
+          0
+        )
+      : parseMoney(formState.receivedAmount)
+  );
 
   const net = roundMoney(Math.max(selling - discount, 0));
 

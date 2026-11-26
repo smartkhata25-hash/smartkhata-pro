@@ -773,6 +773,24 @@ exports.getTravelReceivePayment = async (req, res) => {
   }
 };
 
+const travelVendorPaymentQuery = (req) => ({
+  _id: toObjectId(req.params.id, "payment"),
+  userId: toObjectId(getUserId(req), "user"),
+  originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+  isDeleted: false,
+  isReversed: { $ne: true },
+});
+
+exports.getTravelVendorPayment = async (req, res) => {
+  try {
+    const payment = await PayBill.findOne(travelVendorPaymentQuery(req)).lean();
+    if (!payment) throw createHttpError(404, "Travel vendor payment not found");
+    return res.json(payment);
+  } catch (error) {
+    return sendError(res, error, "Travel vendor payment fetch failed");
+  }
+};
+
 exports.createTravelReceivePayment = async (req, res) => {
   let session = null;
   try {
@@ -1010,52 +1028,72 @@ exports.createTravelVendorPayment = async (req, res) => {
       throw createHttpError(404, "Travel vendor account not found");
     }
 
-    const billNo = await generateTravelPaymentNumber({
+    const existingPayment = req.params.id
+      ? await PayBill.findOne(travelVendorPaymentQuery(req))
+      : null;
+    if (req.params.id && !existingPayment) {
+      throw createHttpError(404, "Travel vendor payment not found");
+    }
+    const billNo = existingPayment?.billNo || await generateTravelPaymentNumber({
       userId,
       date: paymentDate,
       counterType: "travel_vendor_payment",
       prefix: "TVP",
     });
-    const description = buildDescription(
-      `Travel Vendor Payment ${billNo}`,
-      reference,
+    const description = existingPayment && req.body.description !== undefined
+      ? cleanString(req.body.description)
+      : buildDescription(`Travel Vendor Payment ${billNo}`, reference, notes);
+
+    const paymentData = {
+      supplier: vendor.supplierId,
+      partyId: vendor.partyId,
+      date: formatDateInput(paymentDate, req.body.date),
+      time,
+      billNo,
+      amount,
+      adjustmentType: adjustment.adjustmentType,
+      adjustmentAmount: adjustment.adjustmentAmount,
+      actualCashAmount: adjustment.actualCashAmount,
+      balanceAdjustmentAmount: adjustment.balanceAdjustmentAmount,
+      discountAmount:
+        adjustment.adjustmentType === ADJUSTMENT_TYPES.DISCOUNT
+          ? adjustment.adjustmentAmount
+          : 0,
+      finalAmount: adjustment.actualCashAmount,
+      paymentType,
+      account: paymentAccount._id,
+      description,
       notes,
-    );
+      reference: reference || existingPayment?.reference || "",
+      originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+      userId,
+    };
 
     let bill;
     let journal;
     let adjustmentJournal;
+    let accountIds = [];
     session = await mongoose.startSession();
     await session.withTransaction(async () => {
-      [bill] = await PayBill.create(
-        [
-          {
-            supplier: vendor.supplierId,
-            partyId: vendor.partyId,
-            date: formatDateInput(paymentDate, req.body.date),
-            time,
-            billNo,
-            amount,
-            adjustmentType: adjustment.adjustmentType,
-            adjustmentAmount: adjustment.adjustmentAmount,
-            actualCashAmount: adjustment.actualCashAmount,
-            balanceAdjustmentAmount: adjustment.balanceAdjustmentAmount,
-            discountAmount:
-              adjustment.adjustmentType === ADJUSTMENT_TYPES.DISCOUNT
-                ? adjustment.adjustmentAmount
-                : 0,
-            finalAmount: adjustment.actualCashAmount,
-            paymentType,
-            account: paymentAccount._id,
-            description,
-            notes,
-            reference,
-            originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
-            userId,
-          },
-        ],
-        { session },
-      );
+      if (existingPayment) {
+        bill = await PayBill.findOne(travelVendorPaymentQuery(req)).session(session);
+        if (!bill) throw createHttpError(404, "Travel vendor payment not found");
+        const reversal = await reverseTravelJournals({
+          userId: toObjectId(userId, "user"),
+          referenceId: bill._id,
+          originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+          sourceTypes: TRAVEL_PAYMENT_REVERSAL_SOURCE_TYPES.vendor,
+          session,
+          reason: "Travel vendor payment edited",
+        });
+        if (!reversal.journals.length) {
+          throw createHttpError(409, "Travel vendor payment journal was not found for reversal");
+        }
+        accountIds = reversal.accountIds;
+        bill.set(paymentData);
+      } else {
+        [bill] = await PayBill.create([paymentData], { session });
+      }
 
       journal = await createPaymentEntry({
         userId,
@@ -1100,6 +1138,7 @@ exports.createTravelVendorPayment = async (req, res) => {
     });
 
     await recalculateTravelSoftDeleteAccounts([
+      ...accountIds,
       paymentAccount._id,
       vendor.accountId,
       ...(adjustmentJournal?.lines || []).map((line) => line.account),
@@ -1117,13 +1156,14 @@ exports.createTravelVendorPayment = async (req, res) => {
     try {
       await logActivity({
         req,
-        action: "create",
+        action: existingPayment ? "update" : "create",
         module: "travel.vendorPayments",
         entityType: "PayBill",
         entityId: bill._id,
         title: `Travel Vendor Payment ${billNo}`,
         billNo,
         description,
+        before: existingPayment?.toObject(),
         after: bill,
         createdBy: actorId,
       });
@@ -1136,7 +1176,7 @@ exports.createTravelVendorPayment = async (req, res) => {
 
     clearTravelReportCache(userId);
 
-    return res.status(201).json({
+    return res.status(existingPayment ? 200 : 201).json({
       payment: bill,
       journalEntryId: journal._id,
       vendor: serializeCounterparty(vendor),

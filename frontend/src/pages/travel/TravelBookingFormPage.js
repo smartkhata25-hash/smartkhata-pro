@@ -150,9 +150,10 @@ import {
   TRAVEL_DOCUMENT_ACTIONS,
 } from '../../components/travel/bookings/form/travelBookingDocumentActions';
 import {
-  applyCustomerReceiptAmountChange,
   buildInvoiceExtraPaymentWarnings,
   calculateInvoicePaymentSummary,
+  createEmptyCustomerPayment,
+  createTravelPaymentComponentId,
   normalizeCustomerReceiptForPayload,
 } from '../../components/travel/bookings/form/bookingPaymentUtils';
 import {
@@ -831,6 +832,9 @@ const TravelBookingFormPage = () => {
           value?.customerPartyId ||
           value?.notes ||
           value?.receivedAmount ||
+          value?.customerPayments?.some(
+            (payment) => payment?.receivedAmount || payment?.accountId
+          ) ||
           value?.vendorPayments?.some((payment) => payment?.paidAmount || payment?.accountId) ||
           value?.bookingItems?.some(
             (item) =>
@@ -1055,19 +1059,28 @@ const TravelBookingFormPage = () => {
 
   const effectiveVendorPayments = useMemo(
     () =>
-      vendorCostSummary.groups.map((group) => {
-        const current = (formState.vendorPayments || []).find(
+      vendorCostSummary.groups.flatMap((group) => {
+        const currentRows = (formState.vendorPayments || []).filter(
           (payment) => getVendorCounterpartyKey(payment) === group.key
         );
 
-        return {
+        const rows = currentRows.length
+          ? currentRows
+          : [{
+              componentId: `vendor-payment-${group.key}`,
+              paidAmount: '',
+              paymentType: 'cash',
+              accountId: '',
+            }];
+        return rows.map((current) => ({
+          componentId: current.componentId || createTravelPaymentComponentId(),
           vendorType: group.vendorType,
           vendorId: group.vendorId,
           vendorPartyId: group.vendorPartyId,
           paidAmount: current?.paidAmount ?? '',
           paymentType: current?.paymentType || 'cash',
           accountId: current?.accountId || '',
-        };
+        }));
       }),
     [formState.vendorPayments, vendorCostSummary.groups]
   );
@@ -1244,13 +1257,14 @@ const TravelBookingFormPage = () => {
       localTotals,
       vendorGroups: vendorCostSummary.groups,
       vendorPayments: effectiveVendorPayments,
+      customerPayments: formState.customerPayments || [],
     });
     return {
       ...localTotals,
       ...invoiceSummary,
       vendorPaid: invoiceSummary.vendorPaidNow,
     };
-  }, [effectiveVendorPayments, localTotals, vendorCostSummary.groups]);
+  }, [effectiveVendorPayments, formState.customerPayments, localTotals, vendorCostSummary.groups]);
 
   const advanceWarnings = useMemo(() => {
     const customerName = customerCounterparties.find(
@@ -1283,47 +1297,102 @@ const TravelBookingFormPage = () => {
   }, [modal]);
 
   const updateRoot = (field, value) => {
-    setFormState((current) =>
-      field === 'receivedAmount'
-        ? applyCustomerReceiptAmountChange(current, value)
-        : {
-            ...current,
-            [field]: value,
-          }
-    );
+    setFormState((current) => ({ ...current, [field]: value }));
   };
 
-  const updateVendorPayment = (vendorKey, field, value) => {
+  const updateCustomerPayment = (componentId, field, value) => {
     setFormState((current) => {
-      const existing = (current.vendorPayments || []).find(
-        (payment) => getVendorCounterpartyKey(payment) === vendorKey
+      const rows = current.customerPayments?.length
+        ? current.customerPayments
+        : [createEmptyCustomerPayment()];
+      return {
+        ...current,
+        customerPayments: rows.map((payment) =>
+          payment.componentId === componentId ? { ...payment, [field]: value } : payment
+        ),
+      };
+    });
+  };
+
+  const addCustomerPayment = () => {
+    setFormState((current) => ({
+      ...current,
+      customerPayments: [...(current.customerPayments || []), createEmptyCustomerPayment()],
+    }));
+  };
+
+  const removeCustomerPayment = (componentId) => {
+    setFormState((current) => {
+      const remaining = (current.customerPayments || []).filter(
+        (payment) => payment.componentId !== componentId
       );
+      return {
+        ...current,
+        customerPayments: remaining.length ? remaining : [createEmptyCustomerPayment()],
+      };
+    });
+  };
+
+  const updateVendorPayment = (vendorKey, componentId, field, value) => {
+    setFormState((current) => {
       const group = vendorCostSummary.groups.find((candidate) => candidate.key === vendorKey);
 
       if (!group) {
         return current;
       }
 
-      const nextPayment = {
-        vendorType: group.vendorType,
-        vendorId: group.vendorId,
-        vendorPartyId: group.vendorPartyId,
-        paidAmount: existing?.paidAmount ?? '',
-        paymentType: existing?.paymentType || 'cash',
-        accountId: existing?.accountId || '',
-        [field]: value,
-      };
+      const existingRows = current.vendorPayments || [];
+      const exists = existingRows.some((payment) => payment.componentId === componentId);
+      const nextRows = exists
+        ? existingRows.map((payment) =>
+            payment.componentId === componentId ? { ...payment, [field]: value } : payment
+          )
+        : [
+            ...existingRows,
+            {
+              componentId,
+              vendorType: group.vendorType,
+              vendorId: group.vendorId,
+              vendorPartyId: group.vendorPartyId,
+              paidAmount: '',
+              paymentType: 'cash',
+              accountId: '',
+              [field]: value,
+            },
+          ];
 
       return {
         ...current,
-        vendorPayments: [
-          ...(current.vendorPayments || []).filter(
-            (payment) => getVendorCounterpartyKey(payment) !== vendorKey
-          ),
-          nextPayment,
-        ],
+        vendorPayments: nextRows,
       };
     });
+  };
+
+  const addVendorPayment = (group) => {
+    setFormState((current) => ({
+      ...current,
+      vendorPayments: [
+        ...(current.vendorPayments || []),
+        {
+          componentId: createTravelPaymentComponentId(),
+          vendorType: group.vendorType,
+          vendorId: group.vendorId,
+          vendorPartyId: group.vendorPartyId,
+          paidAmount: '',
+          paymentType: 'cash',
+          accountId: '',
+        },
+      ],
+    }));
+  };
+
+  const removeVendorPayment = (componentId) => {
+    setFormState((current) => ({
+      ...current,
+      vendorPayments: (current.vendorPayments || []).filter(
+        (payment) => payment.componentId !== componentId
+      ),
+    }));
   };
 
   const updateReminderSettings = (value) => {
@@ -3189,8 +3258,11 @@ const TravelBookingFormPage = () => {
       }
     }
 
-    if (numberValue(formState.receivedAmount) > 0 && !formState.accountId) {
-      return 'Customer payment account is required.';
+    for (const payment of customerPaymentRows) {
+      const receivedAmount = numberValue(payment.receivedAmount);
+      if (receivedAmount > 0 && (!payment.paymentType || !payment.accountId)) {
+        return 'Payment type and account are required for each customer receipt.';
+      }
     }
 
     for (const payment of effectiveVendorPayments) {
@@ -6297,7 +6369,9 @@ const TravelBookingFormPage = () => {
 
   const attachments = formState.attachments || [];
 
-  const showCustomerPayment = numberValue(formState.receivedAmount) > 0;
+  const customerPaymentRows = formState.customerPayments?.length
+    ? formState.customerPayments
+    : [createEmptyCustomerPayment()];
 
   const canSubmitFinal = !saving && !loading && (!isEditMode || !accountingLocked);
   const canSaveDocumentVersion = isEditMode ? canEdit : canCreate;
@@ -6618,15 +6692,33 @@ const TravelBookingFormPage = () => {
               <div className="space-y-4">
                 {/* CUSTOMER RECEIPT */}
                 <div className="rounded-xl border border-emerald-100 bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/60 p-3">
-                  <div className="mb-3 flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
-                      <FaWallet aria-hidden="true" />
-                    </span>
-
-                    <p className="text-sm font-black text-slate-900">Customer Receipt</p>
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
+                        <FaWallet aria-hidden="true" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-black text-slate-900">Customer Receipt</p>
+                        <p className="text-[10px] font-bold text-slate-500">
+                          Received {formatMoney(totals.customerReceived, baseCurrency)} · Due{' '}
+                          {formatMoney(totals.customerDue, baseCurrency)}
+                        </p>
+                      </div>
+                    </div>
+                    {!accountingLocked && (
+                      <button
+                        type="button"
+                        onClick={addCustomerPayment}
+                        title="Add payment account"
+                        aria-label="Add customer payment account"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                      >
+                        <FaPlus aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="mb-3 max-w-xs">
                     <MoneyField
                       labelKey="travel.booking.fields.discountAmount"
                       value={formState.discountAmount}
@@ -6634,46 +6726,76 @@ const TravelBookingFormPage = () => {
                       onChange={(value) => updateRoot('discountAmount', value)}
                     />
 
-                    <MoneyField
-                      labelKey="travel.booking.fields.receivedAmount"
-                      value={formState.receivedAmount}
-                      disabled={accountingLocked}
-                      onChange={(value) => updateRoot('receivedAmount', value)}
-                    />
+                  </div>
 
-                    <label>
-                      <FieldLabel>{t('travel.booking.fields.paymentType')}</FieldLabel>
-
-                      <select
-                        value={formState.paymentType || 'cash'}
-                        disabled={accountingLocked || !showCustomerPayment}
-                        onChange={(event) => updateRoot('paymentType', event.target.value)}
-                        className={selectClass}
+                  <div className="space-y-2">
+                    {customerPaymentRows.map((payment) => (
+                      <div
+                        key={payment.componentId}
+                        className="grid grid-cols-1 items-end gap-2 rounded-lg border border-emerald-100 bg-white p-2 sm:grid-cols-[minmax(120px,1fr)_130px_minmax(150px,1fr)_36px]"
                       >
-                        <option value="cash">{t('payment.cash')}</option>
-                        <option value="online">{t('payment.online')}</option>
-                        <option value="cheque">{t('payment.cheque')}</option>
-                      </select>
-                    </label>
-
-                    <label>
-                      <FieldLabel>{t('travel.booking.fields.paymentAccount')}</FieldLabel>
-
-                      <select
-                        value={formState.accountId || ''}
-                        disabled={accountingLocked || !showCustomerPayment}
-                        onChange={(event) => updateRoot('accountId', event.target.value)}
-                        className={selectClass}
-                      >
-                        <option value="">{t('travel.booking.placeholders.paymentAccount')}</option>
-
-                        {paymentAccounts.map((account) => (
-                          <option key={account._id} value={account._id}>
-                            {[account.name, account.code].filter(Boolean).join(' - ')}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        <MoneyField
+                          labelKey="travel.booking.fields.receivedAmount"
+                          value={payment.receivedAmount}
+                          disabled={accountingLocked}
+                          onChange={(value) =>
+                            updateCustomerPayment(payment.componentId, 'receivedAmount', value)
+                          }
+                        />
+                        <label>
+                          <FieldLabel>{t('travel.booking.fields.paymentType')}</FieldLabel>
+                          <select
+                            value={payment.paymentType || 'cash'}
+                            disabled={accountingLocked}
+                            onChange={(event) =>
+                              updateCustomerPayment(
+                                payment.componentId,
+                                'paymentType',
+                                event.target.value
+                              )
+                            }
+                            className={selectClass}
+                          >
+                            <option value="cash">{t('payment.cash')}</option>
+                            <option value="online">{t('payment.online')}</option>
+                            <option value="cheque">{t('payment.cheque')}</option>
+                          </select>
+                        </label>
+                        <label>
+                          <FieldLabel>{t('travel.booking.fields.paymentAccount')}</FieldLabel>
+                          <select
+                            value={payment.accountId || ''}
+                            disabled={accountingLocked}
+                            onChange={(event) =>
+                              updateCustomerPayment(
+                                payment.componentId,
+                                'accountId',
+                                event.target.value
+                              )
+                            }
+                            className={selectClass}
+                          >
+                            <option value="">{t('travel.booking.placeholders.paymentAccount')}</option>
+                            {paymentAccounts.map((account) => (
+                              <option key={account._id} value={account._id}>
+                                {[account.name, account.code].filter(Boolean).join(' - ')}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {!accountingLocked && (
+                          <button
+                            type="button"
+                            onClick={() => removeCustomerPayment(payment.componentId)}
+                            title="Remove payment row"
+                            aria-label="Remove customer payment row"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100"
+                          >
+                            <FaTrash aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
 
                 </div>
@@ -6705,16 +6827,16 @@ const TravelBookingFormPage = () => {
 
                   <div className="space-y-2">
                     {vendorCostSummary.groups.map((group) => {
-                      const payment = effectiveVendorPayments.find(
+                      const payments = effectiveVendorPayments.filter(
                         (candidate) => getVendorCounterpartyKey(candidate) === group.key
                       );
-
+                      const payment = payments[0];
                       const paidAmount = numberValue(payment?.paidAmount);
 
                       const vendorBalance = totals.vendorBalances.find((row) => row.key === group.key);
 
                       const vendorRecord = vendorCounterparties.find(
-                        (record) => String(record._id) === group.key
+                        (record) => getVendorCounterpartyKey(record) === group.key
                       );
 
                       return (
@@ -6722,7 +6844,20 @@ const TravelBookingFormPage = () => {
                           key={group.key}
                           className="rounded-lg border border-amber-100 bg-white p-2"
                         >
-                          <div className="grid grid-cols-[minmax(150px,1fr)_130px_130px_130px] items-end gap-2 overflow-x-auto">
+                          <div className="mb-2 flex justify-end">
+                            {!accountingLocked && (
+                              <button
+                                type="button"
+                                onClick={() => addVendorPayment(group)}
+                                title="Add vendor payment account"
+                                aria-label="Add vendor payment account"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-white shadow-sm hover:bg-amber-600"
+                              >
+                                <FaPlus aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-[minmax(150px,1fr)_130px_130px_130px_40px] items-end gap-2 overflow-x-auto">
                             <div className="min-w-[150px] pb-2">
                               <p className="truncate text-xs font-black text-slate-900">
                                 {vendorRecord ? getVendorLabel(vendorRecord) : group.key}
@@ -6743,7 +6878,12 @@ const TravelBookingFormPage = () => {
                               disabled={accountingLocked}
                               accent
                               onChange={(value) =>
-                                updateVendorPayment(group.key, 'paidAmount', value)
+                                updateVendorPayment(
+                                  group.key,
+                                  payment.componentId,
+                                  'paidAmount',
+                                  value
+                                )
                               }
                             />
 
@@ -6757,6 +6897,7 @@ const TravelBookingFormPage = () => {
                                   onChange={(event) =>
                                     updateVendorPayment(
                                       group.key,
+                                      payment.componentId,
                                       'paymentType',
                                       event.target.value
                                     )
@@ -6778,7 +6919,12 @@ const TravelBookingFormPage = () => {
                                   value={payment?.accountId || ''}
                                   disabled={accountingLocked}
                                   onChange={(event) =>
-                                    updateVendorPayment(group.key, 'accountId', event.target.value)
+                                    updateVendorPayment(
+                                      group.key,
+                                      payment.componentId,
+                                      'accountId',
+                                      event.target.value
+                                    )
                                   }
                                   className={selectClass}
                                 >
@@ -6794,7 +6940,97 @@ const TravelBookingFormPage = () => {
                                 </select>
                               </label>
                             )}
+                            {!accountingLocked && (
+                              <button
+                                type="button"
+                                onClick={() => removeVendorPayment(payment.componentId)}
+                                title="Remove vendor payment row"
+                                aria-label="Remove vendor payment row"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100"
+                              >
+                                <FaTrash aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
+
+                          {payments.slice(1).map((extraPayment) => (
+                            <div
+                              key={extraPayment.componentId}
+                              className="mt-2 grid grid-cols-[minmax(150px,1fr)_130px_130px_130px_40px] items-end gap-2 overflow-x-auto rounded-lg border border-amber-100 bg-amber-50/30 p-2"
+                            >
+                              <div />
+                              <MoneyField
+                                labelKey="travel.booking.fields.vendorPaidAmount"
+                                value={extraPayment.paidAmount ?? ''}
+                                disabled={accountingLocked}
+                                accent
+                                onChange={(value) =>
+                                  updateVendorPayment(
+                                    group.key,
+                                    extraPayment.componentId,
+                                    'paidAmount',
+                                    value
+                                  )
+                                }
+                              />
+                              <label>
+                                <FieldLabel>Payment Type</FieldLabel>
+                                <select
+                                  value={extraPayment.paymentType || 'cash'}
+                                  disabled={accountingLocked}
+                                  onChange={(event) =>
+                                    updateVendorPayment(
+                                      group.key,
+                                      extraPayment.componentId,
+                                      'paymentType',
+                                      event.target.value
+                                    )
+                                  }
+                                  className={selectClass}
+                                >
+                                  <option value="cash">{t('payment.cash')}</option>
+                                  <option value="online">{t('payment.online')}</option>
+                                  <option value="cheque">{t('payment.cheque')}</option>
+                                </select>
+                              </label>
+                              <label>
+                                <FieldLabel>Payment Account</FieldLabel>
+                                <select
+                                  value={extraPayment.accountId || ''}
+                                  disabled={accountingLocked}
+                                  onChange={(event) =>
+                                    updateVendorPayment(
+                                      group.key,
+                                      extraPayment.componentId,
+                                      'accountId',
+                                      event.target.value
+                                    )
+                                  }
+                                  className={selectClass}
+                                >
+                                  <option value="">
+                                    {t('travel.booking.placeholders.paymentAccount')}
+                                  </option>
+                                  {paymentAccounts.map((account) => (
+                                    <option key={account._id} value={account._id}>
+                                      {[account.name, account.code].filter(Boolean).join(' - ')}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              {!accountingLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeVendorPayment(extraPayment.componentId)}
+                                  title="Remove vendor payment row"
+                                  aria-label="Remove vendor payment row"
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100"
+                                >
+                                  <FaTrash aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       );
                     })}

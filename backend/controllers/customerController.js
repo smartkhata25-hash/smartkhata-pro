@@ -1727,6 +1727,15 @@ const updateTravelCustomer = async (req, res) => {
       return res.status(404).json({ message: "Travel customer not found" });
     }
 
+    if (
+      req.body?.openingBalanceResetTravelOnly === true &&
+      customer.moduleScope === MODULE_SCOPES.BOTH
+    ) {
+      return res.status(409).json({
+        message: "Shared customer opening balance cannot be removed from Travel without affecting Trading. Edit the shared account instead.",
+      });
+    }
+
     const before = customer.toObject();
     const cleanName = hasOwn(req.body, "name")
       ? String(req.body.name || "").trim()

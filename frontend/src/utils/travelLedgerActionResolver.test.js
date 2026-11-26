@@ -139,5 +139,59 @@ test('Edit paths exist only for supported, permitted Travel source records', () 
       },
       allowAll
     )
-  ).toBe('');
+  ).toBe(`/travel/vendor-payments/${ids.vendorPayment}/edit`);
+});
+
+test('invoice payment deletion targets the exact invoice and journal component', () => {
+  expect(
+    resolveTravelLedgerDeleteTarget(
+      {
+        _id: '64a000000000000000000009',
+        sourceType: 'receive_payment',
+        originModule: 'travel_invoice',
+        referenceId: ids.invoice,
+      },
+      allowAll
+    )
+  ).toMatchObject({
+    action: 'invoicePayment',
+    id: ids.invoice,
+    journalId: '64a000000000000000000009',
+  });
+});
+
+test('Travel opening balances resolve to source editors and safe reset actions', () => {
+  const entry = {
+    _id: '64a000000000000000000010',
+    sourceType: 'travel_adjustment',
+    originModule: 'travel_customer_opening_balance',
+    referenceId: '64a000000000000000000011',
+    isOpening: true,
+  };
+  expect(resolveTravelLedgerEditPath(entry, allowAll)).toBe(
+    '/travel/customers?editId=64a000000000000000000011'
+  );
+  expect(resolveTravelLedgerDeleteTarget(entry, allowAll)).toMatchObject({
+    action: 'customerOpening',
+    id: '64a000000000000000000011',
+  });
+});
+
+test('refund settlement deletion preserves its source and exact journal identity', () => {
+  expect(
+    resolveTravelLedgerDeleteTarget(
+      {
+        _id: '64a000000000000000000012',
+        sourceType: 'purchase_return_payment',
+        originModule: 'travel_vendor_return',
+        referenceId: ids.vendorReturn,
+      },
+      allowAll
+    )
+  ).toMatchObject({
+    action: 'vendorRefundSettlement',
+    id: ids.vendorReturn,
+    sourceType: 'travel_vendor_return',
+    journalId: '64a000000000000000000012',
+  });
 });

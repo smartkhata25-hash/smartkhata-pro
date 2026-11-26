@@ -64,6 +64,32 @@ test("customer-facing service details remove only a complete generated currency 
   assert.match(manualOnly.items[0].details.join("\n"), /Customer approved USD 133\.33/);
 });
 
+test("split customer receipts print public payment labels and never vendor internals", () => {
+  const built = buildInvoice({
+    sellingTotal: 70000,
+    netSale: 70000,
+    receivedAmount: 70000,
+    customerDue: 0,
+    customerPayments: [
+      { receivedAmount: 20000, paymentType: "online", accountId: { name: "Meezan Bank" } },
+      { receivedAmount: 30000, paymentType: "online", accountId: { name: "Bank Alfalah" } },
+      { receivedAmount: 20000, paymentType: "cash", accountId: { name: "Hand Cash" } },
+    ],
+    vendorPayments: [{ paidAmount: 55000, accountId: { name: "Private Vendor Bank" } }],
+    costTotal: 60000,
+    grossProfit: 10000,
+  });
+  const html = renderTravelInvoiceHtml(built);
+
+  assert.equal(built.paymentDetails.length, 3);
+  assert.match(html, /Payment Details/);
+  assert.match(html, /Meezan Bank/);
+  assert.match(html, /Bank Alfalah/);
+  assert.match(html, /Hand Cash/);
+  assert.match(html, /Total Received/);
+  assert.doesNotMatch(html, /Private Vendor Bank|Vendor Payment|Gross Profit|60,000/);
+});
+
 test("traveler names stay in the top table while ticket facts and different passengers remain", () => {
   const travelerId = "64f000000000000000000001";
   const built = buildInvoice({

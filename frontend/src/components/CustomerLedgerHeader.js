@@ -5,6 +5,7 @@ import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
 import WhatsAppShareModal from '../components/WhatsAppShareModal';
 import { FaRegClock, FaWhatsapp } from 'react-icons/fa';
 import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
+import CompactDateInput from './CompactDateInput';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 const CustomerLedgerHeader = ({
@@ -306,29 +307,9 @@ const CustomerLedgerHeader = ({
             />
 
             {/* Dates */}
-            <input
-              type="date"
-              value={start}
-              onChange={(e) => setStart(e.target.value)}
-              style={{
-                height: 30,
-                borderRadius: 8,
-                border: '1px solid #93c5fd',
-                background: '#ffffff',
-              }}
-            />
+            <CompactDateInput value={start} onChange={setStart} label={t('date.from')} variant="from" max={end || undefined} />
 
-            <input
-              type="date"
-              value={end}
-              onChange={(e) => setEnd(e.target.value)}
-              style={{
-                height: 30,
-                borderRadius: 8,
-                border: '1px solid #93c5fd',
-                background: '#ffffff',
-              }}
-            />
+            <CompactDateInput value={end} onChange={setEnd} label={t('date.to')} variant="to" min={start || undefined} />
 
             {/* Load */}
             <button
@@ -506,33 +487,9 @@ const CustomerLedgerHeader = ({
             />
 
             {/* Dates */}
-            <input
-              type="date"
-              value={start}
-              onChange={(e) => setStart(e.target.value)}
-              style={{
-                height: 36,
-                width: 120,
-                borderRadius: 8,
-                border: '1px solid #93c5fd',
-                padding: '0 10px',
-                background: '#ffffff',
-              }}
-            />
+            <CompactDateInput value={start} onChange={setStart} label={t('date.from')} variant="from" max={end || undefined} />
 
-            <input
-              type="date"
-              value={end}
-              onChange={(e) => setEnd(e.target.value)}
-              style={{
-                height: 36,
-                width: 120,
-                borderRadius: 8,
-                border: '1px solid #93c5fd',
-                padding: '0 10px',
-                background: '#ffffff',
-              }}
-            />
+            <CompactDateInput value={end} onChange={setEnd} label={t('date.to')} variant="to" min={start || undefined} />
 
             {/* Load */}
             <button

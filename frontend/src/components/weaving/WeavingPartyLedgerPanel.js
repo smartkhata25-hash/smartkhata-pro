@@ -25,9 +25,8 @@ import { hasPermission } from '../../utils/permissionHelper';
 import { sendWhatsAppReminder } from '../../utils/whatsapp';
 import { formatDocumentReference, formatReferenceText } from '../../utils/referenceDisplay';
 import { sendPdfToWhatsApp } from '../../utils/whatsappPdf';
-
-const control =
-  'h-9 rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100';
+import CompactDateInput from '../CompactDateInput';
+import { t } from '../../i18n/i18n';
 
 const money = (value) =>
   `Rs. ${formatMoneyDisplay(value)}`;
@@ -344,32 +343,20 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
 
       {/* DATE FILTER + PRINT / PDF */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-        <input
-          type="date"
-          aria-label="From date"
-          title="From date"
-          className={`${control} w-[170px]`}
+        <CompactDateInput
           value={dates.from}
-          onChange={(event) =>
-            setDates({
-              ...dates,
-              from: event.target.value,
-            })
-          }
+          onChange={(value) => setDates({ ...dates, from: value })}
+          label={t('date.from')}
+          variant="from"
+          max={dates.to || undefined}
         />
 
-        <input
-          type="date"
-          aria-label="To date"
-          title="To date"
-          className={`${control} w-[170px]`}
+        <CompactDateInput
           value={dates.to}
-          onChange={(event) =>
-            setDates({
-              ...dates,
-              to: event.target.value,
-            })
-          }
+          onChange={(value) => setDates({ ...dates, to: value })}
+          label={t('date.to')}
+          variant="to"
+          min={dates.from || undefined}
         />
 
         <button
@@ -519,6 +506,22 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
                 </tr>
               )}
             </tbody>
+            <tfoot className="sticky bottom-0 z-10 bg-gradient-to-r from-slate-100 via-teal-50 to-slate-100 text-xs font-bold">
+              <tr>
+                <td colSpan="4" className="border-t-2 border-slate-300 px-3 py-2 text-right text-slate-700">
+                  {t('ledger.totals')}
+                </td>
+                <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-center text-slate-800">
+                  {ledgerAmount(ledger.summary.debit)}
+                </td>
+                <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-center text-emerald-700">
+                  {ledgerAmount(ledger.summary.credit)}
+                </td>
+                <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-center text-blue-700">
+                  {ledgerAmount(ledger.summary.closing)}
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       ) : (

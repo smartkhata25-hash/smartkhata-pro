@@ -320,7 +320,7 @@ const TravelPartiesPage = () => {
       });
   }, [filters, isHiddenTab, parties]);
 
-  const openDetails = (party = null) => {
+  const openDetails = useCallback((party = null) => {
     const openingBalance = Number(party?.openingBalance || 0);
 
     setEditingParty(party);
@@ -338,7 +338,18 @@ const TravelPartiesPage = () => {
     );
     setFormError('');
     setDetailsOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    const editId = searchParams.get('editId');
+    if (!editId || loading || detailsOpen || !canManage) return;
+    const party = parties.find((row) => String(row._id) === String(editId));
+    if (!party) return;
+    openDetails(party);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('editId');
+    setSearchParams(nextParams, { replace: true });
+  }, [canManage, detailsOpen, loading, openDetails, parties, searchParams, setSearchParams]);
 
   const closeDetails = () => {
     if (submitting) return;
@@ -528,7 +539,7 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
     {
       key: 'name',
       labelKey: 'travel.parties.columns.party',
-      className: 'w-[22%]',
+      className: isHiddenTab ? 'w-[22%]' : 'w-[25%]',
       render: (party) => (
         <div className="min-w-0">
           <p className="truncate font-extrabold text-slate-900">{party.name || '-'}</p>
@@ -539,13 +550,13 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
     {
       key: 'role',
       labelKey: 'travel.parties.columns.role',
-      className: 'w-[12%]',
+      className: isHiddenTab ? 'w-[12%]' : 'w-[14%]',
       render: (party) => t(`travel.parties.roles.${party.role || 'both'}`),
     },
     {
       key: 'balance',
       labelKey: 'travel.parties.columns.balance',
-      className: 'w-[17%]',
+      className: isHiddenTab ? 'w-[17%]' : 'w-[20%]',
       render: (party) => {
         const balance = getPartyBalance(party);
 
@@ -562,16 +573,19 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
     {
       key: 'openingBalance',
       labelKey: 'travel.parties.columns.openingBalance',
-      className: 'w-[14%]',
+      className: isHiddenTab ? 'w-[14%]' : 'w-[16%]',
       render: (party) => formatTravelMoney(party.openingBalance || 0),
     },
-    {
-      key: 'status',
-      labelKey: 'travel.parties.columns.status',
-      className: 'w-[10%]',
-      render: (party) =>
-        isHiddenTab ? getHiddenReasonLabel(party) : t('travel.common.active'),
-    },
+    ...(isHiddenTab
+      ? [
+          {
+            key: 'status',
+            labelKey: 'travel.parties.columns.status',
+            className: 'w-[10%]',
+            render: (party) => getHiddenReasonLabel(party),
+          },
+        ]
+      : []),
     {
       key: 'actions',
       labelKey: 'travel.common.actions',
@@ -760,7 +774,6 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
   return (
     <TravelMasterPageFrame
       titleKey="travel.parties.title"
-      subtitleKey="travel.parties.subtitle"
       actions={
         canManage ? (
           <TravelActionButton icon={FaPlus} onClick={() => openDetails()}>

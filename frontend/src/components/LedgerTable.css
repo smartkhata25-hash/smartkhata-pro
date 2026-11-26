@@ -1,3 +1,41 @@
 .no-print div::-webkit-scrollbar {
   display: none;
 }
+
+.table-wrapper {
+  display: flex;
+  flex-direction: column;
+}
+
+.ledger-fixed-layout {
+  table-layout: fixed;
+}
+
+.ledger-fixed-layout .col-date {
+  width: 110px;
+}
+
+.ledger-fixed-layout .col-time {
+  width: 80px;
+}
+
+.ledger-fixed-layout .col-billNo,
+.ledger-fixed-layout .col-source {
+  width: 130px;
+}
+
+.ledger-fixed-layout .col-via,
+.ledger-fixed-layout .col-attachment,
+.ledger-fixed-layout .col-actions {
+  width: 110px;
+}
+
+.ledger-fixed-layout .col-description {
+  width: 230px;
+}
+
+.ledger-fixed-layout .col-debit,
+.ledger-fixed-layout .col-credit,
+.ledger-fixed-layout .col-balance {
+  width: 130px;
+}

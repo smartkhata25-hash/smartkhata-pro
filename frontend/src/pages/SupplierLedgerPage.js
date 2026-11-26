@@ -6,6 +6,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 
 import PageLayout from '../components/PageLayout';
 import LedgerTable from '../components/LedgerTable';
+import CompactDateInput from '../components/CompactDateInput';
 import { t, getCurrentLanguage } from '../i18n/i18n';
 import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
 import WhatsAppShareModal from '../components/WhatsAppShareModal';
@@ -692,30 +693,20 @@ export default function SupplierLedgerPage() {
               }}
             />
 
-            <input
-              type="date"
+            <CompactDateInput
               value={start}
-              onChange={(e) => setStart(e.target.value)}
-              style={{
-                height: window.innerWidth < 768 ? 32 : 36,
-                borderRadius: 8,
-                border: '1px solid #93c5fd',
-                padding: window.innerWidth < 768 ? '0 4px' : '0 10px',
-                background: '#ffffff',
-              }}
+              onChange={setStart}
+              label={t('date.from')}
+              variant="from"
+              max={end || undefined}
             />
 
-            <input
-              type="date"
+            <CompactDateInput
               value={end}
-              onChange={(e) => setEnd(e.target.value)}
-              style={{
-                height: window.innerWidth < 768 ? 32 : 36,
-                borderRadius: 8,
-                border: '1px solid #93c5fd',
-                padding: window.innerWidth < 768 ? '0 4px' : '0 10px',
-                background: '#ffffff',
-              }}
+              onChange={setEnd}
+              label={t('date.to')}
+              variant="to"
+              min={start || undefined}
             />
 
             <button

@@ -7,6 +7,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import PageLayout from '../components/PageLayout';
 import WhatsAppShareModal from '../components/WhatsAppShareModal';
+import CompactDateInput from '../components/CompactDateInput';
+import LedgerSummaryFooter from '../components/LedgerSummaryFooter';
 
 import { fetchParties } from '../services/partyService';
 import { getPartyDetailedLedger } from '../services/partyDetailLedgerService';
@@ -627,19 +629,9 @@ const PartyDetailLedgerPage = () => {
             )}
           </div>
 
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            style={dateInput}
-          />
+          <CompactDateInput value={startDate} onChange={setStartDate} label={t('date.from')} variant="from" max={endDate || undefined} />
 
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            style={dateInput}
-          />
+          <CompactDateInput value={endDate} onChange={setEndDate} label={t('date.to')} variant="to" min={startDate || undefined} />
 
           <button
             style={blueButton}
@@ -1056,6 +1048,14 @@ const PartyDetailLedgerPage = () => {
         </div>
       )}
 
+      {filteredBlocks.length > 0 && (
+        <LedgerSummaryFooter
+          moneyIn={summaryMoneyIn}
+          moneyOut={summaryMoneyOut}
+          closing={summary.closing}
+        />
+      )}
+
       <WhatsAppShareModal
         open={showShareModal}
         onClose={() => setShowShareModal(false)}
@@ -1103,15 +1103,6 @@ const inputStyle = {
   padding: '0 10px',
   background: '#ffffff',
   fontWeight: 600,
-};
-
-const dateInput = {
-  height: window.innerWidth < 768 ? 32 : 36,
-
-  borderRadius: 8,
-  border: '1px solid #93c5fd',
-  padding: '0 10px',
-  background: '#ffffff',
 };
 
 const smallSelect = {

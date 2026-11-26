@@ -44,6 +44,12 @@ router.put(
 );
 
 router.delete(
+  "/:id/payments/:journalId",
+  requirePermission("travel.bookings.edit"),
+  ctrl.removeTravelBookingPayment,
+);
+
+router.delete(
   "/:id",
   requirePermission("travel.bookings.edit"),
   ctrl.archiveTravelBooking,

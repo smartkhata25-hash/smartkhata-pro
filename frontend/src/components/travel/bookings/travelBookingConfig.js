@@ -8,7 +8,11 @@ import {
   getLocalTimeInputValue,
 } from '../../../utils/localDateTime';
 import { getUmrahNightsInputValue } from '../umrah/umrahStayNights';
-import { normalizeTravelPaymentTypeForEdit } from './form/bookingPaymentUtils';
+import {
+  createEmptyCustomerPayment,
+  createTravelPaymentComponentId,
+  normalizeTravelPaymentTypeForEdit,
+} from './form/bookingPaymentUtils';
 import { alignTravelerDetailRows } from './form/travelerOccurrenceUtils';
 import { resolveBookingCurrencyRateSnapshot } from './form/bookingFormUtils';
 
@@ -636,6 +640,8 @@ export const createInitialBookingForm = (serviceType = 'air_ticket') => {
 
     receivedAmount: '',
 
+    customerPayments: [createEmptyCustomerPayment()],
+
     paymentType: 'cash',
 
     accountId: '',
@@ -1061,6 +1067,7 @@ const prepareBookingItemForForm = (item = {}) => {
 const prepareVendorPaymentsForForm = (booking = {}, bookingItems = []) => {
   if (Array.isArray(booking.vendorPayments)) {
     return booking.vendorPayments.map((payment) => ({
+      componentId: payment?.componentId || createTravelPaymentComponentId(),
       vendorType:
         payment?.vendorType === 'party' || payment?.vendorPartyId ? 'party' : 'vendor',
       vendorId: getRecordId(payment?.vendorId),
@@ -1085,6 +1092,7 @@ const prepareVendorPaymentsForForm = (booking = {}, bookingItems = []) => {
 
     const key = `${vendorType}:${id}`;
     const current = legacyPayments.get(key) || {
+      componentId: createTravelPaymentComponentId(),
       vendorType,
       vendorId: vendorType === 'vendor' ? vendorId : '',
       vendorPartyId: vendorType === 'party' ? vendorPartyId : '',
@@ -1114,6 +1122,28 @@ const prepareVendorPaymentsForForm = (booking = {}, bookingItems = []) => {
   });
 
   return [...legacyPayments.values()];
+};
+
+const prepareCustomerPaymentsForForm = (booking = {}) => {
+  if (Array.isArray(booking.customerPayments)) {
+    const rows = booking.customerPayments.map((payment) => ({
+      componentId: payment?.componentId || createTravelPaymentComponentId(),
+      receivedAmount: payment?.receivedAmount ?? '',
+      paymentType: normalizeTravelPaymentTypeForEdit(payment?.paymentType),
+      accountId: getRecordId(payment?.accountId),
+    }));
+    return rows.length ? rows : [createEmptyCustomerPayment()];
+  }
+
+  if (Number(booking.receivedAmount || 0) > 0) {
+    return [{
+      componentId: createTravelPaymentComponentId(),
+      receivedAmount: booking.receivedAmount,
+      paymentType: normalizeTravelPaymentTypeForEdit(booking.paymentType),
+      accountId: getRecordId(booking.accountId),
+    }];
+  }
+  return [createEmptyCustomerPayment()];
 };
 
 export const prepareBookingForForm = (booking = null, currencySettings = null) => {
@@ -1172,6 +1202,8 @@ export const prepareBookingForForm = (booking = null, currencySettings = null) =
     additionalChargesNotes: booking.additionalChargesNotes || '',
 
     receivedAmount: booking.receivedAmount ?? '',
+
+    customerPayments: prepareCustomerPaymentsForForm(booking),
 
     paymentType: normalizeTravelPaymentTypeForEdit(booking.paymentType),
 

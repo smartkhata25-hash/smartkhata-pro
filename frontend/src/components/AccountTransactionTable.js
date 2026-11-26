@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { FaFilePdf, FaPrint } from 'react-icons/fa';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 import { buildTravelRouteState } from '../utils/travelContext';
@@ -11,6 +12,11 @@ import {
   formatBusinessDateForDisplay,
   getBusinessDateInputValue,
 } from '../utils/localDateTime';
+import {
+  attachAccountRunningBalances,
+  compareAccountTransactionsChronologically,
+  getAccountOpeningBalance,
+} from '../utils/accountRunningBalance';
 
 const AccountTransactionTable = ({
   transactions = [],
@@ -145,12 +151,32 @@ const AccountTransactionTable = ({
     setEndDate('');
   };
 
-  const filtered = useMemo(() => {
+  const transactionsWithBalances = useMemo(() => {
     if (!Array.isArray(transactions)) {
       return [];
     }
 
-    let result = [...transactions];
+    if (transactions.every((transaction) => Number.isFinite(Number(transaction?.runningBalance)))) {
+      return [...transactions].sort(compareAccountTransactionsChronologically);
+    }
+
+    return attachAccountRunningBalances(transactions, {
+      closingBalance: selectedAccount?.balance,
+      normalBalance: selectedAccount?.normalBalance || 'debit',
+    });
+  }, [selectedAccount?.balance, selectedAccount?.normalBalance, transactions]);
+
+  const periodTransactions = useMemo(() => {
+    return transactionsWithBalances.filter((txn) => {
+      const transactionDate = getTransactionDateKey(txn.date);
+      if (startDate && (!transactionDate || transactionDate < startDate)) return false;
+      if (endDate && (!transactionDate || transactionDate > endDate)) return false;
+      return true;
+    });
+  }, [endDate, startDate, transactionsWithBalances]);
+
+  const filtered = useMemo(() => {
+    let result = [...periodTransactions];
 
     const normalizedSearch = searchText.trim().toLowerCase();
 
@@ -181,35 +207,10 @@ const AccountTransactionTable = ({
       result = result.filter((txn) => getSafeNumber(txn.credit) > 0);
     }
 
-    if (startDate) {
-      result = result.filter((txn) => {
-        const transactionDate = getTransactionDateKey(txn.date);
-
-        return transactionDate && transactionDate >= startDate;
-      });
-    }
-
-    if (endDate) {
-      result = result.filter((txn) => {
-        const transactionDate = getTransactionDateKey(txn.date);
-
-        return transactionDate && transactionDate <= endDate;
-      });
-    }
-
-    result.sort((a, b) => {
-      const dateA = new Date(a.date || 0).getTime();
-      const dateB = new Date(b.date || 0).getTime();
-
-      if (dateB !== dateA) {
-        return dateB - dateA;
-      }
-
-      return String(b.time || '').localeCompare(String(a.time || ''));
-    });
+    result.sort(compareAccountTransactionsChronologically);
 
     return result;
-  }, [transactions, searchText, typeFilter, startDate, endDate]);
+  }, [periodTransactions, searchText, typeFilter]);
 
   const summary = useMemo(() => {
     return filtered.reduce(
@@ -233,6 +234,23 @@ const AccountTransactionTable = ({
     );
   }, [filtered, isInstallmentsScoped]);
 
+  const normalBalance = selectedAccount?.normalBalance || 'debit';
+  const priorPeriodTransactions = startDate
+    ? transactionsWithBalances.filter((transaction) => {
+        const transactionDate = getTransactionDateKey(transaction.date);
+        return transactionDate && transactionDate < startDate;
+      })
+    : [];
+  const balanceBeforeEmptyPeriod = priorPeriodTransactions.length
+    ? getSafeNumber(priorPeriodTransactions[priorPeriodTransactions.length - 1]?.runningBalance)
+    : getAccountOpeningBalance(transactionsWithBalances, normalBalance);
+  const periodOpeningBalance = periodTransactions.length
+    ? getAccountOpeningBalance(periodTransactions, normalBalance)
+    : balanceBeforeEmptyPeriod;
+  const periodClosingBalance = periodTransactions.length
+    ? getSafeNumber(periodTransactions[periodTransactions.length - 1]?.runningBalance)
+    : periodOpeningBalance;
+
   const isInstallmentsCashAccount = isCashView || isBankView || ['cash', 'bank', 'online', 'cheque'].includes(String(selectedAccount?.category || '').toLowerCase());
   const isCreditNormalAccount = selectedAccount?.normalBalance === 'credit';
   const netMovement = isInstallmentsScoped && !isInstallmentsCashAccount && isCreditNormalAccount
@@ -240,16 +258,18 @@ const AccountTransactionTable = ({
     : summary.moneyIn - summary.moneyOut;
   const installmentsDebitLabel = isInstallmentsCashAccount ? t('installments.moneyIn') : t(isCreditNormalAccount ? 'installments.nonCashDecrease' : 'installments.nonCashIncrease');
   const installmentsCreditLabel = isInstallmentsCashAccount ? t('installments.moneyOut') : t(isCreditNormalAccount ? 'installments.nonCashIncrease' : 'installments.nonCashDecrease');
-  const moneyInLabel = isInstallmentsScoped ? installmentsDebitLabel : isTravelScoped ? t('travel.accounts.travelCashIn') : 'Total Money In';
+  const moneyInLabel = isInstallmentsScoped && !isInstallmentsCashAccount
+    ? installmentsDebitLabel
+    : t('accounts.moneyIn');
 
-  const moneyOutLabel = isInstallmentsScoped ? installmentsCreditLabel : isTravelScoped ? t('travel.accounts.travelCashOut') : 'Total Money Out';
+  const moneyOutLabel = isInstallmentsScoped && !isInstallmentsCashAccount
+    ? installmentsCreditLabel
+    : t('accounts.moneyOut');
 
   const netMovementLabel = isInstallmentsScoped ? t('installments.netMovement') : isTravelScoped ? t('travel.accounts.travelNetMovement') : 'Cash In Hand';
   const openingBalance = getSafeNumber(selectedAccount?.manualOpeningBalance);
 
-  const travelActivityBalance = getSafeNumber(
-    selectedAccount?.travelActivityBalance ?? netMovement
-  );
+  const travelActivityBalance = getSafeNumber(selectedAccount?.balance);
 
   const getReferenceId = (txn) =>
     txn.referenceId ||
@@ -428,6 +448,13 @@ const AccountTransactionTable = ({
     );
   };
 
+  const getBalanceTextClass = (value) => {
+    const balance = getSafeNumber(value);
+    if (balance > 0) return 'text-blue-700';
+    if (balance < 0) return 'text-red-600';
+    return 'text-slate-500';
+  };
+
   const renderMobileTransactionCard = (txn, index) => {
     const rowKey = `${txn._id || txn.referenceId || index}-${txn.date || ''}-${
       txn.time || ''
@@ -469,7 +496,7 @@ const AccountTransactionTable = ({
           {displayDescription(txn.description)}
         </p>
 
-        <div className="mt-2 grid min-w-0 grid-cols-2 gap-2">
+        <div className="mt-2 grid min-w-0 grid-cols-3 gap-2">
           <div className="min-w-0 rounded-lg border border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-100/70 p-2">
             <p className="break-words text-[9px] font-extrabold uppercase leading-4 text-emerald-700">
               {moneyInLabel}
@@ -487,6 +514,16 @@ const AccountTransactionTable = ({
 
             <p className="mt-0.5 break-words text-sm font-extrabold text-rose-700">
               {getSafeNumber(txn.credit) > 0 ? displayMoney(txn.credit) : '-'}
+            </p>
+          </div>
+
+          <div className="min-w-0 rounded-lg border border-blue-100 bg-gradient-to-br from-blue-50 to-slate-100/70 p-2">
+            <p className="break-words text-[9px] font-extrabold uppercase leading-4 text-blue-700">
+              {t('accounts.balance')}
+            </p>
+
+            <p className={`mt-0.5 break-words text-sm font-extrabold ${getBalanceTextClass(txn.runningBalance)}`}>
+              {displayMoney(txn.runningBalance)}
             </p>
           </div>
         </div>
@@ -511,7 +548,7 @@ const AccountTransactionTable = ({
   }`;
 
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0 space-y-2 md:flex md:h-full md:min-h-0 md:flex-1 md:flex-col md:space-y-0 md:gap-2 md:overflow-hidden print:block print:h-auto print:overflow-visible">
       {/* ================= SUMMARY ================= */}
       <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[300px_minmax(0,1fr)]">
         <div className={accountInfoCardClass}>
@@ -626,12 +663,7 @@ const AccountTransactionTable = ({
       </div>
 
       {/* ================= FILTERS ================= */}
-      <div className="min-w-0 rounded-xl border border-sky-200 bg-gradient-to-r from-slate-50 via-sky-50/70 to-cyan-50/70 p-2 shadow-sm">
-        <div className="mb-2 flex justify-end print:hidden">
-          <button type="button" onClick={() => window.print()} className="min-h-9 rounded-lg bg-indigo-600 px-3 text-xs font-extrabold text-white shadow-sm hover:bg-indigo-700">
-            {t('accounts.printPdf')}
-          </button>
-        </div>
+      <div className="min-w-0 rounded-xl border border-sky-200 bg-gradient-to-r from-slate-50 via-sky-50/70 to-cyan-50/70 p-2 shadow-sm print:hidden">
         {/* MOBILE — Compact 2 Row Filters */}
         <div className="space-y-1.5 md:hidden">
           <input
@@ -642,11 +674,11 @@ const AccountTransactionTable = ({
             className="h-9 w-full min-w-0 rounded-lg border border-sky-200 bg-white/95 px-3 text-sm font-medium text-slate-700 outline-none shadow-sm placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
           />
 
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_38px_38px_38px] gap-1.5">
+          <div className="grid min-w-0 grid-cols-5 gap-1.5">
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-9 min-w-0 rounded-lg border border-violet-200 bg-gradient-to-r from-white to-violet-50 px-2 text-xs font-semibold leading-normal text-slate-700 outline-none shadow-sm focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+              className="col-span-3 h-9 min-w-0 rounded-lg border border-violet-200 bg-gradient-to-r from-white to-violet-50 px-2 text-xs font-semibold leading-normal text-slate-700 outline-none shadow-sm focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
             >
               <option value="all">{t('ledger.all')}</option>
               <option value="debit">{moneyInLabel}</option>
@@ -656,7 +688,7 @@ const AccountTransactionTable = ({
             <select
               value={quickPeriod}
               onChange={(e) => handleQuickPeriodChange(e.target.value)}
-              className="h-9 min-w-0 rounded-lg border border-indigo-200 bg-gradient-to-r from-white to-indigo-50 px-2 text-xs font-semibold leading-normal text-slate-700 outline-none shadow-sm focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+              className="col-span-2 h-9 min-w-0 rounded-lg border border-indigo-200 bg-gradient-to-r from-white to-indigo-50 px-2 text-xs font-semibold leading-normal text-slate-700 outline-none shadow-sm focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
             >
               <option value="all">All Time</option>
               <option value="today">Today</option>
@@ -708,13 +740,33 @@ const AccountTransactionTable = ({
               />
             </label>
 
+            <button
+              type="button"
+              onClick={() => window.print()}
+              title={t('common.print')}
+              aria-label={t('common.print')}
+              className="flex h-9 w-full items-center justify-center rounded-lg border border-indigo-600 bg-gradient-to-br from-indigo-500 to-indigo-700 text-sm text-white shadow-sm transition active:scale-95"
+            >
+              <FaPrint aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              title={t('common.pdf')}
+              aria-label={t('common.pdf')}
+              className="flex h-9 w-full items-center justify-center rounded-lg border border-rose-600 bg-gradient-to-br from-rose-500 to-red-700 text-sm text-white shadow-sm transition active:scale-95"
+            >
+              <FaFilePdf aria-hidden="true" />
+            </button>
+
             {/* CLEAR */}
             <button
               type="button"
               onClick={clearFilters}
               title="Clear Filters"
               aria-label="Clear Filters"
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-gradient-to-br from-slate-700 to-slate-950 text-sm text-white shadow-sm transition active:scale-95"
+              className="flex h-9 w-full items-center justify-center rounded-lg border border-slate-700 bg-gradient-to-br from-slate-700 to-slate-950 text-sm text-white shadow-sm transition active:scale-95"
             >
               🧹
             </button>
@@ -722,7 +774,7 @@ const AccountTransactionTable = ({
         </div>
 
         {/* TABLET / DESKTOP — KEEP EXISTING LAYOUT */}
-        <div className="hidden min-w-0 md:grid md:grid-cols-2 md:gap-2 lg:grid-cols-[minmax(220px,2fr)_minmax(120px,1fr)_minmax(140px,1fr)_minmax(145px,1fr)_minmax(145px,1fr)_42px]">
+        <div className="hidden min-w-0 md:grid md:grid-cols-2 md:gap-2 lg:grid-cols-[minmax(150px,2fr)_minmax(90px,1fr)_minmax(100px,1fr)_minmax(110px,1fr)_minmax(110px,1fr)_40px_40px_40px]">
           <input
             type="text"
             placeholder={t('ledger.search')}
@@ -774,6 +826,26 @@ const AccountTransactionTable = ({
 
           <button
             type="button"
+            onClick={() => window.print()}
+            title={t('common.print')}
+            aria-label={t('common.print')}
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-indigo-600 bg-gradient-to-br from-indigo-500 to-indigo-700 text-base text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+          >
+            <FaPrint aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title={t('common.pdf')}
+            aria-label={t('common.pdf')}
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-rose-600 bg-gradient-to-br from-rose-500 to-red-700 text-base text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+          >
+            <FaFilePdf aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={clearFilters}
             title="Clear Filters"
             aria-label="Clear Filters"
@@ -784,17 +856,26 @@ const AccountTransactionTable = ({
         </div>
       </div>
 
+      <div className="hidden min-w-0 items-center justify-between gap-2 text-xs font-bold print:flex">
+        <span className={getBalanceTextClass(periodOpeningBalance)}>
+          {t('accounts.periodOpeningBalance')}: {displayMoney(periodOpeningBalance)}
+        </span>
+        <span className={getBalanceTextClass(periodClosingBalance)}>
+          {t('accounts.periodClosingBalance')}: {displayMoney(periodClosingBalance)}
+        </span>
+      </div>
+
       {/* ================= TRANSACTIONS ================= */}
       {filtered.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white py-8 text-center text-sm text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white py-8 text-center text-sm text-slate-500 md:flex md:min-h-0 md:flex-1 md:items-center md:justify-center">
           {t('ledger.noTransactions')}
         </div>
       ) : (
         <>
           {/* ================= DESKTOP TABLE ================= */}
-          <div className="hidden min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:block">
-            <div className="max-h-[calc(100vh-275px)] min-h-[260px] overflow-auto">
-              <table className="w-full min-w-[1100px] border-collapse text-sm">
+          <div className="hidden min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:flex md:flex-col print:block print:h-auto print:overflow-visible">
+            <div className="min-h-0 flex-1 overflow-auto print:h-auto print:overflow-visible">
+              <table className="w-full min-w-[1200px] border-collapse text-sm print:min-w-0 print:text-[9px]">
                 <thead className="sticky top-0 z-20 bg-gradient-to-r from-slate-100 via-sky-50 to-slate-100">
                   <tr>
                     <th className={headerClass}>{t('date')}</th>
@@ -805,6 +886,7 @@ const AccountTransactionTable = ({
                     <th className={`${headerClass} min-w-[280px]`}>{t('description')}</th>
                     <th className={`${headerClass} text-right`}>{moneyInLabel}</th>
                     <th className={`${headerClass} text-right`}>{moneyOutLabel}</th>
+                    <th className={`${headerClass} text-right`}>{t('accounts.balance')}</th>
                   </tr>
                 </thead>
 
@@ -877,6 +959,10 @@ const AccountTransactionTable = ({
                         <td className={`${cellClass} whitespace-nowrap text-right`}>
                           {renderClickableAmount(txn, txn.credit, 'out')}
                         </td>
+
+                        <td className={`${cellClass} whitespace-nowrap text-right font-extrabold ${getBalanceTextClass(txn.runningBalance)}`}>
+                          {displayMoney(txn.runningBalance)}
+                        </td>
                       </tr>
                     );
                   })}
@@ -900,7 +986,9 @@ const AccountTransactionTable = ({
                       colSpan={3}
                       className="border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold text-slate-800"
                     >
-                      {isInstallmentsScoped ? t('installments.accounts.movementTotals') : 'Filtered Totals'}
+                      {isInstallmentsScoped
+                        ? t('installments.accounts.movementTotals')
+                        : t('accounts.filteredTotals')}
                     </td>
 
                     <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold text-emerald-700">
@@ -909,6 +997,10 @@ const AccountTransactionTable = ({
 
                     <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold text-rose-700">
                       {displayMoney(summary.moneyOut)}
+                    </td>
+
+                    <td className={`whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold ${getBalanceTextClass(periodClosingBalance)}`}>
+                      {displayMoney(periodClosingBalance)}
                     </td>
                   </tr>
                 </tfoot>
@@ -927,9 +1019,13 @@ const AccountTransactionTable = ({
               </p>
 
               <div className="flex shrink-0 items-center gap-3 text-[11px] font-bold">
-                <span className="text-emerald-700">In: {displayMoney(summary.moneyIn)}</span>
+                <span className="text-emerald-700">
+                  {moneyInLabel}: {displayMoney(summary.moneyIn)}
+                </span>
 
-                <span className="text-rose-700">Out: {displayMoney(summary.moneyOut)}</span>
+                <span className="text-rose-700">
+                  {moneyOutLabel}: {displayMoney(summary.moneyOut)}
+                </span>
               </div>
             </div>
 

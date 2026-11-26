@@ -592,6 +592,11 @@ export const fetchTravelParties = (params = {}, options = {}) =>
     options
   );
 
+export const fetchTravelPartyById = async (id) => {
+  const response = await axios.get(`${TRAVEL_API}/parties/${id}`, getConfig());
+  return response.data;
+};
+
 export const createTravelParty = async (data) => {
   const response = await axios.post(
     `${TRAVEL_API}/parties`,
@@ -766,6 +771,16 @@ export const deleteTravelBooking = async (id, options = {}) => {
   return response.data;
 };
 
+export const deleteTravelInvoicePayment = async (bookingId, journalId) => {
+  const response = await axios.delete(
+    `${TRAVEL_API}/bookings/${bookingId}/payments/${journalId}`,
+    getConfig()
+  );
+  clearTravelCustomerFinancialCaches();
+  clearTravelVendorFinancialCaches();
+  return response.data;
+};
+
 export const voidTravelBooking = async (id, data = {}) => {
   const response = await axios.post(`${TRAVEL_API}/bookings/${id}/void`, data, getConfig());
   clearTravelBookingFinancialCaches();
@@ -874,6 +889,17 @@ export const createTravelVendorPayment = async (data) => {
   const response = await axios.post(`${TRAVEL_API}/payments/vendor`, data, getConfig());
   clearTravelVendorFinancialCaches();
 
+  return response.data;
+};
+
+export const fetchTravelVendorPayment = async (id) => {
+  const response = await axios.get(`${TRAVEL_API}/payments/vendors/${id}`, getConfig());
+  return response.data;
+};
+
+export const updateTravelVendorPayment = async (id, data) => {
+  const response = await axios.put(`${TRAVEL_API}/payments/vendors/${id}`, data, getConfig());
+  clearTravelVendorFinancialCaches();
   return response.data;
 };
 

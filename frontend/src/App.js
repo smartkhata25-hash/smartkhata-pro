@@ -1113,6 +1113,22 @@ function App() {
             />
 
             <Route
+              path="/travel/vendor-payments/:id/edit"
+              element={
+                <PermissionRoute
+                  anyPermissions={[
+                    'travel.vendors.view',
+                    'travel.vendors.manage',
+                    'travel.payments',
+                  ]}
+                  moduleKey={MODULE_KEYS.TRAVEL}
+                >
+                  <TravelVendorPaymentPage />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
               path="/travel/payments/vendors"
               element={
                 <PermissionRoute

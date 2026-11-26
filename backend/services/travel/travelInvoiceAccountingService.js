@@ -196,7 +196,26 @@ const assertConfirmedInvoiceIsPostable = (booking) => {
   }
 
 
-  if (receivedAmount > 0) {
+  const usesCustomerPayments = Array.isArray(booking.customerPayments);
+
+  if (usesCustomerPayments) {
+    const seenComponentIds = new Set();
+    (booking.customerPayments || []).forEach((payment) => {
+      const componentId = String(payment.componentId || "");
+      if (!componentId || seenComponentIds.has(componentId)) {
+        throw createHttpError(400, "Invalid or duplicate customer payment component");
+      }
+      seenComponentIds.add(componentId);
+      if (roundMoney(payment.receivedAmount) > 0) {
+        if (!payment.accountId) {
+          throw createHttpError(400, "Customer payment account is required");
+        }
+        if (!PAYMENT_TYPES.has(normalizePaymentType(payment.paymentType))) {
+          throw createHttpError(400, "Invalid customer payment type");
+        }
+      }
+    });
+  } else if (receivedAmount > 0) {
     if (!booking.accountId) {
       throw createHttpError(
         400,
@@ -214,16 +233,17 @@ const assertConfirmedInvoiceIsPostable = (booking) => {
   const usesVendorPayments = Array.isArray(booking.vendorPayments);
 
   if (usesVendorPayments) {
-    const seenKeys = new Set();
+    const seenComponentIds = new Set();
     (booking.vendorPayments || []).forEach((payment) => {
       const key = getVendorCostKey(payment);
       if (!key || key.endsWith(":")) {
         throw createHttpError(400, "Vendor is required for each vendor payment row");
       }
-      if (seenKeys.has(key)) {
-        throw createHttpError(400, "Duplicate vendor payment row");
+      const componentId = String(payment.componentId || "");
+      if (!componentId || seenComponentIds.has(componentId)) {
+        throw createHttpError(400, "Invalid or duplicate vendor payment component");
       }
-      seenKeys.add(key);
+      seenComponentIds.add(componentId);
 
       if (roundMoney(payment.paidAmount) > 0) {
         if (!payment.accountId) {
@@ -529,21 +549,26 @@ const groupVendorCosts = async ({ booking, userId, session }) => {
     .filter((row) => roundMoney(row.amount) > 0);
 
   if (Array.isArray(booking.vendorPayments)) {
-    const paymentMap = new Map(
-      booking.vendorPayments.map((payment) => [getVendorCostKey(payment), payment]),
-    );
+    const paymentMap = new Map();
+    booking.vendorPayments.forEach((payment) => {
+      const key = getVendorCostKey(payment);
+      const rows = paymentMap.get(key) || [];
+      rows.push(payment);
+      paymentMap.set(key, rows);
+    });
 
-    paymentMap.forEach((payment, key) => {
+    paymentMap.forEach((_payments, key) => {
       if (!grouped.has(key)) {
         throw createHttpError(400, "Vendor payment has no allocated vendor cost");
       }
     });
 
     result.forEach((row) => {
-      const payment = paymentMap.get(row.key);
-      row.paidAmount = roundMoney(payment?.paidAmount || 0);
-      row.paymentType = payment?.paymentType || "credit";
-      row.paymentAccountId = payment?.accountId || null;
+      const payments = paymentMap.get(row.key) || [];
+      row.payments = payments;
+      row.paidAmount = roundMoney(
+        payments.reduce((sum, payment) => sum + roundMoney(payment?.paidAmount), 0),
+      );
 
     });
   }
@@ -587,6 +612,13 @@ const buildAccountingSnapshot = (source = {}) =>
 
     receivedAmount: roundMoney(source.receivedAmount),
 
+    customerPayments: (source.customerPayments || []).map((payment) => ({
+      componentId: String(payment.componentId || ""),
+      receivedAmount: roundMoney(payment.receivedAmount),
+      paymentType: payment.paymentType || "",
+      accountId: String(payment.accountId || ""),
+    })),
+
     paymentType: source.paymentType || "",
 
     accountId: String(source.accountId || ""),
@@ -606,6 +638,7 @@ const buildAccountingSnapshot = (source = {}) =>
       .sort((left, right) => left.currency.localeCompare(right.currency)),
 
     vendorPayments: (source.vendorPayments || []).map((payment) => ({
+      componentId: String(payment.componentId || ""),
       vendorType: payment.vendorType || "vendor",
       vendorId: String(payment.vendorId || ""),
       vendorPartyId: String(payment.vendorPartyId || ""),
@@ -1028,26 +1061,33 @@ const postTravelInvoiceAccounting = async ({
       }
 
       for (const vendorCost of vendorCosts) {
-        const paidAmount = roundMoney(vendorCost.paidAmount);
+        const paymentRows = usesVendorPayments
+          ? vendorCost.payments || []
+          : [{
+              paidAmount: vendorCost.paidAmount,
+              paymentType: booking.vendorPaymentType,
+              accountId: vendorPaymentAccount?._id,
+              componentId: null,
+            }];
 
-        if (paidAmount <= 0) {
-          continue;
-        }
+        for (const payment of paymentRows) {
+          const paidAmount = roundMoney(payment.paidAmount);
+          if (paidAmount <= 0) continue;
 
-        const paymentAccount = usesVendorPayments
-          ? await getPaymentAccountById({
-              accountId: vendorCost.paymentAccountId,
-              userId,
-              session,
-              label: "Vendor payment account",
-            })
-          : vendorPaymentAccount;
+          const paymentAccount = usesVendorPayments
+            ? await getPaymentAccountById({
+                accountId: payment.accountId,
+                userId,
+                session,
+                label: "Vendor payment account",
+              })
+            : vendorPaymentAccount;
 
-        if (!paymentAccount) {
-          throw createHttpError(400, "Vendor payment account not found");
-        }
+          if (!paymentAccount) {
+            throw createHttpError(400, "Vendor payment account not found");
+          }
 
-        const paymentJournal = await createPaymentEntry({
+          const paymentJournal = await createPaymentEntry({
           userId,
 
           referenceId: booking._id,
@@ -1065,9 +1105,7 @@ const postTravelInvoiceAccounting = async ({
 
           amount: paidAmount,
 
-          paymentType: normalizePaymentType(
-            usesVendorPayments ? vendorCost.paymentType : booking.vendorPaymentType,
-          ),
+          paymentType: normalizePaymentType(payment.paymentType),
 
           description: `Travel Vendor Payment ${invoiceNumber} - ${
             vendorCost.vendor?.name ||
@@ -1077,6 +1115,10 @@ const postTravelInvoiceAccounting = async ({
 
           ...getVendorJournalIdentity(vendorCost.vendor),
 
+          paymentComponentId: payment.componentId || null,
+          invoiceId: booking._id,
+          invoiceModel: "TravelBooking",
+
           entryDate: invoiceDate,
 
           entryTime: invoiceTime,
@@ -1084,9 +1126,12 @@ const postTravelInvoiceAccounting = async ({
           session,
         });
 
-        vendorPaymentJournals.push(paymentJournal);
-
-        journals.push(paymentJournal);
+          vendorPaymentJournals.push(paymentJournal);
+          journals.push(paymentJournal);
+          if (usesVendorPayments) {
+            payment.journalEntryId = paymentJournal._id;
+          }
+        }
       }
     }
 
@@ -1106,7 +1151,32 @@ const postTravelInvoiceAccounting = async ({
     booking.vendorPaymentJournalEntryIds = [];
   }
 
-  if (receivedAmount > 0 && paymentAccount) {
+  const customerPaymentJournals = [];
+  const usesCustomerPayments = Array.isArray(booking.customerPayments);
+  const customerPaymentRows = usesCustomerPayments
+    ? booking.customerPayments || []
+    : [{
+        receivedAmount,
+        paymentType: booking.paymentType,
+        accountId: paymentAccount?._id,
+        componentId: null,
+      }];
+
+  for (const payment of customerPaymentRows) {
+    const componentAmount = roundMoney(payment.receivedAmount);
+    if (componentAmount <= 0) continue;
+    const componentAccount = usesCustomerPayments
+      ? await getPaymentAccountById({
+          accountId: payment.accountId,
+          userId,
+          session,
+          label: "Customer payment account",
+        })
+      : paymentAccount;
+    if (!componentAccount) {
+      throw createHttpError(400, "Customer payment account not found");
+    }
+
     const paymentJournal = await createPaymentEntry({
       userId,
 
@@ -1119,17 +1189,21 @@ const postTravelInvoiceAccounting = async ({
 
       billNo: invoiceNumber,
 
-      accountId: paymentAccount._id,
+      accountId: componentAccount._id,
 
       counterPartyAccountId: customerCounterparty.accountId,
 
-      amount: receivedAmount,
+      amount: componentAmount,
 
-      paymentType: normalizePaymentType(booking.paymentType),
+      paymentType: normalizePaymentType(payment.paymentType),
 
       description: `Travel Invoice Payment ${invoiceNumber}`,
 
       ...customerJournalIdentity,
+
+      paymentComponentId: payment.componentId || null,
+      invoiceId: booking._id,
+      invoiceModel: "TravelBooking",
 
       entryDate: invoiceDate,
 
@@ -1139,11 +1213,15 @@ const postTravelInvoiceAccounting = async ({
     });
 
     journals.push(paymentJournal);
-
-    booking.paymentJournalEntryId = paymentJournal._id;
-  } else {
-    booking.paymentJournalEntryId = null;
+    customerPaymentJournals.push(paymentJournal);
+    if (usesCustomerPayments) {
+      payment.journalEntryId = paymentJournal._id;
+    }
   }
+  booking.customerPaymentJournalEntryIds = customerPaymentJournals.map(
+    (journal) => journal._id,
+  );
+  booking.paymentJournalEntryId = customerPaymentJournals[0]?._id || null;
 
   booking.invoiceNumber = invoiceNumber;
 

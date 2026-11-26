@@ -169,7 +169,7 @@ const getPaymentReceiptDocument = async ({
     },
   })
     .select(
-      "date time description billNo originModule referenceId customerId supplierId partyId lines",
+      "date time description billNo originModule referenceId paymentComponentId customerId supplierId partyId lines",
     )
     .populate("customerId", "name phone email moduleScope")
     .populate("supplierId", "name phone email travelVendorType moduleScope")
@@ -219,15 +219,24 @@ const getPaymentReceiptDocument = async ({
           isVoided: { $ne: true },
         })
           .select(
-            "bookingNumber invoiceNumber customerType customerId customerPartyId accountId paymentType vendorPaymentAccountId vendorPaymentType notes baseCurrency",
+            "bookingNumber invoiceNumber customerType customerId customerPartyId accountId paymentType vendorPaymentAccountId vendorPaymentType customerPayments vendorPayments notes baseCurrency",
           )
           .populate("customerId", "name phone email moduleScope")
           .populate("customerPartyId", "name phone email role moduleScope")
           .populate("accountId", "name code category type")
           .populate("vendorPaymentAccountId", "name code category type")
+          .populate("customerPayments.accountId", "name code category type")
+          .populate("vendorPayments.accountId", "name code category type")
           .lean()
       : null,
   ]);
+
+  const invoicePaymentComponent = invoice && journal.paymentComponentId
+    ? (isVendor ? invoice.vendorPayments : invoice.customerPayments)?.find(
+        (component) =>
+          String(component?.componentId || "") === String(journal.paymentComponentId),
+      ) || null
+    : null;
 
   const party = isVendor
     ? standalonePayment?.partyId ||
@@ -244,11 +253,13 @@ const getPaymentReceiptDocument = async ({
       null;
   const paymentAccount =
     standalonePayment?.account ||
+    invoicePaymentComponent?.accountId ||
     (isVendor ? invoice?.vendorPaymentAccountId : invoice?.accountId) ||
     paymentLine.account ||
     null;
   const paymentMethod =
     standalonePayment?.paymentType ||
+    invoicePaymentComponent?.paymentType ||
     (isVendor ? invoice?.vendorPaymentType : invoice?.paymentType) ||
     paymentLine.paymentType ||
     "";

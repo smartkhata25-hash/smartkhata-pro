@@ -44,6 +44,20 @@ const Sidebar = ({
     })
   );
 
+  const travelLedgerItemKey = (() => {
+    const path = location.pathname || '';
+    if (/^\/customer-(?:detail-)?ledger(?:\/|$)/.test(path) || /^\/customer-ledger(?:\/|$)/.test(path)) {
+      return 'travelCustomers';
+    }
+    if (/^\/supplier-(?:detail-)?ledger(?:\/|$)/.test(path) || /^\/supplier-ledger(?:\/|$)/.test(path)) {
+      return 'travelVendors';
+    }
+    if (/^\/party-(?:detail-)?ledger(?:\/|$)/.test(path) || /^\/party-ledger(?:\/|$)/.test(path)) {
+      return 'travelParties';
+    }
+    return '';
+  })();
+
   const visibleWeavingItems = weavingSidebarItems.filter((item) =>
     canAccess({
       permission: item.permission,
@@ -142,6 +156,7 @@ const Sidebar = ({
                 icon={item.icon}
                 setIsSidebarOpen={setIsSidebarOpen}
                 variant="travel"
+                activeOverride={travelLedgerItemKey === item.key}
               />
             ))}
           </div>
@@ -275,7 +290,14 @@ const Sidebar = ({
   );
 };
 
-const SidebarItem = ({ to, label, icon: Icon = null, setIsSidebarOpen, variant = 'default' }) => (
+const SidebarItem = ({
+  to,
+  label,
+  icon: Icon = null,
+  setIsSidebarOpen,
+  variant = 'default',
+  activeOverride = false,
+}) => (
   <NavLink
     to={to}
     onClick={() => {
@@ -286,7 +308,7 @@ const SidebarItem = ({ to, label, icon: Icon = null, setIsSidebarOpen, variant =
     className={({ isActive }) =>
       `group flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-semibold
       transition-all duration-200 ${
-        isActive
+        isActive || activeOverride
           ? variant === 'installments'
             ? 'bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow-md shadow-indigo-950/20'
             : variant === 'weaving'

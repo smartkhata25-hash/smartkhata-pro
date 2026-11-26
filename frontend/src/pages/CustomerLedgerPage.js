@@ -19,6 +19,8 @@ import usePageMemory from '../hooks/usePageMemory';
 import { fetchTravelCustomers } from '../services/travelMasterService';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
 import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
+import useTravelLedgerDelete from '../hooks/useTravelLedgerDelete';
+import { resolveTravelLedgerEditPath } from '../utils/travelLedgerActionResolver';
 
 const CUSTOMER_LEDGER_DEFAULTS = {
   search: '',
@@ -116,6 +118,8 @@ export default function CustomerLedgerPage() {
 
   const totalDebit = dateFilteredLedger.reduce((sum, e) => sum + (e.debit || 0), 0);
   const totalCredit = dateFilteredLedger.reduce((sum, e) => sum + (e.credit || 0), 0);
+  const totalMoneyIn = isTravelLedger ? totalCredit : totalDebit;
+  const totalMoneyOut = isTravelLedger ? totalDebit : totalCredit;
   const closingBalance =
     dateFilteredLedger.length > 0
       ? dateFilteredLedger[dateFilteredLedger.length - 1].balance || 0
@@ -225,10 +229,15 @@ export default function CustomerLedgerPage() {
         .then((response) => setCustomers(Array.isArray(response.data) ? response.data : [])),
     ]);
   }, [cid, start, end, load, token]);
-  const ledgerDelete = useTradingLedgerDelete({
+  const tradingLedgerDelete = useTradingLedgerDelete({
     enabled: !isTravelLedger,
     onDeleted: handleLedgerDeleted,
   });
+  const travelLedgerDelete = useTravelLedgerDelete({
+    enabled: isTravelLedger,
+    onDeleted: handleLedgerDeleted,
+  });
+  const ledgerDelete = isTravelLedger ? travelLedgerDelete : tradingLedgerDelete;
 
   useEffect(() => {
     if (!customerId) return;
@@ -390,7 +399,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalDebit)}
+              {formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -414,7 +423,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalCredit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalCredit)}
+              {formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 
@@ -836,6 +845,8 @@ export default function CustomerLedgerPage() {
             onDeleteEntry={ledgerDelete.deleteEntry}
             canDeleteEntry={ledgerDelete.canDeleteEntry}
             deletingEntryId={ledgerDelete.deletingEntryId}
+            compactActions={isTravelLedger}
+            canEditEntry={isTravelLedger ? (entry) => Boolean(resolveTravelLedgerEditPath(entry)) : undefined}
             onEdit={(entry) => {
               const type = entry.sourceType?.toLowerCase();
 

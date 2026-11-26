@@ -23,6 +23,7 @@ const buildSupplierLedgerPrint = ({
   ledger = [],
   header = null,
   showDescription = false,
+  moneyInIsCredit = false,
 }) => {
   const openingInvoiceBalance = Array.isArray(ledger)
     ? ledger
@@ -103,6 +104,7 @@ const buildSupplierLedgerPrint = ({
     documentTitle: "Supplier Ledger",
     header,
     showDescription,
+    moneyInIsCredit,
 
     supplier: {
       name: supplierName || "-",

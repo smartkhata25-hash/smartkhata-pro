@@ -35,6 +35,8 @@ const CustomerLedgerHeader = ({
   moduleScope = '',
 }) => {
   const showLedgerError = useTravelScopedFeedback(moduleScope);
+  const totalMoneyIn = moduleScope === 'travel' ? totalCredit : totalDebit;
+  const totalMoneyOut = moduleScope === 'travel' ? totalDebit : totalCredit;
   const [showShareModal, setShowShareModal] = React.useState(false);
   const [pdfLoading, setPdfLoading] = React.useState(false);
   return (
@@ -662,7 +664,7 @@ const CustomerLedgerHeader = ({
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalDebit)}
+              {formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -676,7 +678,7 @@ const CustomerLedgerHeader = ({
           >
             <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('ledger.totalCredit')}</div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalCredit)}
+              {formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 

@@ -35,6 +35,8 @@ const PartyLedgerHeader = ({
   showAgingLedger = true,
 }) => {
   const showLedgerError = useTravelScopedFeedback(moduleScope);
+  const totalMoneyIn = moduleScope === 'travel' ? totalCredit : totalDebit;
+  const totalMoneyOut = moduleScope === 'travel' ? totalDebit : totalCredit;
   const [showShareModal, setShowShareModal] = React.useState(false);
   const navigate = useNavigate();
   const [pdfLoading, setPdfLoading] = React.useState(false);
@@ -556,7 +558,7 @@ const PartyLedgerHeader = ({
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalDebit)}
+              {formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -570,7 +572,7 @@ const PartyLedgerHeader = ({
           >
             <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('ledger.totalCredit')}</div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalCredit)}
+              {formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 

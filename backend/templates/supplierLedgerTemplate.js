@@ -30,7 +30,10 @@ const generateSupplierLedgerHTML = (data, pageSize = "A5") => {
     rows,
     header = null,
     showDescription = false,
+    moneyInIsCredit = false,
   } = data;
+  const totalMoneyIn = moneyInIsCredit ? summary.totalCredit : summary.totalDebit;
+  const totalMoneyOut = moneyInIsCredit ? summary.totalDebit : summary.totalCredit;
 
   return `
 <!DOCTYPE html>
@@ -162,8 +165,8 @@ td.left {
 
   <div class="summary">
     ${t("ledger.opening", lang)}: ${formatMoney(summary.opening)} |
-    ${t("ledger.totalDebit", lang)}: ${formatMoney(summary.totalDebit)} |
-    ${t("ledger.totalCredit", lang)}: ${formatMoney(summary.totalCredit)} |
+    ${t("ledger.totalDebit", lang)}: ${formatMoney(totalMoneyIn)} |
+    ${t("ledger.totalCredit", lang)}: ${formatMoney(totalMoneyOut)} |
     ${t("ledger.closing", lang)}: ${
       summary.closingBalance < 0
         ? `(${formatMoney(Math.abs(summary.closingBalance))})`
@@ -200,8 +203,8 @@ td.left {
                 : ""
             }
           </td>
-          <td>${row.debit !== null ? formatMoney(row.debit) : "-"}</td>
-          <td>${row.credit !== null ? formatMoney(row.credit) : "-"}</td>
+          <td>${(moneyInIsCredit ? row.credit : row.debit) !== null ? formatMoney(moneyInIsCredit ? row.credit : row.debit) : "-"}</td>
+          <td>${(moneyInIsCredit ? row.debit : row.credit) !== null ? formatMoney(moneyInIsCredit ? row.debit : row.credit) : "-"}</td>
           <td>${formatMoney(row.balance)}</td>
         </tr>
       `,
@@ -216,8 +219,8 @@ td.left {
 
       <tr class="totals-row">
         <td colspan="3" class="right">${t("totals", lang)}:</td>
-        <td>${formatMoney(summary.totalDebit)}</td>
-        <td>${formatMoney(summary.totalCredit)}</td>
+        <td>${formatMoney(totalMoneyIn)}</td>
+        <td>${formatMoney(totalMoneyOut)}</td>
         <td>${formatMoney(summary.closingBalance)}</td>
       </tr>
     </tbody>

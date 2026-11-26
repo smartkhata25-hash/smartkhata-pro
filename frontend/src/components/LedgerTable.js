@@ -61,15 +61,19 @@ const LedgerTable = ({
   onDelete,
   onDeleteEntry,
   canDeleteEntry,
+  canEditEntry,
   deletingEntryId = '',
   onRowClick,
   visibleColumns = ALL_COLUMNS,
+  compactActions = false,
 }) => {
   const STORAGE_KEY = 'ledger_visible_columns';
 
   const tableEndRef = useRef(null);
   const bodyScrollRef = useRef(null);
-  const usesCompactRowActions = (entry) => Boolean(onDeleteEntry && canDeleteEntry?.(entry));
+  const usesCompactRowActions = (entry) =>
+    compactActions || Boolean(onDeleteEntry && canDeleteEntry?.(entry));
+  const canEditRow = (entry) => Boolean(onEdit && (!canEditEntry || canEditEntry(entry)));
   /* 👁️ Visible Columns State */
   const [columns, setColumns] = useState(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -316,16 +320,18 @@ const LedgerTable = ({
                     if (col === 'actions')
                       return (
                         <td key={col} className="no-print">
-                          {!(
-                            e.originModule === 'sale_invoice' &&
-                            ['receive_payment', 'sale_discount'].includes(
-                              e.sourceType?.toLowerCase()
-                            )
-                          ) && (
+                          {canEditRow(e) &&
+                            (compactActions ||
+                              !(
+                                e.originModule === 'sale_invoice' &&
+                                ['receive_payment', 'sale_discount'].includes(
+                                  e.sourceType?.toLowerCase()
+                                )
+                              )) && (
                             <button
                               className="btn btn-primary"
-                              title={usesCompactRowActions(e) ? 'Edit' : undefined}
-                              aria-label={usesCompactRowActions(e) ? 'Edit' : undefined}
+                              title={usesCompactRowActions(e) ? t('common.edit') : undefined}
+                              aria-label={usesCompactRowActions(e) ? t('common.edit') : undefined}
                               onClick={(event) => {
                                 event.stopPropagation();
 

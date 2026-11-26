@@ -72,7 +72,10 @@ const generateSupplierDetailLedgerHTML = (data, pageSize = "A4") => {
     blocks,
     header = null,
     showDescription = false,
+    moneyInIsCredit = false,
   } = data;
+  const totalMoneyIn = moneyInIsCredit ? summary?.totalCredit : summary?.totalDebit;
+  const totalMoneyOut = moneyInIsCredit ? summary?.totalDebit : summary?.totalCredit;
 
   const title =
     documentTitle && documentTitle !== "Supplier Detailed Ledger"
@@ -213,8 +216,8 @@ ${renderLedgerBusinessHeader(header)}
 
 <div class="summary">
   ${t("ledger.opening", lang)}: ${money(summary?.opening)} |
-  ${t("ledger.totalDebit", lang)}: ${money(summary?.totalDebit)} |
-  ${t("ledger.totalCredit", lang)}: ${money(summary?.totalCredit)} |
+  ${t("ledger.totalDebit", lang)}: ${money(totalMoneyIn)} |
+  ${t("ledger.totalCredit", lang)}: ${money(totalMoneyOut)} |
   ${t("ledger.closing", lang)}: ${money(summary?.closingBalance)}
 </div>
 
@@ -274,7 +277,7 @@ ${blk.items
       ${t("debit", lang)}
     </td>
     <td style="border:1px solid #333; text-align:center; padding:4px; width:25%;">
-      ${blk.debit ? money(blk.debit) : "-"}
+      ${(moneyInIsCredit ? blk.credit : blk.debit) ? money(moneyInIsCredit ? blk.credit : blk.debit) : "-"}
     </td>
   </tr>
 
@@ -284,7 +287,7 @@ ${blk.items
       ${t("credit", lang)}
     </td>
     <td style="border:1px solid #333; text-align:center; padding:4px; width:25%;">
-      ${blk.credit ? money(blk.credit) : "-"}
+      ${(moneyInIsCredit ? blk.debit : blk.credit) ? money(moneyInIsCredit ? blk.debit : blk.credit) : "-"}
     </td>
   </tr>
 

@@ -12,7 +12,9 @@ import { getPartyLedger } from '../services/partyLedgerService';
 import { t } from '../i18n/i18n';
 import usePageMemory from '../hooks/usePageMemory';
 import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
+import useTravelLedgerDelete from '../hooks/useTravelLedgerDelete';
 import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
+import { resolveTravelLedgerEditPath } from '../utils/travelLedgerActionResolver';
 const currentYear = new Date().getFullYear();
 
 const PARTY_LEDGER_DEFAULTS = {
@@ -173,10 +175,15 @@ const PartyLedgerPage = () => {
       fetchParties().then((rows) => setParties(Array.isArray(rows) ? rows : [])),
     ]);
   }, [selectedPartyId, startDate, endDate, loadLedger]);
-  const ledgerDelete = useTradingLedgerDelete({
+  const tradingLedgerDelete = useTradingLedgerDelete({
     enabled: !isTravelLedger,
     onDeleted: handleLedgerDeleted,
   });
+  const travelLedgerDelete = useTravelLedgerDelete({
+    enabled: isTravelLedger,
+    onDeleted: handleLedgerDeleted,
+  });
+  const ledgerDelete = isTravelLedger ? travelLedgerDelete : tradingLedgerDelete;
 
   useEffect(() => {
     if (!partyId) return;
@@ -416,6 +423,8 @@ const PartyLedgerPage = () => {
               onDeleteEntry={ledgerDelete.deleteEntry}
               canDeleteEntry={ledgerDelete.canDeleteEntry}
               deletingEntryId={ledgerDelete.deletingEntryId}
+              compactActions={isTravelLedger}
+              canEditEntry={isTravelLedger ? (entry) => Boolean(resolveTravelLedgerEditPath(entry)) : undefined}
               onEdit={handleRowEdit}
               onRowClick={handleRowEdit}
             />

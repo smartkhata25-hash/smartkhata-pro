@@ -16,7 +16,9 @@ import { fetchSuppliers, fetchSupplierLedger } from '../services/supplierService
 import { fetchTravelVendors } from '../services/travelMasterService';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
 import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
+import useTravelLedgerDelete from '../hooks/useTravelLedgerDelete';
 import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
+import { resolveTravelLedgerEditPath } from '../utils/travelLedgerActionResolver';
 
 const SUPPLIER_LEDGER_DEFAULTS = {
   sid: '',
@@ -113,6 +115,8 @@ export default function SupplierLedgerPage() {
 
   const totalDebit = dateFilteredLedger.reduce((sum, e) => sum + (e.debit || 0), 0);
   const totalCredit = dateFilteredLedger.reduce((sum, e) => sum + (e.credit || 0), 0);
+  const totalMoneyIn = isTravelLedger ? totalCredit : totalDebit;
+  const totalMoneyOut = isTravelLedger ? totalDebit : totalCredit;
 
   const closingBalance =
     dateFilteredLedger.length > 0
@@ -216,10 +220,15 @@ export default function SupplierLedgerPage() {
       fetchSuppliers().then((rows) => setSuppliers(Array.isArray(rows) ? rows : [])),
     ]);
   }, [sid, start, end, load]);
-  const ledgerDelete = useTradingLedgerDelete({
+  const tradingLedgerDelete = useTradingLedgerDelete({
     enabled: !isTravelLedger,
     onDeleted: handleLedgerDeleted,
   });
+  const travelLedgerDelete = useTravelLedgerDelete({
+    enabled: isTravelLedger,
+    onDeleted: handleLedgerDeleted,
+  });
+  const ledgerDelete = isTravelLedger ? travelLedgerDelete : tradingLedgerDelete;
 
   useEffect(() => {
     if (!supplierId) return;
@@ -389,7 +398,7 @@ export default function SupplierLedgerPage() {
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalDebit)}
+              {formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -413,7 +422,7 @@ export default function SupplierLedgerPage() {
               {t('ledger.totalCredit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalCredit)}
+              {formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 
@@ -777,6 +786,8 @@ export default function SupplierLedgerPage() {
           onDeleteEntry={ledgerDelete.deleteEntry}
           canDeleteEntry={ledgerDelete.canDeleteEntry}
           deletingEntryId={ledgerDelete.deletingEntryId}
+          compactActions={isTravelLedger}
+          canEditEntry={isTravelLedger ? (entry) => Boolean(resolveTravelLedgerEditPath(entry)) : undefined}
         />
       </div>
 

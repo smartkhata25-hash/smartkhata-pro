@@ -16,6 +16,9 @@ import { t, getCurrentLanguage } from '../i18n/i18n';
 
 import { FaWhatsapp } from 'react-icons/fa';
 import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
+import useTravelLedgerDelete from '../hooks/useTravelLedgerDelete';
+import TravelLedgerRowActions from '../components/travel/TravelLedgerRowActions';
+import { resolveTravelLedgerEditPath } from '../utils/travelLedgerActionResolver';
 
 import usePageMemory from '../hooks/usePageMemory';
 
@@ -36,6 +39,7 @@ const PartyDetailLedgerPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const moduleScope = searchParams.get('moduleScope') === 'travel' ? 'travel' : '';
+  const isTravelLedger = moduleScope === 'travel';
   const showLedgerError = useTravelScopedFeedback(moduleScope);
 
   const token = localStorage.getItem('token');
@@ -51,6 +55,8 @@ const PartyDetailLedgerPage = () => {
     credit: 0,
     closing: 0,
   });
+  const summaryMoneyIn = isTravelLedger ? summary.credit : summary.debit;
+  const summaryMoneyOut = isTravelLedger ? summary.debit : summary.credit;
 
   const [showSuggestions, setShowSuggestions] = useState(false);
 
@@ -139,6 +145,11 @@ const PartyDetailLedgerPage = () => {
 
     return ledger.map((row, index) => ({
       key: row.key || `${row._id || row.referenceId || index}-${index}`,
+      _id: row._id,
+      referenceId: row.referenceId,
+      invoiceId: row.invoiceId,
+      originModule: row.originModule,
+      moduleScope: row.moduleScope,
 
       sourceType: row.sourceType || '',
       sourceLabel: row.sourceLabel || row.sourceType || '-',
@@ -233,6 +244,14 @@ const PartyDetailLedgerPage = () => {
     },
     [buildBlocks, moduleScope, setSelectedPartyId, setPartyName, showLedgerError]
   );
+  const handleLedgerDeleted = useCallback(
+    () => loadData(selectedPartyId, startDate, endDate),
+    [endDate, loadData, selectedPartyId, startDate]
+  );
+  const ledgerDelete = useTravelLedgerDelete({
+    enabled: isTravelLedger,
+    onDeleted: handleLedgerDeleted,
+  });
   useEffect(() => {
     fetchParties({
       status: 'active',
@@ -735,7 +754,7 @@ const PartyDetailLedgerPage = () => {
                 fontWeight: 800,
               }}
             >
-              {renderAmount(summary.debit)}
+              {renderAmount(summaryMoneyIn)}
             </div>
           </div>
 
@@ -754,7 +773,7 @@ const PartyDetailLedgerPage = () => {
                 fontWeight: 800,
               }}
             >
-              {renderAmount(summary.credit)}
+              {renderAmount(summaryMoneyOut)}
             </div>
           </div>
 
@@ -879,6 +898,17 @@ const PartyDetailLedgerPage = () => {
 
                   {block.time ? ` | ${block.time}` : ''}
                 </div>
+
+                {isTravelLedger && (
+                  <TravelLedgerRowActions
+                    entry={block}
+                    editPath={resolveTravelLedgerEditPath(block)}
+                    canDelete={ledgerDelete.canDeleteEntry(block)}
+                    deleting={String(ledgerDelete.deletingEntryId) === String(block._id || block.key)}
+                    onEdit={(_entry, path) => navigate(path)}
+                    onDelete={ledgerDelete.deleteEntry}
+                  />
+                )}
               </div>
 
               {block.description && (
@@ -976,7 +1006,11 @@ const PartyDetailLedgerPage = () => {
                       {t('common.debit')}
                     </td>
 
-                    <td align="right">{block.debit ? renderAmount(block.debit) : '-'}</td>
+                    <td align="right">
+                      {(isTravelLedger ? block.credit : block.debit)
+                        ? renderAmount(isTravelLedger ? block.credit : block.debit)
+                        : '-'}
+                    </td>
                   </tr>
 
                   <tr>
@@ -989,7 +1023,11 @@ const PartyDetailLedgerPage = () => {
                       {t('common.credit')}
                     </td>
 
-                    <td align="right">{block.credit ? renderAmount(block.credit) : '-'}</td>
+                    <td align="right">
+                      {(isTravelLedger ? block.debit : block.credit)
+                        ? renderAmount(isTravelLedger ? block.debit : block.credit)
+                        : '-'}
+                    </td>
                   </tr>
 
                   <tr>

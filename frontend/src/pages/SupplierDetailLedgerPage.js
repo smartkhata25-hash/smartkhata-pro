@@ -16,6 +16,9 @@ import { FaWhatsapp } from 'react-icons/fa';
 import usePageMemory from '../hooks/usePageMemory';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
 import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
+import useTravelLedgerDelete from '../hooks/useTravelLedgerDelete';
+import TravelLedgerRowActions from '../components/travel/TravelLedgerRowActions';
+import { resolveTravelLedgerEditPath } from '../utils/travelLedgerActionResolver';
 
 const SUPPLIER_DETAIL_LEDGER_DEFAULTS = {
   selectedSupplierId: '',
@@ -41,6 +44,8 @@ export default function SupplierDetailLedgerPage() {
     credit: 0,
     closing: 0,
   });
+  const summaryMoneyIn = isTravelLedger ? summary.credit : summary.debit;
+  const summaryMoneyOut = isTravelLedger ? summary.debit : summary.credit;
 
   const [loading, setLoading] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -287,6 +292,11 @@ export default function SupplierDetailLedgerPage() {
       if (!map[key]) {
         map[key] = {
           key,
+          _id: row._id,
+          referenceId: row.referenceId,
+          invoiceId: row.invoiceId,
+          originModule: row.originModule,
+          moduleScope: row.moduleScope,
           billNo: row.billNo || '-',
           date: row.date,
           sourceType: row.sourceType,
@@ -314,6 +324,15 @@ export default function SupplierDetailLedgerPage() {
 
     return Object.values(map);
   };
+
+  const handleLedgerDeleted = useCallback(
+    () => loadData(selectedSupplierId, startDate, endDate),
+    [endDate, loadData, selectedSupplierId, startDate]
+  );
+  const ledgerDelete = useTravelLedgerDelete({
+    enabled: isTravelLedger,
+    onDeleted: handleLedgerDeleted,
+  });
   const filteredBlocks = blocks.filter((blk) => {
     if (!searchText) return true;
 
@@ -734,12 +753,12 @@ export default function SupplierDetailLedgerPage() {
 
           <div className="card">
             <div style={{ fontSize: 12, color: '#16a34a' }}>{t('debit')}</div>
-            <div style={{ fontWeight: 800 }}>{formatMoneyDisplay(summary.debit)}</div>
+            <div style={{ fontWeight: 800 }}>{formatMoneyDisplay(summaryMoneyIn)}</div>
           </div>
 
           <div className="card">
             <div style={{ fontSize: 12, color: '#dc2626' }}>{t('credit')}</div>
-            <div style={{ fontWeight: 800 }}>{formatMoneyDisplay(summary.credit)}</div>
+            <div style={{ fontWeight: 800 }}>{formatMoneyDisplay(summaryMoneyOut)}</div>
           </div>
 
           <div className="card">
@@ -774,8 +793,30 @@ export default function SupplierDetailLedgerPage() {
                   marginBottom: 6,
                 }}
               >
-                <div style={{ fontWeight: 700, marginBottom: 6 }}>
-                  {blk.sourceLabel} #{formatDocumentReference(blk.billNo)} — {new Date(blk.date).toLocaleDateString()}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    fontWeight: 700,
+                    marginBottom: 6,
+                  }}
+                >
+                  <span>
+                    {blk.sourceLabel} #{formatDocumentReference(blk.billNo)} — {new Date(blk.date).toLocaleDateString()}
+                  </span>
+                  {isTravelLedger && (
+                    <TravelLedgerRowActions
+                      entry={blk}
+                      editPath={resolveTravelLedgerEditPath(blk)}
+                      canDelete={ledgerDelete.canDeleteEntry(blk)}
+                      deleting={String(ledgerDelete.deletingEntryId) === String(blk._id || blk.key)}
+                      onEdit={(_entry, path) => navigate(path)}
+                      onDelete={ledgerDelete.deleteEntry}
+                    />
+                  )}
                 </div>
 
                 {blk.items.length > 0 && (
@@ -806,13 +847,17 @@ export default function SupplierDetailLedgerPage() {
                     <tr>
                       <td align="right">{t('debit')}:</td>
                       <td align="right" className="amount-debit">
-                        {blk.debit ? formatMoneyDisplay(blk.debit) : '—'}
+                        {(isTravelLedger ? blk.credit : blk.debit)
+                          ? formatMoneyDisplay(isTravelLedger ? blk.credit : blk.debit)
+                          : '—'}
                       </td>
                     </tr>
                     <tr>
                       <td align="right">{t('credit')}:</td>
                       <td align="right" className="amount-credit">
-                        {blk.credit ? formatMoneyDisplay(blk.credit) : '—'}
+                        {(isTravelLedger ? blk.debit : blk.credit)
+                          ? formatMoneyDisplay(isTravelLedger ? blk.debit : blk.credit)
+                          : '—'}
                       </td>
                     </tr>
                     <tr>

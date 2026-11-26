@@ -13,6 +13,9 @@ import usePageMemory from '../hooks/usePageMemory';
 import { fetchTravelCustomers } from '../services/travelMasterService';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
 import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
+import useTravelLedgerDelete from '../hooks/useTravelLedgerDelete';
+import TravelLedgerRowActions from '../components/travel/TravelLedgerRowActions';
+import { resolveTravelLedgerEditPath } from '../utils/travelLedgerActionResolver';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 const CUSTOMER_DETAIL_LEDGER_DEFAULTS = {
@@ -39,6 +42,8 @@ export default function CustomerDetailLedgerPage() {
     credit: 0,
     closing: 0,
   });
+  const summaryMoneyIn = isTravelLedger ? summary.credit : summary.debit;
+  const summaryMoneyOut = isTravelLedger ? summary.debit : summary.credit;
 
   const [loading, setLoading] = useState(false);
 
@@ -250,6 +255,11 @@ export default function CustomerDetailLedgerPage() {
       if (!map.has(key)) {
         map.set(key, {
           key,
+          _id: row._id,
+          referenceId: row.referenceId,
+          invoiceId: row.invoiceId,
+          originModule: row.originModule,
+          moduleScope: row.moduleScope,
           billNo: row.billNo || '-',
           date: row.date,
           sourceType: row.sourceType,
@@ -283,6 +293,15 @@ export default function CustomerDetailLedgerPage() {
 
     return Array.from(map.values());
   };
+
+  const handleLedgerDeleted = React.useCallback(
+    () => loadData(selectedCustomerId, startDate, endDate),
+    [endDate, loadData, selectedCustomerId, startDate]
+  );
+  const ledgerDelete = useTravelLedgerDelete({
+    enabled: isTravelLedger,
+    onDeleted: handleLedgerDeleted,
+  });
   const filteredBlocks = blocks.filter((blk) => {
     if (!searchText) return true;
 
@@ -788,8 +807,8 @@ export default function CustomerDetailLedgerPage() {
 
                 <tr>
                   <th colSpan={12} style={{ textAlign: 'center', fontSize: 12 }}>
-                    {t('debit')}: {formatMoneyDisplay(summary.debit)} &nbsp; | &nbsp; {t('credit')}:{' '}
-                    {formatMoneyDisplay(summary.credit)} &nbsp; | &nbsp; {t('ledger.closing')}:{' '}
+                    {t('debit')}: {formatMoneyDisplay(summaryMoneyIn)} &nbsp; | &nbsp; {t('credit')}:{' '}
+                    {formatMoneyDisplay(summaryMoneyOut)} &nbsp; | &nbsp; {t('ledger.closing')}:{' '}
                     {formatMoneyDisplay(summary.closing)}
                   </th>
                 </tr>
@@ -809,8 +828,30 @@ export default function CustomerDetailLedgerPage() {
                 }}
               >
                 {/* 🔹 Block Header */}
-                <div style={{ fontWeight: 700, marginBottom: 6 }}>
-                  {blk.sourceLabel} #{formatDocumentReference(blk.billNo)} — {new Date(blk.date).toLocaleDateString()}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    fontWeight: 700,
+                    marginBottom: 6,
+                  }}
+                >
+                  <span>
+                    {blk.sourceLabel} #{formatDocumentReference(blk.billNo)} — {new Date(blk.date).toLocaleDateString()}
+                  </span>
+                  {isTravelLedger && (
+                    <TravelLedgerRowActions
+                      entry={blk}
+                      editPath={resolveTravelLedgerEditPath(blk)}
+                      canDelete={ledgerDelete.canDeleteEntry(blk)}
+                      deleting={String(ledgerDelete.deletingEntryId) === String(blk._id || blk.key)}
+                      onEdit={(_entry, path) => navigate(path)}
+                      onDelete={ledgerDelete.deleteEntry}
+                    />
+                  )}
                 </div>
 
                 {/* 🔹 PRODUCT TABLE */}

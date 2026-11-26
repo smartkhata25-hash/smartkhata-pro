@@ -313,6 +313,7 @@ const getSupplierDetailLedgerHtml = async (req, res) => {
       ledger: rawData.ledger,
       header,
       showDescription: moduleScope === "travel",
+      moneyInIsCredit: moduleScope === "travel",
     });
 
     const html = generateSupplierDetailLedgerHTML(built, size || "A4");
@@ -359,6 +360,7 @@ const generateSupplierDetailLedgerPdf = async (req, res) => {
       ledger: rawData.ledger,
       header,
       showDescription: moduleScope === "travel",
+      moneyInIsCredit: moduleScope === "travel",
     });
 
     const html = generateSupplierDetailLedgerHTML(built, size || "A4");

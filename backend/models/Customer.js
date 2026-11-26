@@ -61,6 +61,17 @@ const customerSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    convertedPartyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Party",
+      default: null,
+    },
+    convertedAt: { type: Date, default: null },
+    convertedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
 
     openingBalance: {
       type: Number,

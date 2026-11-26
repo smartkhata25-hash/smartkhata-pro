@@ -12,6 +12,7 @@ import { getLedgerByCustomerId } from '../services/customerLedgerService';
 import LedgerTable from '../components/LedgerTable';
 import { t, getCurrentLanguage } from '../i18n/i18n';
 import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 import WhatsAppShareModal from '../components/WhatsAppShareModal';
 import { FaRegClock, FaWhatsapp } from 'react-icons/fa';
 import usePageMemory from '../hooks/usePageMemory';
@@ -39,6 +40,7 @@ export default function CustomerLedgerPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const isTravelLedger = isTravelContext(location);
+  const showLedgerError = useTravelScopedFeedback(isTravelLedger ? 'travel' : '');
 
   const [customers, setCustomers] = useState([]);
 
@@ -54,6 +56,7 @@ export default function CustomerLedgerPage() {
   const [pdfLoading, setPdfLoading] = React.useState(false);
 
   const handledRouteCustomerRef = useRef('');
+  const ledgerRequestRef = useRef({ sequence: 0, inFlightKey: '', entityId: '', hasData: false });
 
   const { state: pageMemory, updateField: updatePageField } = usePageMemory(
     isTravelLedger ? 'travel_customer_ledger_page_state' : 'customer_ledger_page_state',
@@ -150,7 +153,7 @@ export default function CustomerLedgerPage() {
   }, [isTravelLedger, token]);
 
   const load = useCallback(
-    async (id = cid, s = start, e = end) => {
+    async (id, s = '', e = '') => {
       if (!id) {
         setLedger([]);
         setOpening(0);
@@ -165,7 +168,24 @@ export default function CustomerLedgerPage() {
         return;
       }
 
-      setLoading(true);
+      const requestKey = `${id}|${s || ''}|${e || ''}|${isTravelLedger ? 'travel' : 'trading'}`;
+      if (ledgerRequestRef.current.inFlightKey === requestKey) return;
+
+      const requestId = ledgerRequestRef.current.sequence + 1;
+      const changedEntity = ledgerRequestRef.current.entityId !== String(id);
+      ledgerRequestRef.current = {
+        ...ledgerRequestRef.current,
+        sequence: requestId,
+        inFlightKey: requestKey,
+        entityId: String(id),
+        hasData: changedEntity ? false : ledgerRequestRef.current.hasData,
+      };
+
+      if (changedEntity) {
+        setLedger([]);
+        setOpening(0);
+      }
+      setLoading(!ledgerRequestRef.current.hasData);
 
       try {
         const data = await getLedgerByCustomerId(id, s || '', e || '', {
@@ -174,21 +194,25 @@ export default function CustomerLedgerPage() {
 
         const ledgerRows = Array.isArray(data?.ledger) ? data.ledger : [];
 
+        if (ledgerRequestRef.current.sequence !== requestId) return;
+
         setCid(customer._id);
         setCustomerName(customer.name || '');
 
         setOpening(Number(data?.openingBalance || 0));
         setLedger(ledgerRows);
+        ledgerRequestRef.current.hasData = true;
       } catch (err) {
+        if (ledgerRequestRef.current.sequence !== requestId) return;
         console.error('LEDGER LOAD ERROR:', err);
-
-        setLedger([]);
-        setOpening(0);
       } finally {
-        setLoading(false);
+        if (ledgerRequestRef.current.sequence === requestId) {
+          ledgerRequestRef.current.inFlightKey = '';
+          setLoading(false);
+        }
       }
     },
-    [cid, start, end, customers, isTravelLedger, setCid, setCustomerName]
+    [customers, isTravelLedger, setCid, setCustomerName]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -227,6 +251,7 @@ export default function CustomerLedgerPage() {
   }, [customerId, customers, setCid, setCustomerName]);
 
   useEffect(() => {
+    if (customerId && String(cid) !== String(customerId)) return;
     if (!cid) {
       setLedger([]);
       setOpening(0);
@@ -244,7 +269,7 @@ export default function CustomerLedgerPage() {
     }
 
     load(cid, start, end);
-  }, [cid, customers, start, end, load]);
+  }, [customerId, cid, customers, start, end, load]);
 
   const print = async () => {
     if (!cid) return;
@@ -291,7 +316,7 @@ export default function CustomerLedgerPage() {
         }, 1000);
       };
     } catch (error) {
-      alert(t('alerts.printFailed'));
+      showLedgerError(t('alerts.printFailed'));
     }
   };
   const handleRowClick = (entry) => {
@@ -299,8 +324,8 @@ export default function CustomerLedgerPage() {
 
     const type = entry.sourceType?.toLowerCase();
 
-    if (type === 'travel_booking' && entry.referenceId) {
-      navigate(`/travel/bookings/${entry.referenceId}`);
+    if (type === 'travel_booking' && (entry.invoiceId || entry.referenceId)) {
+      navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
 
       return;
     }
@@ -312,7 +337,17 @@ export default function CustomerLedgerPage() {
     }
 
     if (type === 'receive_payment' && entry.originModule === 'travel_invoice' && entry.referenceId) {
-      navigate(`/travel/bookings/${entry.referenceId}`);
+      navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
+
+      return;
+    }
+
+    if (
+      ['receive_payment', 'travel_receive_payment_adjustment'].includes(type) &&
+      entry.originModule === 'travel_receive_payment' &&
+      entry.referenceId
+    ) {
+      navigate(`/travel/payments/receive?paymentId=${entry.referenceId}`);
 
       return;
     }
@@ -355,7 +390,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalCredit)}
+              {formatMoneyDisplay(totalDebit)}
             </div>
           </div>
 
@@ -379,7 +414,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalCredit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalDebit)}
+              {formatMoneyDisplay(totalCredit)}
             </div>
           </div>
 
@@ -606,7 +641,7 @@ export default function CustomerLedgerPage() {
 
                   window.URL.revokeObjectURL(url);
                 } catch (error) {
-                  alert(t('alerts.pdfFailed'));
+                  showLedgerError(t('alerts.pdfFailed'));
                 } finally {
                   setPdfLoading(false);
                 }
@@ -809,8 +844,13 @@ export default function CustomerLedgerPage() {
                 return;
               }
 
-              if (type === 'travel_booking' && entry.referenceId) {
-                navigate(`/travel/bookings/${entry.referenceId}`);
+              if (type === 'travel_receive_payment_adjustment' && entry.referenceId) {
+                navigate(`/travel/payments/receive?paymentId=${entry.referenceId}`);
+                return;
+              }
+
+              if (type === 'travel_booking' && (entry.invoiceId || entry.referenceId)) {
+                navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
 
                 return;
               }
@@ -822,7 +862,7 @@ export default function CustomerLedgerPage() {
               }
 
               if (type === 'receive_payment' && entry.originModule === 'travel_invoice' && entry.referenceId) {
-                navigate(`/travel/bookings/${entry.referenceId}`);
+                navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
 
                 return;
               }
@@ -866,12 +906,12 @@ export default function CustomerLedgerPage() {
                 }
 
                 // ❌ Unknown
-                alert(t('alerts.entryNotEditable'));
+                showLedgerError(t('alerts.entryNotEditable'));
               }
 
               // ❌ Unknown
               else {
-                alert(t('alerts.entryNotEditable'));
+                showLedgerError(t('alerts.entryNotEditable'));
               }
             }}
             onRowClick={handleRowClick}

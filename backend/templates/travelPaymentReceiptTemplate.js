@@ -124,7 +124,21 @@ const renderTravelPaymentReceiptHtml = (data, options = {}) => `
       </section>
 
       <section class="amount">
-        ${escapeHtml(data.payment.amount)}
+        ${escapeHtml(data.payment.actualCashAmount)}
+      </section>
+
+      <section class="section box">
+        ${renderLine("Original Payment Amount", data.payment.principalAmount)}
+        ${
+          data.payment.adjustmentAmount
+            ? renderLine(
+                `Adjustment (${data.payment.adjustmentType})`,
+                data.payment.adjustmentAmount,
+              )
+            : ""
+        }
+        ${renderLine("Actual Cash / Bank Amount", data.payment.actualCashAmount)}
+        ${renderLine("Total Balance Adjustment", data.payment.balanceAdjustmentAmount)}
       </section>
 
       ${

@@ -23,6 +23,7 @@ TravelFilterSelect,
   TravelMasterToolbar,
   buildTravelConfirmMessage,
   formatTravelMoney,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const ALL_VALUE = 'all';
@@ -215,6 +216,7 @@ const ExpenseMobileCard = ({ expense, onEdit, onDelete, canEdit, canDelete, dele
 );
 
 const TravelExpensesPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -383,7 +385,7 @@ const TravelExpensesPage = () => {
       const expenseLabel = expense.title || getExpenseDescription(expense);
 
       if (
-        !window.confirm(buildTravelConfirmMessage('travel.expenses.deleteConfirm', expenseLabel))
+        !(await confirmTravel(buildTravelConfirmMessage('travel.expenses.deleteConfirm', expenseLabel)))
       ) {
         return;
       }
@@ -414,7 +416,7 @@ const TravelExpensesPage = () => {
         setDeletingId('');
       }
     },
-    [fetchTravelDashboardSummary]
+    [confirmTravel, fetchTravelDashboardSummary]
   );
 
   const clearFilters = useCallback(() => {

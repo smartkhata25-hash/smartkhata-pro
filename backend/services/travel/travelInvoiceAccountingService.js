@@ -920,6 +920,7 @@ const postTravelInvoiceAccounting = async ({
     description: `Travel Invoice ${invoiceNumber} - ${serviceSummary}`,
     sourceType: "travel_booking",
     originModule: TRAVEL_INVOICE_ORIGIN,
+    moduleScope: MODULE_SCOPES.TRAVEL,
     referenceId: booking._id,
     invoiceId: booking._id,
     invoiceModel: "TravelBooking",
@@ -995,6 +996,7 @@ const postTravelInvoiceAccounting = async ({
       description: `Travel Vendor Cost ${invoiceNumber} - ${serviceSummary}`,
       sourceType: "travel_vendor_cost",
       originModule: TRAVEL_INVOICE_ORIGIN,
+      moduleScope: MODULE_SCOPES.TRAVEL,
       referenceId: booking._id,
       invoiceId: booking._id,
       invoiceModel: "TravelBooking",
@@ -1053,6 +1055,7 @@ const postTravelInvoiceAccounting = async ({
           sourceType: "pay_bill",
 
           originModule: TRAVEL_INVOICE_ORIGIN,
+          moduleScope: MODULE_SCOPES.TRAVEL,
 
           billNo: invoiceNumber,
 
@@ -1112,6 +1115,7 @@ const postTravelInvoiceAccounting = async ({
       sourceType: "receive_payment",
 
       originModule: TRAVEL_INVOICE_ORIGIN,
+      moduleScope: MODULE_SCOPES.TRAVEL,
 
       billNo: invoiceNumber,
 

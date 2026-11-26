@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FaExchangeAlt, FaTimes } from 'react-icons/fa';
 
-import { TravelActionButton } from '../../master/TravelMasterUI';
+import { TravelActionButton, useTravelModal } from '../../master/TravelMasterUI';
 import { formatMoneyDisplay } from '../../../../utils/money';
 
 const money = formatMoneyDisplay;
@@ -21,6 +21,7 @@ const TravelCurrencyRateModal = ({
   onClose,
   onApply,
 }) => {
+  const { showError } = useTravelModal();
   const [rate, setRate] = useState('');
   const [makeDefault, setMakeDefault] = useState(false);
 
@@ -29,6 +30,10 @@ const TravelCurrencyRateModal = ({
     setRate(String(currentInvoiceRate ?? ''));
     setMakeDefault(false);
   }, [currentInvoiceRate, open, side, currency]);
+
+  useEffect(() => {
+    if (open && error) showError(error);
+  }, [error, open, showError]);
 
   const numericRate = Number(rate);
   const valid = Number.isFinite(numericRate) && (required ? numericRate > 0 : numericRate >= 0);
@@ -118,11 +123,6 @@ const TravelCurrencyRateModal = ({
             </label>
           )}
 
-          {error && (
-            <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
-              {error}
-            </p>
-          )}
         </div>
 
         <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-4 py-3">

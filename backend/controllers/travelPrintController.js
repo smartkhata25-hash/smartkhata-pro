@@ -198,7 +198,7 @@ const getPaymentReceiptDocument = async ({
               : TRAVEL_RECEIVE_PAYMENT_ORIGIN,
           })
           .select(
-            "customer supplier partyId date time amount finalAmount paymentType billNo account description originModule",
+            "customer supplier partyId date time amount finalAmount actualCashAmount balanceAdjustmentAmount adjustmentType adjustmentAmount discountAmount paymentType billNo account description notes reference originModule",
           )
           .populate(
             isVendor ? "supplier" : "customer",
@@ -263,7 +263,8 @@ const getPaymentReceiptDocument = async ({
     {
       documentType,
       receiptNumber: documentNumber,
-      referenceNo: standalonePayment?.billNo || journal.billNo || "",
+      referenceNo:
+        standalonePayment?.reference || standalonePayment?.billNo || journal.billNo || "",
       date: standalonePayment?.date || journal.date,
       time: standalonePayment?.time || journal.time || "",
       party,
@@ -272,8 +273,17 @@ const getPaymentReceiptDocument = async ({
       paymentAccount,
       amount:
         Number(paymentLine.amount || 0) ||
-        Number(standalonePayment?.finalAmount || standalonePayment?.amount || 0),
-      notes: standalonePayment?.description || journal.description || "",
+        Number(standalonePayment?.actualCashAmount || standalonePayment?.finalAmount || standalonePayment?.amount || 0),
+      principalAmount: Number(standalonePayment?.amount ?? paymentLine.amount ?? 0),
+      actualCashAmount: Number(
+        standalonePayment?.actualCashAmount || paymentLine.amount || standalonePayment?.finalAmount || standalonePayment?.amount || 0,
+      ),
+      adjustmentType: standalonePayment?.adjustmentType || "none",
+      adjustmentAmount: Number(standalonePayment?.adjustmentAmount || 0),
+      balanceAdjustmentAmount: Number(
+        standalonePayment?.balanceAdjustmentAmount ?? standalonePayment?.amount ?? paymentLine.amount ?? 0,
+      ),
+      notes: standalonePayment?.notes || standalonePayment?.description || journal.description || "",
       currency: invoice?.baseCurrency || "PKR",
     },
     printSetting,

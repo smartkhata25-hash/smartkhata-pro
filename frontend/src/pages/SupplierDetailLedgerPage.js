@@ -15,6 +15,7 @@ import WhatsAppShareModal from '../components/WhatsAppShareModal';
 import { FaWhatsapp } from 'react-icons/fa';
 import usePageMemory from '../hooks/usePageMemory';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 
 const SUPPLIER_DETAIL_LEDGER_DEFAULTS = {
   selectedSupplierId: '',
@@ -30,6 +31,7 @@ export default function SupplierDetailLedgerPage() {
   const location = useLocation();
   const token = localStorage.getItem('token');
   const isTravelLedger = isTravelContext(location);
+  const showLedgerError = useTravelScopedFeedback(isTravelLedger ? 'travel' : '');
 
   const [blocks, setBlocks] = useState([]);
 
@@ -46,6 +48,7 @@ export default function SupplierDetailLedgerPage() {
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   const handledRouteSupplierRef = useRef('');
+  const ledgerRequestRef = useRef({ sequence: 0, inFlightKey: '', entityId: '', hasData: false });
 
   const { state: pageMemory, updateField: updatePageField } = usePageMemory(
     isTravelLedger
@@ -108,7 +111,7 @@ export default function SupplierDetailLedgerPage() {
   }, [printSize]);
 
   const loadData = useCallback(
-    async (sid, s = startDate, e = endDate) => {
+    async (sid, s = '', e = '') => {
       if (!sid) {
         setBlocks([]);
 
@@ -126,7 +129,22 @@ export default function SupplierDetailLedgerPage() {
 
       if (!supplier) return;
 
-      setLoading(true);
+      const requestKey = `${sid}|${s || ''}|${e || ''}|${isTravelLedger ? 'travel' : 'trading'}`;
+      if (ledgerRequestRef.current.inFlightKey === requestKey) return;
+      const requestId = ledgerRequestRef.current.sequence + 1;
+      const changedEntity = ledgerRequestRef.current.entityId !== String(sid);
+      ledgerRequestRef.current = {
+        ...ledgerRequestRef.current,
+        sequence: requestId,
+        inFlightKey: requestKey,
+        entityId: String(sid),
+        hasData: changedEntity ? false : ledgerRequestRef.current.hasData,
+      };
+      if (changedEntity) {
+        setBlocks([]);
+        setSummary({ opening: 0, debit: 0, credit: 0, closing: 0 });
+      }
+      setLoading(!ledgerRequestRef.current.hasData);
 
       try {
         const [master, detail] = await Promise.all([
@@ -140,6 +158,8 @@ export default function SupplierDetailLedgerPage() {
             moduleScope: isTravelLedger ? 'travel' : '',
           }),
         ]);
+
+        if (ledgerRequestRef.current.sequence !== requestId) return;
 
         const opening = Number(master?.openingBalance || 0);
 
@@ -179,7 +199,10 @@ export default function SupplierDetailLedgerPage() {
         };
 
         setBlocks([openingBlock, ...grouped]);
+        ledgerRequestRef.current.hasData = true;
       } catch (err) {
+        if (ledgerRequestRef.current.sequence !== requestId) return;
+        if (ledgerRequestRef.current.hasData) return;
         console.error('❌ Supplier detail ledger load failed', err);
 
         setBlocks([]);
@@ -191,10 +214,13 @@ export default function SupplierDetailLedgerPage() {
           closing: 0,
         });
       } finally {
-        setLoading(false);
+        if (ledgerRequestRef.current.sequence === requestId) {
+          ledgerRequestRef.current.inFlightKey = '';
+          setLoading(false);
+        }
       }
     },
-    [suppliers, startDate, endDate, isTravelLedger, setSelectedSupplierId, setSupplierName]
+    [suppliers, isTravelLedger, setSelectedSupplierId, setSupplierName]
   );
 
   useEffect(() => {
@@ -569,7 +595,7 @@ export default function SupplierDetailLedgerPage() {
                   newWindow.print();
                 };
               } catch (error) {
-                alert(t('alerts.printFailed'));
+                showLedgerError(t('alerts.printFailed'));
               }
             }}
             style={{
@@ -623,7 +649,7 @@ export default function SupplierDetailLedgerPage() {
                 link.click();
                 link.remove();
               } catch (error) {
-                alert(t('alerts.pdfFailed'));
+                showLedgerError(t('alerts.pdfFailed'));
               }
             }}
             style={{
@@ -723,7 +749,7 @@ export default function SupplierDetailLedgerPage() {
         </>
       }
     >
-      {loading ? (
+      {loading && blocks.length === 0 ? (
         <p>{t('common.loading')}</p>
       ) : blocks.length === 0 ? (
         <p>{t('common.noRecords')}</p>

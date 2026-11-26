@@ -33,6 +33,7 @@ TravelActionButton,
   getAddAction,
   getQuickAddAction,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 import {
@@ -97,6 +98,7 @@ const upsertRecord = (records, record) => {
 };
 
 const TravelServicesPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const [categories, setCategories] = useState(() =>
     getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.SERVICE_CATEGORIES)
   );
@@ -516,7 +518,7 @@ setPageError(t('travel.alerts.permissionDenied'));
   };
 
   const toggleCategoryStatus = async (category) => {
-    if (!window.confirm(t('travel.confirm.toggleStatus'))) {
+    if (!(await confirmTravel(t('travel.confirm.toggleStatus')))) {
       return;
     }
 
@@ -535,7 +537,7 @@ setPageError(error?.response?.data?.message || t('travel.alerts.statusUpdateFail
   };
 
   const toggleServiceStatus = async (service) => {
-    if (!window.confirm(t('travel.confirm.toggleStatus'))) {
+    if (!(await confirmTravel(t('travel.confirm.toggleStatus')))) {
       return;
     }
 
@@ -556,7 +558,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmTravel(
       buildTravelConfirmMessage('travel.services.deleteCategoryConfirm', category.name)
     );
 
@@ -597,7 +599,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmTravel(
       buildTravelConfirmMessage('travel.services.deleteServiceConfirm', service.name)
     );
 

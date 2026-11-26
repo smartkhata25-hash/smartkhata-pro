@@ -25,6 +25,9 @@ const {
   TRAVEL_PARTY_OPENING_ORIGIN,
 } = require("../services/travel/travelCounterpartyService");
 const {
+  getTravelEffectiveJournalFilter,
+} = require("../services/travel/travelAccountingMetricsService");
+const {
   buildBusinessDateRange,
   startOfBusinessDay,
 } = require("../utils/businessDate");
@@ -38,6 +41,8 @@ const TRAVEL_PARTY_LEDGER_ORIGINS = Object.freeze([
   "travel_vendor_payment",
   "travel_vendor_return",
   TRAVEL_PARTY_OPENING_ORIGIN,
+  "travel_customer_opening_balance",
+  "travel_vendor_opening_balance",
 ]);
 
 const getLedgerModuleScope = (query = {}) =>
@@ -48,6 +53,7 @@ const getLedgerModuleScope = (query = {}) =>
 
 const applyPartyLedgerJournalScope = (match, moduleScope) => {
   if (moduleScope === MODULE_SCOPES.TRAVEL) {
+    Object.assign(match, getTravelEffectiveJournalFilter());
     match.originModule = { $in: TRAVEL_PARTY_LEDGER_ORIGINS };
   }
 

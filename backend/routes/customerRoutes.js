@@ -9,6 +9,7 @@ const {
   addTravelCustomer,
   deleteTravelCustomer,
   restoreTravelCustomer,
+  convertTravelCustomerToParty,
   updateTravelCustomer,
   updateCustomer,
   deleteCustomer,
@@ -80,6 +81,15 @@ router.post(
   requireModule(MODULE_KEYS.TRAVEL),
   requirePermission("travel.customers"),
   restoreTravelCustomer,
+);
+
+router.post(
+  "/travel-options/:id/convert-to-party",
+  protect,
+  requireModule(MODULE_KEYS.TRAVEL),
+  requirePermission("travel.customers"),
+  requirePermission("travel.parties.manage"),
+  convertTravelCustomerToParty,
 );
 
 // Confirm Customer Merge

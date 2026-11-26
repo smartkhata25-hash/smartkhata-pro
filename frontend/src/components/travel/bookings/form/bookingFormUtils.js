@@ -978,7 +978,11 @@ export const calculateLocalTotals = (formState, currencySettings) => {
     }
   );
 
-  const selling = roundMoney(totals.selling);
+  const serviceSelling = roundMoney(totals.selling);
+
+  const additionalCharges = roundMoney(parseMoney(formState.additionalCharges));
+
+  const selling = roundMoney(serviceSelling + additionalCharges);
 
   const cost = roundMoney(totals.cost);
 
@@ -1011,6 +1015,10 @@ export const calculateLocalTotals = (formState, currencySettings) => {
 
   return {
     selling,
+
+    serviceSelling,
+
+    additionalCharges,
 
     cost,
 

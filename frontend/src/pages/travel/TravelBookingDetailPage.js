@@ -66,6 +66,7 @@ import {
   TravelActionButton,
   TravelErrorModal,
   buildTravelConfirmMessage,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import { TravelReminderStatusPanel } from '../../components/travel/reminders/TravelReminderCenter';
 
@@ -1326,6 +1327,7 @@ const renderItemSpecificDetails = (booking, item) => {
 };
 
 const TravelBookingDetailPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const { id } = useParams();
 
   const navigate = useNavigate();
@@ -1516,7 +1518,7 @@ const TravelBookingDetailPage = () => {
   };
 
   const handleCancel = async () => {
-    if (!window.confirm(t('travel.booking.confirm.cancel'))) {
+    if (!(await confirmTravel(t('travel.booking.confirm.cancel')))) {
       return;
     }
 
@@ -1548,7 +1550,7 @@ const TravelBookingDetailPage = () => {
       ? 'travel.booking.actions.voidConfirm'
       : 'travel.booking.actions.deleteConfirm';
 
-    if (!window.confirm(buildTravelConfirmMessage(confirmKey, label))) {
+    if (!(await confirmTravel(buildTravelConfirmMessage(confirmKey, label)))) {
       return;
     }
 
@@ -1978,7 +1980,33 @@ const TravelBookingDetailPage = () => {
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
           <FinancialCard
             icon={FaFileInvoiceDollar}
-            label="Gross Sale"
+            label={t('travel.booking.fields.originalServiceAmount')}
+            value={formatBookingMoney(
+              Number(booking.serviceSellingTotal || 0) > 0
+                ? booking.serviceSellingTotal
+                : Math.max(
+                    Number(booking.sellingTotal || 0) - Number(booking.additionalCharges || 0),
+                    0
+                  ),
+              baseCurrency
+            )}
+            tone="cyan"
+          />
+
+          {Number(booking.additionalCharges || 0) > 0 && (
+            <FinancialCard
+              icon={FaCoins}
+              label={t('travel.booking.fields.additionalCharges')}
+              value={`${formatBookingMoney(booking.additionalCharges, baseCurrency)}${
+                booking.additionalChargesNotes ? ` — ${booking.additionalChargesNotes}` : ''
+              }`}
+              tone="violet"
+            />
+          )}
+
+          <FinancialCard
+            icon={FaFileInvoiceDollar}
+            label={t('travel.booking.fields.invoiceTotal')}
             value={formatBookingMoney(booking.sellingTotal, baseCurrency)}
             tone="cyan"
           />

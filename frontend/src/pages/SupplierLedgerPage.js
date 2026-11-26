@@ -16,6 +16,7 @@ import { fetchSuppliers, fetchSupplierLedger } from '../services/supplierService
 import { fetchTravelVendors } from '../services/travelMasterService';
 import { buildTravelRouteState, isTravelContext } from '../utils/travelContext';
 import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 
 const SUPPLIER_LEDGER_DEFAULTS = {
   sid: '',
@@ -37,6 +38,7 @@ export default function SupplierLedgerPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const isTravelLedger = isTravelContext(location);
+  const showLedgerError = useTravelScopedFeedback(isTravelLedger ? 'travel' : '');
 
   const [suppliers, setSuppliers] = useState([]);
 
@@ -51,6 +53,7 @@ export default function SupplierLedgerPage() {
   const [showShareModal, setShowShareModal] = useState(false);
 
   const handledRouteSupplierRef = useRef('');
+  const ledgerRequestRef = useRef({ sequence: 0, inFlightKey: '', entityId: '', hasData: false });
 
   const { state: pageMemory, updateField: updatePageField } = usePageMemory(
     isTravelLedger ? 'travel_supplier_ledger_page_state' : 'supplier_ledger_page_state',
@@ -143,7 +146,7 @@ export default function SupplierLedgerPage() {
   }, [isTravelLedger]);
 
   const load = useCallback(
-    async (id = sid, s = start, e = end) => {
+    async (id, s = '', e = '') => {
       if (!id) {
         setLedger([]);
         setOpening(0);
@@ -158,7 +161,24 @@ export default function SupplierLedgerPage() {
         return;
       }
 
-      setLoading(true);
+      const requestKey = `${id}|${s || ''}|${e || ''}|${isTravelLedger ? 'travel' : 'trading'}`;
+      if (ledgerRequestRef.current.inFlightKey === requestKey) return;
+
+      const requestId = ledgerRequestRef.current.sequence + 1;
+      const changedEntity = ledgerRequestRef.current.entityId !== String(id);
+      ledgerRequestRef.current = {
+        ...ledgerRequestRef.current,
+        sequence: requestId,
+        inFlightKey: requestKey,
+        entityId: String(id),
+        hasData: changedEntity ? false : ledgerRequestRef.current.hasData,
+      };
+
+      if (changedEntity) {
+        setLedger([]);
+        setOpening(0);
+      }
+      setLoading(!ledgerRequestRef.current.hasData);
 
       try {
         const data = await fetchSupplierLedger(id, {
@@ -169,21 +189,25 @@ export default function SupplierLedgerPage() {
 
         const ledgerRows = Array.isArray(data?.ledger) ? data.ledger : [];
 
+        if (ledgerRequestRef.current.sequence !== requestId) return;
+
         setSid(supplier._id);
         setSupplierName(supplier.name || '');
 
         setOpening(Number(data?.openingBalance || 0));
         setLedger(ledgerRows);
+        ledgerRequestRef.current.hasData = true;
       } catch (err) {
+        if (ledgerRequestRef.current.sequence !== requestId) return;
         console.error('SUPPLIER LEDGER LOAD ERROR:', err);
-
-        setLedger([]);
-        setOpening(0);
       } finally {
-        setLoading(false);
+        if (ledgerRequestRef.current.sequence === requestId) {
+          ledgerRequestRef.current.inFlightKey = '';
+          setLoading(false);
+        }
       }
     },
-    [sid, start, end, suppliers, isTravelLedger, setSid, setSupplierName]
+    [suppliers, isTravelLedger, setSid, setSupplierName]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -218,6 +242,7 @@ export default function SupplierLedgerPage() {
   }, [supplierId, suppliers, setSid, setSupplierName]);
 
   useEffect(() => {
+    if (supplierId && String(sid) !== String(supplierId)) return;
     if (!sid) {
       setLedger([]);
       setOpening(0);
@@ -235,7 +260,7 @@ export default function SupplierLedgerPage() {
     }
 
     load(sid, start, end);
-  }, [sid, suppliers, start, end, load]);
+  }, [supplierId, sid, suppliers, start, end, load]);
 
   const print = async () => {
     if (!sid) return;
@@ -267,7 +292,7 @@ export default function SupplierLedgerPage() {
         newWindow.print();
       };
     } catch (error) {
-      alert(t('alerts.printFailed'));
+      showLedgerError(t('alerts.printFailed'));
     }
   };
   /* ===============================
@@ -281,7 +306,7 @@ export default function SupplierLedgerPage() {
     const type = entry.sourceType?.toLowerCase();
 
     if (type === 'travel_vendor_cost') {
-      navigate(`/travel/bookings/${entry.referenceId || entry.invoiceId || entry._id}`);
+      navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId || entry._id}/edit`);
 
       return;
     }
@@ -312,6 +337,14 @@ export default function SupplierLedgerPage() {
     }
 
     // ✅ Pay Bill
+    else if (type === 'pay_bill' && entry.originModule === 'travel_invoice') {
+      navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
+    }
+
+    else if (type === 'pay_bill' && entry.originModule === 'travel_vendor_payment') {
+      showLedgerError(t('alerts.entryNotEditable'));
+    }
+
     else if (type === 'pay_bill') {
       navigate(`/pay-bills/edit/${entry.referenceId || entry._id}`);
     }
@@ -582,7 +615,7 @@ export default function SupplierLedgerPage() {
                   link.click();
                   link.remove();
                 } catch (error) {
-                  alert(t('alerts.pdfFailed'));
+                  showLedgerError(t('alerts.pdfFailed'));
                 }
               }}
             >

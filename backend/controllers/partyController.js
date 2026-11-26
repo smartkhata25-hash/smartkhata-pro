@@ -411,6 +411,7 @@ const createTravelPartyOpeningEntry = async ({
     partyId: party._id,
     sourceType: "travel_adjustment",
     originModule: TRAVEL_PARTY_OPENING_ORIGIN,
+    moduleScope: MODULE_SCOPES.TRAVEL,
     referenceId: party._id,
     billNo: `TPO-${String(party._id).slice(-6).toUpperCase()}`,
     lines:

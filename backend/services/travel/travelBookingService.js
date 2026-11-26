@@ -147,6 +147,36 @@ const moneyNumber = (value) => {
   return numericValue;
 };
 
+const calculateTravelInvoiceTotals = ({
+  serviceSellingTotal = 0,
+  additionalCharges = 0,
+  discountAmount = 0,
+  costTotal = 0,
+  receivedAmount = 0,
+}) => {
+  const serviceSale = roundMoney(moneyNumber(serviceSellingTotal));
+  const charges = roundMoney(moneyNumber(additionalCharges));
+  const discount = roundMoney(moneyNumber(discountAmount));
+  const cost = roundMoney(moneyNumber(costTotal));
+  const received = roundMoney(moneyNumber(receivedAmount));
+  const sellingTotal = roundMoney(serviceSale + charges);
+
+  if (discount > sellingTotal) {
+    throw createHttpError(400, "Discount cannot exceed gross sale");
+  }
+
+  const netSale = roundMoney(sellingTotal - discount);
+  return {
+    serviceSellingTotal: serviceSale,
+    additionalCharges: charges,
+    sellingTotal,
+    discountAmount: discount,
+    netSale,
+    customerDue: roundMoney(Math.max(netSale - received, 0)),
+    grossProfit: roundMoney(netSale - cost),
+  };
+};
+
 const nonNegativeInteger = (value, fallback = 0, label = "Quantity") => {
   if (value === "" || value === undefined || value === null) {
     return fallback;
@@ -2492,6 +2522,16 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
 
   const discountAmount = moneyNumber(body.discountAmount);
 
+  const additionalCharges = moneyNumber(body.additionalCharges);
+  const additionalChargesNotes = cleanString(body.additionalChargesNotes);
+
+  if (additionalCharges > 0 && additionalChargesNotes.length < 3) {
+    throw createHttpError(
+      400,
+      "Additional charges notes are required when additional charges are entered",
+    );
+  }
+
   const receivedAmount = moneyNumber(body.receivedAmount || body.paidAmount);
 
   const paymentType =
@@ -2655,11 +2695,14 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
     requireAssigned: POSTING_STATUSES.has(status),
   });
 
-  if (discountAmount > totals.sellingTotal) {
-    throw createHttpError(400, "Discount cannot exceed gross sale");
-  }
-
-  const netSale = roundMoney(Math.max(totals.sellingTotal - discountAmount, 0));
+  const invoiceTotals = calculateTravelInvoiceTotals({
+    serviceSellingTotal: totals.sellingTotal,
+    additionalCharges,
+    discountAmount,
+    costTotal: totals.costTotal,
+    receivedAmount,
+  });
+  const { serviceSellingTotal, sellingTotal, netSale, grossProfit } = invoiceTotals;
 
 
   const vendorPaidTotal = usesVendorPayments
@@ -2751,8 +2794,6 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
 
   const now = new Date();
 
-  const grossProfit = roundMoney(netSale - totals.costTotal);
-
   return {
     serviceType,
 
@@ -2797,7 +2838,13 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
 
     currencyBreakdown: totals.currencyBreakdown,
 
-    sellingTotal: roundMoney(totals.sellingTotal),
+    serviceSellingTotal,
+
+    additionalCharges,
+
+    additionalChargesNotes,
+
+    sellingTotal,
 
     costTotal: roundMoney(totals.costTotal),
 
@@ -2807,7 +2854,7 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
 
     receivedAmount: roundMoney(receivedAmount),
 
-    customerDue: roundMoney(Math.max(netSale - receivedAmount, 0)),
+    customerDue: invoiceTotals.customerDue,
 
     vendorPaidTotal,
 
@@ -2927,6 +2974,14 @@ const serializeBooking = (booking) => {
 
   const grossSale = Number(plain.sellingTotal || 0);
 
+  const additionalCharges = Number(plain.additionalCharges || 0);
+
+  const storedServiceSellingTotal = Number(plain.serviceSellingTotal || 0);
+  const serviceSellingTotal =
+    storedServiceSellingTotal > 0
+      ? storedServiceSellingTotal
+      : Math.max(grossSale - additionalCharges, 0);
+
   const discountAmount = Number(plain.discountAmount || 0);
 
   const netSale = Number(
@@ -2956,6 +3011,10 @@ const serializeBooking = (booking) => {
 
     grossSale,
 
+    serviceSellingTotal,
+
+    additionalCharges,
+
     netSale,
 
     customerDue: Number(
@@ -2984,6 +3043,7 @@ module.exports = {
   HOTEL_ROOM_TYPES,
   ONE_DAY_MS,
   buildBookingPayload,
+  calculateTravelInvoiceTotals,
   collectEffectiveVendorCosts,
   cleanString,
   createHttpError,

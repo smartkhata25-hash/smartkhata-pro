@@ -5,6 +5,8 @@ const mongoose = require("mongoose");
 const Supplier = require("../models/Supplier");
 const JournalEntry = require("../models/JournalEntry");
 const {
+  getTravelEffectiveJournalFilter,
+  getNonTravelVendorJournalFilter,
   getTravelVendorJournalFilter,
 } = require("../services/travel/travelAccountingMetricsService");
 const {
@@ -18,6 +20,11 @@ const { generatePdfFromHtml } = require("../services/pdfService");
 const { getLedgerPrintHeader } = require("../services/ledgerPrintHeaderService");
 
 const resolveSupplierSourceLabel = (entry) => {
+  if (entry.sourceType === "travel_vendor_payment_adjustment") {
+    return entry.description?.includes("Additional Charges")
+      ? "Travel Additional Vendor Charges"
+      : "Travel Vendor Discount";
+  }
   if (
     entry.sourceType === "pay_bill" &&
     ["travel_invoice", "travel_vendor_payment"].includes(entry.originModule)
@@ -91,7 +98,9 @@ const fetchSupplierLedgerData = async ({
   const accountObjectId = new mongoose.Types.ObjectId(account);
   const userObjectId = new mongoose.Types.ObjectId(userId);
   const travelJournalFilter =
-    moduleScope === "travel" ? getTravelVendorJournalFilter() : {};
+    moduleScope === "travel"
+      ? { ...getTravelVendorJournalFilter(), ...getTravelEffectiveJournalFilter() }
+      : getNonTravelVendorJournalFilter();
 
   /* ================================
      Ledger Entries Query

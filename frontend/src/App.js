@@ -10,6 +10,7 @@ import { BUSINESS_VALUE_MODULE_SCOPES } from './services/businessValueModuleScop
 import ProtectedRoute from './components/ProtectedRoute';
 import PermissionRoute from './components/PermissionRoute';
 import MainLayout from './layout/MainLayout';
+import { TravelModalProvider } from './components/travel/master/TravelMasterUI';
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const PersonalInfoForm = lazy(() => import('./pages/PersonalInfoForm'));
@@ -311,6 +312,7 @@ function App() {
 
   return (
     <Router>
+      <TravelModalProvider>
       <NavigationTracker />
 
       <Suspense
@@ -1910,6 +1912,7 @@ function App() {
           />
         </Routes>
       </Suspense>
+      </TravelModalProvider>
     </Router>
   );
 }

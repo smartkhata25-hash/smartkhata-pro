@@ -3,9 +3,9 @@ import { formatMoneyDisplay } from '../../utils/money';
 import {
 useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  FaBookOpen,
   FaBolt,
   FaEdit,
+  FaExchangeAlt,
   FaMoneyBillWave,
   FaPlus,
   FaSyncAlt,
@@ -18,6 +18,7 @@ import {
 
 import {
   createTravelVendor,
+  convertTravelVendorToParty,
   deleteTravelVendor,
   fetchTravelServiceCategories,
   fetchTravelVendors,
@@ -45,6 +46,7 @@ TravelCardLine,
   buildTravelConfirmMessage,
   formatTravelMoney,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import {
   buildVendorOpeningPayload,
@@ -153,6 +155,12 @@ const HeaderActionButton = ({ icon: Icon, title, onClick, variant = 'cyan' }) =>
 };
 
 const TravelVendorsPage = () => {
+  const {
+    confirm: confirmTravel,
+    showError,
+    showSuccess,
+    showWarning,
+  } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -180,6 +188,7 @@ const TravelVendorsPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState('');
   const [restoringId, setRestoringId] = useState('');
+  const [convertingId, setConvertingId] = useState('');
   const [activeTab, setActiveTab] = useState('active');
   const [whatsAppTemplate, setWhatsAppTemplate] = useState(null);
 
@@ -187,6 +196,7 @@ const TravelVendorsPage = () => {
 
   const canView = hasPermission('travel.vendors.view');
   const canManage = hasPermission('travel.vendors.manage');
+  const canConvertVendor = canManage && hasPermission('travel.parties.manage');
   const canViewLedger = hasPermission('suppliers.view_ledger');
   const isHiddenTab = activeTab === 'hidden';
 
@@ -523,7 +533,7 @@ setPageError(t('travel.alerts.permissionDenied'));
         return;
       }
 
-      if (!window.confirm(buildTravelConfirmMessage('travel.vendors.deleteConfirm', vendor.name))) {
+      if (!(await confirmTravel(buildTravelConfirmMessage('travel.vendors.deleteConfirm', vendor.name)))) {
         return;
       }
 
@@ -547,7 +557,7 @@ setPageError(error?.response?.data?.message || t('travel.vendors.deleteFailed'))
         setDeletingId('');
       }
     },
-    [canManage, pageMemory.selectedId, setSelectedId]
+    [canManage, confirmTravel, pageMemory.selectedId, setSelectedId]
   );
 
   const handleRestoreVendor = useCallback(
@@ -586,6 +596,54 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
       }
     },
     [canManage, loadData, setSelectedId]
+  );
+
+  const handleConvertVendor = useCallback(
+    async (vendor, event = null) => {
+      event?.stopPropagation?.();
+
+      if (!canConvertVendor || convertingId) {
+        return;
+      }
+
+      const message = t('travel.vendors.convertConfirm').replace('{name}', vendor.name || '');
+      if (!(await confirmTravel(message))) {
+        return;
+      }
+
+      try {
+        setConvertingId(vendor._id);
+        await convertTravelVendorToParty(vendor._id);
+        await loadData({ forceRefresh: true, status: 'active' });
+        showSuccess(t('travel.vendors.convertSuccess'));
+      } catch (error) {
+        console.error('Travel vendor conversion failed:', error);
+        const code = error?.response?.data?.code;
+        const messageByCode = {
+          PARTY_NAME_EXISTS: 'travel.conversion.partyExists',
+          SHARED_RECORD_CONVERSION_BLOCKED: 'travel.conversion.sharedBlocked',
+          ALREADY_CONVERTED: 'travel.conversion.alreadyConverted',
+          INACTIVE_SOURCE: 'travel.conversion.inactiveSource',
+        };
+
+        if (messageByCode[code]) {
+          showWarning(t(messageByCode[code]));
+        } else {
+          showError(error?.response?.data?.message || t('travel.conversion.failed'));
+        }
+      } finally {
+        setConvertingId('');
+      }
+    },
+    [
+      canConvertVendor,
+      confirmTravel,
+      convertingId,
+      loadData,
+      showError,
+      showSuccess,
+      showWarning,
+    ]
   );
 
   const openLedger = useCallback(
@@ -754,18 +812,6 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
             </div>
           ) : (
             <div className="flex max-w-full flex-nowrap items-center justify-end gap-1.5">
-              {canViewLedger && (
-              <IconActionButton
-                icon={FaBookOpen}
-                title={t('travel.common.viewLedger')}
-                variant="blue"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openLedger(vendor);
-                }}
-              />
-            )}
-
             {canPayVendor && (
               <IconActionButton
                 icon={FaMoneyBillWave}
@@ -807,6 +853,16 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
               />
             )}
 
+            {canConvertVendor && (
+              <IconActionButton
+                icon={FaExchangeAlt}
+                title={t('travel.vendors.convertToParty')}
+                variant="blue"
+                disabled={Boolean(convertingId)}
+                onClick={(event) => handleConvertVendor(vendor, event)}
+              />
+            )}
+
             {canManage && (
               <IconActionButton
                 icon={FaEdit}
@@ -838,11 +894,14 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
     ],
     [
       canManage,
+      canConvertVendor,
       canPayVendor,
       canReceiveVendorRefund,
       canViewLedger,
       businessName,
       deletingId,
+      convertingId,
+      handleConvertVendor,
       handleDeleteVendor,
       handleRestoreVendor,
       isHiddenTab,
@@ -914,15 +973,6 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
                 )
               ) : (
                 <>
-                  {canViewLedger && (
-                <IconActionButton
-                  icon={FaBookOpen}
-                  title={t('travel.common.viewLedger')}
-                  variant="blue"
-                  onClick={() => openLedger(vendor)}
-                />
-              )}
-
               {canPayVendor && (
                 <IconActionButton
                   icon={FaMoneyBillWave}
@@ -947,6 +997,16 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
                   title={t('whatsappSettings.sendReminder')}
                   variant="green"
                   onClick={() => sendTravelReminder(vendor)}
+                />
+              )}
+
+              {canConvertVendor && (
+                <IconActionButton
+                  icon={FaExchangeAlt}
+                  title={t('travel.vendors.convertToParty')}
+                  variant="blue"
+                  disabled={Boolean(convertingId)}
+                  onClick={(event) => handleConvertVendor(vendor, event)}
                 />
               )}
 
@@ -981,10 +1041,13 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
     },
     [
       canManage,
+      canConvertVendor,
       canPayVendor,
       canReceiveVendorRefund,
       canViewLedger,
       deletingId,
+      convertingId,
+      handleConvertVendor,
       handleDeleteVendor,
       handleRestoreVendor,
       isHiddenTab,
@@ -1076,11 +1139,14 @@ setPageError(error?.response?.data?.message || t('travel.vendors.restoreFailed')
         columns={columns}
         records={visibleVendors}
         selectedId={pageMemory.selectedId}
-        onRowClick={(vendor) => {
-          if (!isHiddenTab) {
+        onRowClick={
+          !isHiddenTab && canViewLedger
+            ? (vendor) => {
             setSelectedId(vendor._id);
-          }
-        }}
+            openLedger(vendor);
+              }
+            : null
+        }
         renderMobileCard={renderMobileCard}
         emptyKey="travel.vendors.empty"
       />

@@ -22,6 +22,7 @@ import {
   TravelMasterPageFrame,
   formatTravelMoney,
   getTravelErrorMessage,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const createInitialForm = () => ({
@@ -33,9 +34,16 @@ const createInitialForm = () => ({
   paymentType: 'cash',
   date: getLocalDateInputValue(),
   time: getLocalTimeInputValue(),
-  reference: '',
+  adjustmentType: 'none',
+  adjustmentAmount: '',
   notes: '',
 });
+
+const adjustmentTypeOptions = [
+  { value: 'none', labelKey: 'travel.payments.adjustments.none' },
+  { value: 'discount', labelKey: 'travel.payments.adjustments.discount' },
+  { value: 'additional_charges', labelKey: 'travel.payments.adjustments.additionalCharges' },
+];
 
 const paymentTypeOptions = [
   {
@@ -164,6 +172,7 @@ const inputClass =
   'h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100';
 
 const TravelReceivePaymentPage = ({ modeActions = null }) => {
+  const { showSuccess, showWarning } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const paymentId = searchParams.get('paymentId') || '';
@@ -287,7 +296,9 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
           paymentType: payment.paymentType === 'bank' ? 'online' : payment.paymentType,
           date: payment.date,
           time: payment.time || '',
-          notes: payment.description || '',
+          adjustmentType: payment.adjustmentType || 'none',
+          adjustmentAmount: payment.adjustmentAmount || '',
+          notes: payment.notes || payment.description || '',
         });
         setSavedReceipt({
           id: getRecordId(payment.journalEntryId),
@@ -327,15 +338,21 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
     }));
 
     setFormError('');
+
   };
 
   const updateField = (field, value) => {
     setFormState((current) => ({
       ...current,
       [field]: value,
+      ...(field === 'adjustmentType' && value === 'none' ? { adjustmentAmount: '' } : {}),
     }));
 
     setFormError('');
+
+    if (field === 'adjustmentType' && value === 'additional_charges') {
+      showWarning(t('travel.payments.invoiceChargeWarning'));
+    }
   };
 
   const handleSubmit = async (event) => {
@@ -343,12 +360,27 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
     if (paymentId && loadedPaymentId !== paymentId) return;
 
     const numericAmount = Number(formState.amount || 0);
+    const adjustmentAmount = Number(formState.adjustmentAmount || 0);
+    const hasAdjustment = formState.adjustmentType !== 'none';
     if (!formState.customerId && !formState.customerPartyId) {
       setFormError(t('travel.payments.customerPlaceholder'));
       return;
     }
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    if (
+      !Number.isFinite(numericAmount) ||
+      numericAmount < 0 ||
+      (!hasAdjustment && numericAmount <= 0) ||
+      (formState.adjustmentType === 'discount' && numericAmount <= 0)
+    ) {
       setFormError(t('travel.payments.invalidAmount'));
+      return;
+    }
+    if (hasAdjustment && (!Number.isFinite(adjustmentAmount) || adjustmentAmount <= 0)) {
+      setFormError(t('travel.payments.invalidAdjustmentAmount'));
+      return;
+    }
+    if (hasAdjustment && String(formState.notes || '').trim().length < 3) {
+      setFormError(t('travel.payments.adjustmentNotesRequired'));
       return;
     }
     if (!formState.accountId) {
@@ -363,7 +395,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
       const saved = paymentId
         ? await updateTravelReceivePayment(paymentId, {
             ...formState,
-            description: [formState.reference, formState.notes].filter(Boolean).join(' - '),
+            notes: formState.notes,
           })
         : await createTravelReceivePayment(formState);
 
@@ -371,6 +403,8 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
         id: getRecordId(saved.journalEntryId),
         number: saved.payment?.billNo || saved.payment?._id || paymentId,
       });
+
+      showSuccess(t('travel.payments.savedSuccess'));
 
       if (paymentId) {
         navigate('/travel/payments/received');
@@ -451,6 +485,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
   return (
     <TravelMasterPageFrame
       titleKey="travel.payments.receiveTitle"
+      hideTitle
       className={modeActions ? 'mx-auto w-full max-w-4xl !pt-0' : ''}
       actions={
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -504,7 +539,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
 
               <input
                 type="number"
-                min="0.01"
+                min="0"
                 step="0.01"
                 value={formState.amount}
                 onChange={(event) => updateField('amount', event.target.value)}
@@ -570,12 +605,27 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
             </label>
 
             <label className="min-w-0">
-              <FieldLabel>{t('travel.fields.reference')}</FieldLabel>
+              <FieldLabel>{t('travel.payments.adjustmentType')}</FieldLabel>
+              <select
+                value={formState.adjustmentType}
+                onChange={(event) => updateField('adjustmentType', event.target.value)}
+                className={inputClass}
+              >
+                {adjustmentTypeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
+                ))}
+              </select>
+            </label>
 
+            <label className="min-w-0">
+              <FieldLabel>{t('travel.payments.adjustmentAmount')}</FieldLabel>
               <input
-                type="text"
-                value={formState.reference}
-                onChange={(event) => updateField('reference', event.target.value)}
+                type="number"
+                min="0"
+                step="0.01"
+                value={formState.adjustmentAmount}
+                disabled={formState.adjustmentType === 'none'}
+                onChange={(event) => updateField('adjustmentAmount', event.target.value)}
                 className={inputClass}
               />
             </label>
@@ -607,6 +657,33 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
               />
             </div>
           )}
+
+          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3">
+            <SummaryBox
+              labelKey="travel.payments.actualCashAmount"
+              value={formatTravelMoney(
+                Number(formState.amount || 0) +
+                  (formState.adjustmentType === 'additional_charges'
+                    ? Number(formState.adjustmentAmount || 0)
+                    : 0)
+              )}
+            />
+            <SummaryBox
+              labelKey="travel.payments.adjustmentAmount"
+              value={formatTravelMoney(Number(formState.adjustmentAmount || 0))}
+              accent="text-violet-700"
+            />
+            <SummaryBox
+              labelKey="travel.payments.balanceEffect"
+              value={formatTravelMoney(
+                Number(formState.amount || 0) +
+                  (formState.adjustmentType === 'discount'
+                    ? Number(formState.adjustmentAmount || 0)
+                    : 0)
+              )}
+              accent="text-emerald-700"
+            />
+          </div>
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
             <TravelActionButton

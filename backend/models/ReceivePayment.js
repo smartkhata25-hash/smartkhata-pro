@@ -24,8 +24,30 @@ const receivePaymentSchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: true,
-      min: 0.01,
+      validate: {
+        validator(value) {
+          return (
+            Number(value) > 0 ||
+            (Number(value) === 0 &&
+              this.originModule === "travel_receive_payment" &&
+              this.adjustmentType === "additional_charges" &&
+              Number(this.adjustmentAmount) > 0)
+          );
+        },
+        message: "Payment amount must be greater than zero",
+      },
     },
+
+    adjustmentType: {
+      type: String,
+      enum: ["none", "discount", "additional_charges"],
+      default: "none",
+    },
+    adjustmentAmount: { type: Number, default: 0, min: 0 },
+    actualCashAmount: { type: Number, default: 0, min: 0 },
+    balanceAdjustmentAmount: { type: Number, default: 0, min: 0 },
+    notes: { type: String, default: "", trim: true },
+    reference: { type: String, default: "", trim: true },
 
     discountAmount: {
       type: Number,

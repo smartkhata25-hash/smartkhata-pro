@@ -15,6 +15,7 @@ import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
 import { t, getCurrentLanguage } from '../i18n/i18n';
 
 import { FaWhatsapp } from 'react-icons/fa';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 
 import usePageMemory from '../hooks/usePageMemory';
 
@@ -35,6 +36,7 @@ const PartyDetailLedgerPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const moduleScope = searchParams.get('moduleScope') === 'travel' ? 'travel' : '';
+  const showLedgerError = useTravelScopedFeedback(moduleScope);
 
   const token = localStorage.getItem('token');
 
@@ -57,6 +59,7 @@ const PartyDetailLedgerPage = () => {
   const [showShareModal, setShowShareModal] = useState(false);
 
   const handledRoutePartyRef = useRef('');
+  const ledgerRequestRef = useRef({ sequence: 0, inFlightKey: '', entityId: '', hasData: false });
 
   const { state: pageMemory, updateField: updatePageField } = usePageMemory(
     `party_detail_ledger_page_state${moduleScope ? `_${moduleScope}` : ''}`,
@@ -159,7 +162,7 @@ const PartyDetailLedgerPage = () => {
   }, []);
 
   const loadData = useCallback(
-    async (id, start = startDate, end = endDate) => {
+    async (id, start = '', end = '') => {
       if (!id) {
         setBlocks([]);
 
@@ -173,12 +176,29 @@ const PartyDetailLedgerPage = () => {
         return;
       }
 
-      setLoading(true);
+      const requestKey = `${id}|${start || ''}|${end || ''}|${moduleScope}`;
+      if (ledgerRequestRef.current.inFlightKey === requestKey) return;
+      const requestId = ledgerRequestRef.current.sequence + 1;
+      const changedEntity = ledgerRequestRef.current.entityId !== String(id);
+      ledgerRequestRef.current = {
+        ...ledgerRequestRef.current,
+        sequence: requestId,
+        inFlightKey: requestKey,
+        entityId: String(id),
+        hasData: changedEntity ? false : ledgerRequestRef.current.hasData,
+      };
+      if (changedEntity) {
+        setBlocks([]);
+        setSummary({ opening: 0, debit: 0, credit: 0, closing: 0 });
+      }
+      setLoading(!ledgerRequestRef.current.hasData);
 
       try {
         const data = await getPartyDetailedLedger(id, start || '', end || '', {
           moduleScope,
         });
+
+        if (ledgerRequestRef.current.sequence !== requestId) return;
 
         setSelectedPartyId(data?.partyId || id);
         setPartyName(data?.partyName || '');
@@ -192,24 +212,26 @@ const PartyDetailLedgerPage = () => {
         });
 
         setBlocks(buildBlocks(Array.isArray(data?.ledger) ? data.ledger : []));
+        ledgerRequestRef.current.hasData = true;
       } catch (err) {
+        if (ledgerRequestRef.current.sequence !== requestId) return;
+        if (ledgerRequestRef.current.hasData) return;
         console.error('Party detail ledger load failed:', err);
 
-        setBlocks([]);
+        if (!ledgerRequestRef.current.hasData) {
+          setBlocks([]);
+          setSummary({ opening: 0, debit: 0, credit: 0, closing: 0 });
+        }
 
-        setSummary({
-          opening: 0,
-          debit: 0,
-          credit: 0,
-          closing: 0,
-        });
-
-        alert(t('alerts.partyDetailLedgerLoadFailed'));
+        showLedgerError(t('alerts.partyDetailLedgerLoadFailed'));
       } finally {
-        setLoading(false);
+        if (ledgerRequestRef.current.sequence === requestId) {
+          ledgerRequestRef.current.inFlightKey = '';
+          setLoading(false);
+        }
       }
     },
-    [startDate, endDate, buildBlocks, moduleScope, setSelectedPartyId, setPartyName]
+    [buildBlocks, moduleScope, setSelectedPartyId, setPartyName, showLedgerError]
   );
   useEffect(() => {
     fetchParties({
@@ -351,7 +373,7 @@ const PartyDetailLedgerPage = () => {
       const newWindow = window.open('', '_blank');
 
       if (!newWindow) {
-        alert(t('alerts.printWindowBlocked'));
+        showLedgerError(t('alerts.printWindowBlocked'));
         return;
       }
 
@@ -369,7 +391,7 @@ const PartyDetailLedgerPage = () => {
     } catch (error) {
       console.error('Print failed:', error);
 
-      alert(t('alerts.printFailed'));
+      showLedgerError(t('alerts.printFailed'));
     }
   };
 
@@ -417,7 +439,7 @@ const PartyDetailLedgerPage = () => {
     } catch (error) {
       console.error('PDF failed:', error);
 
-      alert(t('alerts.pdfFailed'));
+      showLedgerError(t('alerts.pdfFailed'));
     } finally {
       setPdfLoading(false);
     }
@@ -774,7 +796,7 @@ const PartyDetailLedgerPage = () => {
         </>
       }
     >
-      {loading ? (
+      {loading && blocks.length === 0 ? (
         <div
           style={{
             padding: 24,

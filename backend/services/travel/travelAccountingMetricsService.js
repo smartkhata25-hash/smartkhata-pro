@@ -64,6 +64,8 @@ const TRAVEL_PARTY_BALANCE_ORIGINS = Object.freeze([
   TRAVEL_VENDOR_PAYMENT_ORIGIN,
   TRAVEL_VENDOR_RETURN_ORIGIN,
   TRAVEL_PARTY_OPENING_ORIGIN,
+  TRAVEL_CUSTOMER_OPENING_ORIGIN,
+  TRAVEL_VENDOR_OPENING_ORIGIN,
 ]);
 
 const CASH_ACCOUNT_CATEGORIES = Object.freeze(["cash"]);
@@ -118,6 +120,10 @@ const getTravelCustomerJournalFilter = () => ({
       },
     },
     {
+      sourceType: "travel_receive_payment_adjustment",
+      originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
+    },
+    {
       sourceType: "refund_payment",
       originModule: TRAVEL_REFUND_ORIGIN,
     },
@@ -156,6 +162,10 @@ const getTravelVendorJournalFilter = () => ({
       },
     },
     {
+      sourceType: "travel_vendor_payment_adjustment",
+      originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+    },
+    {
       sourceType: "purchase_return_payment",
       originModule: TRAVEL_VENDOR_RETURN_ORIGIN,
     },
@@ -173,10 +183,21 @@ const getTravelVendorJournalFilter = () => ({
   ],
 });
 
+const getNonTravelVendorJournalFilter = () => ({
+  $nor: getTravelVendorJournalFilter().$or,
+});
+
 const getTravelPartyJournalFilter = () => ({
   originModule: {
     $in: TRAVEL_PARTY_BALANCE_ORIGINS,
   },
+});
+
+const getTravelEffectiveJournalFilter = () => ({
+  isDeleted: false,
+  isReversed: { $ne: true },
+  isReversal: { $ne: true },
+  sourceType: { $ne: "reversal" },
 });
 
 const getTravelProfitJournalFilter = () => ({
@@ -186,6 +207,8 @@ const getTravelProfitJournalFilter = () => ({
       "travel_vendor_cost",
       "travel_refund",
       "travel_vendor_return",
+      "travel_receive_payment_adjustment",
+      "travel_vendor_payment_adjustment",
     ],
   },
 });
@@ -210,6 +233,9 @@ const aggregateAccountLines = async ({
         createdBy: toObjectId(userId),
         isDeleted: false,
         isReversed: {
+          $ne: true,
+        },
+        isReversal: {
           $ne: true,
         },
         sourceType: {
@@ -636,6 +662,9 @@ const getTravelExpenseTotals = async (userId) => {
         isReversed: {
           $ne: true,
         },
+        isReversal: {
+          $ne: true,
+        },
 
         sourceType: "expense",
 
@@ -886,6 +915,9 @@ const getTravelCashMovementTotals = async (userId) => {
         isDeleted: false,
 
         isReversed: {
+          $ne: true,
+        },
+        isReversal: {
           $ne: true,
         },
 
@@ -1209,6 +1241,7 @@ module.exports = {
   getTravelCustomerBalanceMap,
   getTravelCustomerBalanceTotals,
   getTravelCustomerJournalFilter,
+  getTravelEffectiveJournalFilter,
 
   getActualCashBankPosition,
   getTravelDashboardAccountingTotals,
@@ -1217,6 +1250,7 @@ module.exports = {
   getTravelPartyBalanceMap,
   getTravelPartyJournalFilter,
   getTravelVendorBalanceTotals,
+  getNonTravelVendorJournalFilter,
   getTravelVendorJournalFilter,
 
   roundMoney,

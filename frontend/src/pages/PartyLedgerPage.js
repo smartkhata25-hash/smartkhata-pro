@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import PageLayout from '../components/PageLayout';
@@ -12,6 +12,7 @@ import { getPartyLedger } from '../services/partyLedgerService';
 import { t } from '../i18n/i18n';
 import usePageMemory from '../hooks/usePageMemory';
 import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 const currentYear = new Date().getFullYear();
 
 const PARTY_LEDGER_DEFAULTS = {
@@ -27,6 +28,7 @@ const PartyLedgerPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const moduleScope = searchParams.get('moduleScope') === 'travel' ? 'travel' : '';
+  const showLedgerError = useTravelScopedFeedback(moduleScope);
   const isTravelLedger = moduleScope === 'travel';
 
   const [parties, setParties] = useState([]);
@@ -41,9 +43,10 @@ const PartyLedgerPage = () => {
 
   const [loading, setLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const ledgerRequestRef = useRef({ sequence: 0, inFlightKey: '', entityId: '', hasData: false });
 
   const { state: pageMemory, updateField: updatePageField } = usePageMemory(
-    'party_ledger_page_state',
+    isTravelLedger ? 'travel_party_ledger_page_state' : 'party_ledger_page_state',
     PARTY_LEDGER_DEFAULTS,
     {
       expiryHours: 24,
@@ -89,12 +92,12 @@ const PartyLedgerPage = () => {
       })
       .catch((err) => {
         console.error('Party load failed:', err);
-        alert(t('alerts.partyListLoadFailed'));
+        showLedgerError(t('alerts.partyListLoadFailed'));
       });
-  }, [isTravelLedger]);
+  }, [isTravelLedger, showLedgerError]);
 
   const loadLedger = useCallback(
-    async (id, start = startDate, end = endDate) => {
+    async (id, start = '', end = '') => {
       if (!id) {
         setLedger([]);
 
@@ -108,12 +111,31 @@ const PartyLedgerPage = () => {
         return;
       }
 
-      setLoading(true);
+      const requestKey = `${id}|${start || ''}|${end || ''}|${moduleScope}`;
+      if (ledgerRequestRef.current.inFlightKey === requestKey) return;
+
+      const requestId = ledgerRequestRef.current.sequence + 1;
+      const changedEntity = ledgerRequestRef.current.entityId !== String(id);
+      ledgerRequestRef.current = {
+        ...ledgerRequestRef.current,
+        sequence: requestId,
+        inFlightKey: requestKey,
+        entityId: String(id),
+        hasData: changedEntity ? false : ledgerRequestRef.current.hasData,
+      };
+
+      if (changedEntity) {
+        setLedger([]);
+        setSummary({ opening: 0, debit: 0, credit: 0, closing: 0 });
+      }
+      setLoading(!ledgerRequestRef.current.hasData);
 
       try {
         const data = await getPartyLedger(id, start || '', end || '', {
           moduleScope,
         });
+
+        if (ledgerRequestRef.current.sequence !== requestId) return;
 
         setLedger(Array.isArray(data?.ledger) ? data.ledger : []);
 
@@ -129,24 +151,20 @@ const PartyLedgerPage = () => {
         if (data?.partyName) {
           setPartyName(data.partyName);
         }
+        ledgerRequestRef.current.hasData = true;
       } catch (err) {
+        if (ledgerRequestRef.current.sequence !== requestId) return;
         console.error('Party ledger load failed:', err);
 
-        setLedger([]);
-
-        setSummary({
-          opening: 0,
-          debit: 0,
-          credit: 0,
-          closing: 0,
-        });
-
-        alert(t('alerts.partyLedgerLoadFailed'));
+        showLedgerError(t('alerts.partyLedgerLoadFailed'));
       } finally {
-        setLoading(false);
+        if (ledgerRequestRef.current.sequence === requestId) {
+          ledgerRequestRef.current.inFlightKey = '';
+          setLoading(false);
+        }
       }
     },
-    [moduleScope, startDate, endDate, setSelectedPartyId, setPartyName]
+    [moduleScope, setSelectedPartyId, setPartyName, showLedgerError]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -173,6 +191,7 @@ const PartyLedgerPage = () => {
   }, [partyId, parties, setSelectedPartyId, setPartyName]);
 
   useEffect(() => {
+    if (partyId && String(selectedPartyId) !== String(partyId)) return;
     if (!selectedPartyId) {
       setLedger([]);
 
@@ -193,7 +212,7 @@ const PartyLedgerPage = () => {
     }
 
     loadLedger(selectedPartyId, startDate, endDate);
-  }, [selectedPartyId, parties, startDate, endDate, loadLedger, setPartyName]);
+  }, [partyId, selectedPartyId, parties, startDate, endDate, loadLedger, setPartyName]);
   const totalDebit = summary.debit;
   const totalCredit = summary.credit;
   const closingBalance = summary.closing;
@@ -212,6 +231,16 @@ const PartyLedgerPage = () => {
     if (!entry) return;
 
     const type = entry.sourceType?.toLowerCase();
+
+    if (type === 'travel_booking' && (entry.invoiceId || entry.referenceId)) {
+      navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
+      return;
+    }
+
+    if (type === 'travel_vendor_cost' && (entry.invoiceId || entry.referenceId)) {
+      navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
+      return;
+    }
 
     if (type === 'travel_refund' && entry.referenceId) {
       navigate(`/travel/refunds/${entry.referenceId}`);
@@ -247,14 +276,35 @@ const PartyLedgerPage = () => {
       return;
     }
 
+    if (
+      type === 'travel_receive_payment_adjustment' &&
+      entry.originModule === 'travel_receive_payment' &&
+      entry.referenceId
+    ) {
+      navigate(`/travel/payments/receive?paymentId=${entry.referenceId}`);
+      return;
+    }
+
     if (type === 'receive_payment' && entry.referenceId) {
-      navigate(`/receive-payments/edit/${entry.referenceId}`);
+      navigate(
+        entry.originModule === 'travel_invoice'
+          ? `/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`
+          : entry.originModule === 'travel_receive_payment'
+            ? `/travel/payments/receive?paymentId=${entry.referenceId}`
+            : `/receive-payments/edit/${entry.referenceId}`
+      );
 
       return;
     }
 
     if (type === 'pay_bill' && entry.referenceId) {
-      navigate(`/pay-bills/edit/${entry.referenceId}`);
+      if (entry.originModule === 'travel_invoice') {
+        navigate(`/travel/bookings/${entry.invoiceId || entry.referenceId}/edit`);
+      } else if (entry.originModule === 'travel_vendor_payment') {
+        showLedgerError(t('alerts.entryNotEditable'));
+      } else {
+        navigate(`/pay-bills/edit/${entry.referenceId}`);
+      }
 
       return;
     }
@@ -271,7 +321,7 @@ const PartyLedgerPage = () => {
       return;
     }
 
-    alert(t('alerts.entryNotEditable'));
+    showLedgerError(t('alerts.entryNotEditable'));
   };
 
   return (
@@ -316,7 +366,7 @@ const PartyLedgerPage = () => {
           overflow: 'hidden',
         }}
       >
-        {loading && (
+        {loading && ledger.length === 0 && (
           <div
             style={{
               padding: 20,
@@ -351,7 +401,7 @@ const PartyLedgerPage = () => {
           </div>
         )}
 
-        {!loading && selectedPartyId && ledger.length > 0 && (
+        {selectedPartyId && ledger.length > 0 && (
           <div
             style={{
               flex: 1,

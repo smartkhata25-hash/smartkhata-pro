@@ -3,8 +3,8 @@ import { formatMoneyDisplay } from '../../utils/money';
 import {
 useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  FaBook,
   FaEdit,
+  FaExchangeAlt,
   FaMoneyBillWave,
   FaUndoAlt,
   FaSyncAlt,
@@ -18,6 +18,7 @@ import {
 import { getCurrentLanguage, t } from '../../i18n/i18n';
 import {
   createTravelCustomer,
+  convertTravelCustomerToParty,
   deleteTravelCustomer,
   fetchTravelCustomers,
   fetchTravelRefundOutstandingSummary,
@@ -44,6 +45,7 @@ TravelActionButton,
   getAddAction,
   getQuickAddAction,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import TravelCustomerFormModal from '../../components/travel/customers/TravelCustomerFormModal';
 import {
@@ -131,6 +133,12 @@ const IconActionButton = ({ icon: Icon, title, onClick, disabled = false, varian
 };
 
 const TravelCustomersPage = () => {
+  const {
+    confirm: confirmTravel,
+    showError,
+    showSuccess,
+    showWarning,
+  } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -154,6 +162,7 @@ const TravelCustomersPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState('');
   const [restoringId, setRestoringId] = useState('');
+  const [convertingId, setConvertingId] = useState('');
   const [activeTab, setActiveTab] = useState('active');
   const [whatsAppTemplate, setWhatsAppTemplate] = useState(null);
 
@@ -175,6 +184,8 @@ const TravelCustomersPage = () => {
 
   const canDeleteCustomer = canEditCustomer;
   const canRestoreCustomer = hasPermission('travel.customers');
+  const canConvertCustomer =
+    hasPermission('travel.customers') && hasPermission('travel.parties.manage');
 
   const canReceivePayment =
     hasPermission('travel.bookings.view') ||
@@ -565,7 +576,7 @@ setPageError(t('travel.alerts.permissionDenied'));
         return;
       }
 
-      const confirmed = window.confirm(
+      const confirmed = await confirmTravel(
         buildTravelConfirmMessage('travel.customers.deleteConfirm', customer.name)
       );
 
@@ -591,7 +602,7 @@ setPageError(error?.response?.data?.message || t('travel.customers.deleteFailed'
         setDeletingId('');
       }
     },
-    [canDeleteCustomer]
+    [canDeleteCustomer, confirmTravel]
   );
 
   const handleRestoreCustomer = useCallback(
@@ -624,6 +635,54 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
       }
     },
     [canRestoreCustomer, loadCustomers]
+  );
+
+  const handleConvertCustomer = useCallback(
+    async (customer, event = null) => {
+      event?.stopPropagation?.();
+
+      if (!canConvertCustomer || convertingId) {
+        return;
+      }
+
+      const message = t('travel.customers.convertConfirm').replace('{name}', customer.name || '');
+      if (!(await confirmTravel(message))) {
+        return;
+      }
+
+      try {
+        setConvertingId(customer._id);
+        await convertTravelCustomerToParty(customer._id);
+        await loadCustomers({ forceRefresh: true, status: 'active' });
+        showSuccess(t('travel.customers.convertSuccess'));
+      } catch (error) {
+        console.error('Travel customer conversion failed:', error);
+        const code = error?.response?.data?.code;
+        const messageByCode = {
+          PARTY_NAME_EXISTS: 'travel.conversion.partyExists',
+          SHARED_RECORD_CONVERSION_BLOCKED: 'travel.conversion.sharedBlocked',
+          ALREADY_CONVERTED: 'travel.conversion.alreadyConverted',
+          INACTIVE_SOURCE: 'travel.conversion.inactiveSource',
+        };
+
+        if (messageByCode[code]) {
+          showWarning(t(messageByCode[code]));
+        } else {
+          showError(error?.response?.data?.message || t('travel.conversion.failed'));
+        }
+      } finally {
+        setConvertingId('');
+      }
+    },
+    [
+      canConvertCustomer,
+      confirmTravel,
+      convertingId,
+      loadCustomers,
+      showError,
+      showSuccess,
+      showWarning,
+    ]
   );
 
   const columns = useMemo(
@@ -706,18 +765,6 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
             </div>
           ) : (
             <div className="flex max-w-full flex-nowrap items-center justify-end gap-1.5">
-              {canViewLedger && (
-              <IconActionButton
-                icon={FaBook}
-                title={t('travel.common.viewLedger')}
-                variant="blue"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openLedger(customer);
-                }}
-              />
-            )}
-
             {canReceivePayment && (
               <IconActionButton
                 icon={FaMoneyBillWave}
@@ -748,6 +795,16 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
               />
             )}
 
+            {canConvertCustomer && (
+              <IconActionButton
+                icon={FaExchangeAlt}
+                title={t('travel.customers.convertToParty')}
+                variant="blue"
+                disabled={Boolean(convertingId)}
+                onClick={(event) => handleConvertCustomer(customer, event)}
+              />
+            )}
+
             {canEditCustomer && (
               <IconActionButton
                 icon={FaEdit}
@@ -775,12 +832,15 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
     ],
     [
       canDeleteCustomer,
+      canConvertCustomer,
       canEditCustomer,
       canReceivePayment,
       canPayCustomerRefund,
       canRestoreCustomer,
       canViewLedger,
       deletingId,
+      convertingId,
+      handleConvertCustomer,
       handleDeleteCustomer,
       handleRestoreCustomer,
       isHiddenTab,
@@ -849,15 +909,6 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
               )
             ) : (
               <>
-                {canViewLedger && (
-              <IconActionButton
-                icon={FaBook}
-                title={t('travel.common.viewLedger')}
-                variant="blue"
-                onClick={() => openLedger(customer)}
-              />
-            )}
-
             {canReceivePayment && (
               <IconActionButton
                 icon={FaMoneyBillWave}
@@ -882,6 +933,16 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
                 title={t('whatsappSettings.sendReminder')}
                 variant="green"
                 onClick={() => sendTravelReminder(customer)}
+              />
+            )}
+
+            {canConvertCustomer && (
+              <IconActionButton
+                icon={FaExchangeAlt}
+                title={t('travel.customers.convertToParty')}
+                variant="blue"
+                disabled={Boolean(convertingId)}
+                onClick={(event) => handleConvertCustomer(customer, event)}
               />
             )}
 
@@ -911,12 +972,15 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
     },
     [
       canDeleteCustomer,
+      canConvertCustomer,
       canEditCustomer,
       canReceivePayment,
       canPayCustomerRefund,
       canRestoreCustomer,
       canViewLedger,
       deletingId,
+      convertingId,
+      handleConvertCustomer,
       handleDeleteCustomer,
       handleRestoreCustomer,
       isHiddenTab,
@@ -999,11 +1063,7 @@ setPageError(error?.response?.data?.message || t('travel.customers.restoreFailed
       <TravelMasterList
         columns={columns}
         records={visibleCustomers}
-        onRowClick={(customer) => {
-          if (!isHiddenTab) {
-            openLedger(customer);
-          }
-        }}
+        onRowClick={!isHiddenTab && canViewLedger ? openLedger : null}
         renderMobileCard={renderMobileCard}
         emptyKey="travel.customers.empty"
       />

@@ -32,6 +32,7 @@ TravelCardLine,
   TravelMasterToolbar,
   TravelSearchInput,
   buildTravelConfirmMessage,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import {
   bookingServiceTypeOptions,
@@ -281,6 +282,7 @@ const IconButton = ({
 };
 
 const TravelBookingsPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const navigate = useNavigate();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -517,7 +519,7 @@ setPageError(t('travel.alerts.permissionDenied'));
         ? 'travel.booking.actions.voidConfirm'
         : 'travel.booking.actions.deleteConfirm';
 
-      if (!window.confirm(buildTravelConfirmMessage(confirmKey, label))) {
+      if (!(await confirmTravel(buildTravelConfirmMessage(confirmKey, label)))) {
         return;
       }
 
@@ -543,7 +545,7 @@ setPageError(error?.response?.data?.message || t('travel.booking.alerts.deleteFa
         setDeletingId('');
       }
     },
-    [canDelete]
+    [canDelete, confirmTravel]
   );
 
   const handleShareBookingPdf = useCallback(async (booking, event = null) => {

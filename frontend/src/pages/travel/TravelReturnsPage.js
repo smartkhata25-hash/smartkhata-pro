@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FaArrowLeft, FaHistory, FaTruck, FaUndo } from 'react-icons/fa';
 
@@ -6,6 +6,7 @@ import TravelRefundFormPage from './TravelRefundFormPage';
 import TravelVendorReturnsPage from './TravelVendorReturnsPage';
 import { t } from '../../i18n/i18n';
 import { hasPermission } from '../../utils/permissionHelper';
+import { useTravelModal } from '../../components/travel/master/TravelMasterUI';
 
 const RETURN_TYPES = Object.freeze({
   CUSTOMER: 'customer',
@@ -20,6 +21,7 @@ const selectorClass = (active) =>
   }`;
 
 const TravelReturnsPage = () => {
+  const { showWarning } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedType = searchParams.get('type');
@@ -46,6 +48,10 @@ const TravelReturnsPage = () => {
 
   const isCustomer = selectedType === RETURN_TYPES.CUSTOMER;
   const canCreate = isCustomer ? permissions.customerCreate : permissions.vendorCreate;
+
+  useEffect(() => {
+    if (!canCreate) showWarning(t('travel.returns.createPermissionRequired'));
+  }, [canCreate, showWarning]);
   const canViewHistory = isCustomer ? permissions.customerList : permissions.vendorList;
   const historyPath = isCustomer ? '/travel/refunds' : '/travel/vendor-returns';
   const historyLabel = isCustomer
@@ -105,12 +111,6 @@ const TravelReturnsPage = () => {
           </div>
         </div>
       </section>
-
-      {!canCreate && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">
-          {t('travel.returns.createPermissionRequired')}
-        </div>
-      )}
 
       {canCreate && isCustomer && <TravelRefundFormPage embedded />}
       {canCreate && !isCustomer && <TravelVendorReturnsPage forceFormVisible embedded />}

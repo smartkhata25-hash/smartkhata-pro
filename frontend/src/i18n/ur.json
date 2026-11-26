@@ -1,4 +1,12 @@
 {
+  "travel.feedback.successTitle": "کارروائی مکمل ہو گئی",
+  "travel.feedback.warningTitle": "توجہ درکار ہے",
+  "travel.feedback.confirmTitle": "تصدیق کریں",
+  "travel.feedback.confirmPrompt": "تصدیق",
+  "travel.feedback.validationFailed": "آگے بڑھنے سے پہلے مطلوبہ خانہ مکمل کریں۔",
+  "travel.common.confirm": "تصدیق کریں",
+  "travel.booking.feedback.repostWarning": "اس پوسٹ شدہ انوائس کو محفوظ کرنے کے لیے موجودہ اکاؤنٹنگ اندراجات کو محفوظ طریقے سے ری پوسٹ کرنا ضروری ہے۔ آخری محفوظ شدہ ورژن پرنٹ کرنے سے اکاؤنٹنگ ری پوسٹ نہیں ہوگی۔",
+  "travel.booking.feedback.savePermissionWarning": "آپ کو یہ انوائس محفوظ کرنے کی اجازت نہیں ہے۔ آپ صرف آخری محفوظ شدہ ورژن استعمال کر سکتے ہیں۔",
   "travel.feedback.errorTitle": "کارروائی مکمل نہیں ہو سکی",
   "travel.feedback.paymentErrorTitle": "ادائیگی محفوظ نہیں ہو سکی",
   "travel.feedback.reason": "وجہ",
@@ -5321,4 +5329,33 @@
   ,"installments.invoices.validation.productIdentity": "ہر انوائس آئٹم کے لیے حقیقی محفوظ شدہ یا منتخب پروڈکٹ نام ضروری ہے۔"
   ,"installments.invoices.validation.multipleSavedPayments": "اس پرانے انوائس میں متعدد سپلائر ادائیگیاں ہیں جنہیں اس تصحیح فارم میں محفوظ طریقے سے ظاہر نہیں کیا جا سکتا۔"
   ,"installments.invoices.validation.noCorrectionChanges": "انوائس میں کوئی اہم تبدیلی نہیں ملی۔ اصل پوسٹ شدہ انوائس واپس نہیں کیا گیا۔"
+  ,"travel.customers.convertToParty": "پارٹی میں تبدیل کریں"
+  ,"travel.customers.convertConfirm": "کسٹمر {name} کو ٹریول پارٹی میں تبدیل کریں؟ اس کی ٹریول ہسٹری اور بیلنس نئی پارٹی کے ساتھ منسلک رہیں گے۔"
+  ,"travel.customers.convertSuccess": "ٹریول کسٹمر کامیابی سے پارٹی میں تبدیل ہو گیا۔"
+  ,"travel.vendors.convertToParty": "پارٹی میں تبدیل کریں"
+  ,"travel.vendors.convertConfirm": "وینڈر {name} کو ٹریول پارٹی میں تبدیل کریں؟ اس کی ٹریول ہسٹری اور بیلنس نئی پارٹی کے ساتھ منسلک رہیں گے۔"
+  ,"travel.vendors.convertSuccess": "ٹریول وینڈر کامیابی سے پارٹی میں تبدیل ہو گیا۔"
+  ,"travel.conversion.partyExists": "اسی نام کی پارٹی پہلے سے موجود ہے، اس لیے تبدیلی روک دی گئی۔"
+  ,"travel.conversion.sharedBlocked": "یہ مشترکہ ریکارڈ ٹریول کے علاوہ بھی استعمال ہو رہا ہے، اس لیے اسے محفوظ طریقے سے تبدیل نہیں کیا جا سکتا۔"
+  ,"travel.conversion.alreadyConverted": "یہ ریکارڈ پہلے ہی پارٹی میں تبدیل ہو چکا ہے۔"
+  ,"travel.conversion.inactiveSource": "صرف فعال ٹریول ریکارڈ کو پارٹی میں تبدیل کیا جا سکتا ہے۔"
+  ,"travel.conversion.failed": "ریکارڈ کو پارٹی میں تبدیل نہیں کیا جا سکا۔"
+  ,"travel.booking.fields.additionalCharges": "اضافی چارجز"
+  ,"travel.booking.fields.additionalChargesNotes": "اضافی چارجز کی تفصیل"
+  ,"travel.booking.fields.originalServiceAmount": "اصل سروس رقم"
+  ,"travel.booking.fields.invoiceTotal": "انوائس کل"
+  ,"travel.booking.placeholders.additionalChargesNotes": "ٹکٹ تاریخ تبدیلی، ری ایشو، جرمانہ یا کرایہ فرق..."
+  ,"travel.booking.validation.additionalChargesNotes": "اضافی چارجز کی واضح وجہ درج کریں۔"
+  ,"travel.booking.hints.additionalChargesPayment": "یہ اضافی چارجز پہلے ہی انوائس کل میں شامل ہیں۔ انہیں عام ادائیگی سے وصول کریں اور پیمنٹ ایڈجسٹمنٹ میں دوبارہ درج نہ کریں۔"
+  ,"travel.payments.adjustmentType": "ایڈجسٹمنٹ کی قسم"
+  ,"travel.payments.adjustmentAmount": "ایڈجسٹمنٹ رقم"
+  ,"travel.payments.actualCashAmount": "اصل نقد / بینک رقم"
+  ,"travel.payments.balanceEffect": "پارٹی بیلنس پر اثر"
+  ,"travel.payments.adjustments.none": "کوئی نہیں"
+  ,"travel.payments.adjustments.discount": "ڈسکاؤنٹ"
+  ,"travel.payments.adjustments.additionalCharges": "اضافی چارجز"
+  ,"travel.payments.invalidAdjustmentAmount": "درست ایڈجسٹمنٹ رقم درج کریں۔"
+  ,"travel.payments.adjustmentNotesRequired": "اس ایڈجسٹمنٹ کی واضح وجہ نوٹس میں درج کریں۔"
+  ,"travel.payments.invoiceChargeWarning": "اگر اضافی چارجز انوائس میں پہلے شامل ہیں تو انہیں عام ادائیگی سے وصول یا ادا کریں، یہاں دوبارہ شامل نہ کریں۔"
+  ,"travel.payments.savedSuccess": "ٹریول ادائیگی کامیابی سے محفوظ ہو گئی۔"
 }

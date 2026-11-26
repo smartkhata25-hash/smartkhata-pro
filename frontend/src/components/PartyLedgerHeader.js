@@ -5,6 +5,7 @@ import { t, getCurrentLanguage } from '../i18n/i18n';
 import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
 import WhatsAppShareModal from './WhatsAppShareModal';
 import { FaRegClock, FaWhatsapp } from 'react-icons/fa';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 
 const API = process.env.REACT_APP_API_BASE_URL;
 
@@ -33,6 +34,7 @@ const PartyLedgerHeader = ({
   moduleScope = '',
   showAgingLedger = true,
 }) => {
+  const showLedgerError = useTravelScopedFeedback(moduleScope);
   const [showShareModal, setShowShareModal] = React.useState(false);
   const navigate = useNavigate();
   const [pdfLoading, setPdfLoading] = React.useState(false);
@@ -83,7 +85,7 @@ const PartyLedgerHeader = ({
       const newWindow = window.open('', '_blank');
 
       if (!newWindow) {
-        alert('Print window blocked');
+        showLedgerError('Print window blocked');
         return;
       }
 
@@ -94,7 +96,7 @@ const PartyLedgerHeader = ({
         newWindow.print();
       };
     } catch (error) {
-      alert('Print failed');
+      showLedgerError('Print failed');
     }
   };
 
@@ -132,7 +134,7 @@ const PartyLedgerHeader = ({
 
       window.URL.revokeObjectURL(url);
     } catch (error) {
-      alert('PDF generate failed');
+      showLedgerError('PDF generate failed');
     } finally {
       setPdfLoading(false);
     }

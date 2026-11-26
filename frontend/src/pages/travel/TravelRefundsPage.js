@@ -18,6 +18,7 @@ TravelActionButton,
   TravelMasterToolbar,
   TravelSearchInput,
   buildTravelConfirmMessage,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import {
   formatBookingMoney,
@@ -134,6 +135,7 @@ const CompactDateFilter = ({ value, onChange, title, variant = 'blue' }) => {
 };
 
 const TravelRefundsPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -277,7 +279,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       const label = refund.refundNumber || t('travel.common.thisRecord');
 
       if (
-        !window.confirm(buildTravelConfirmMessage('travel.refund.actions.deleteConfirm', label))
+        !(await confirmTravel(buildTravelConfirmMessage('travel.refund.actions.deleteConfirm', label)))
       ) {
         return;
       }
@@ -300,7 +302,7 @@ setPageError(error?.response?.data?.message || t('travel.refund.alerts.deleteFai
         setDeletingId('');
       }
     },
-    [canDelete]
+    [canDelete, confirmTravel]
   );
 
   const columns = useMemo(

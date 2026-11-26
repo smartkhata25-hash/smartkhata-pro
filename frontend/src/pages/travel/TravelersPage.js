@@ -32,6 +32,7 @@ TravelActionButton,
   getAddAction,
   getQuickAddAction,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import TravelTravelerFormModal from '../../components/travel/travelers/TravelTravelerFormModal';
 import {
@@ -114,6 +115,7 @@ const IconActionButton = ({ icon: Icon, title, variant = 'edit', disabled = fals
 };
 
 const TravelersPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const [travelers, setTravelers] = useState(() =>
     getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.TRAVELERS)
   );
@@ -363,7 +365,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       return;
     }
 
-    if (!window.confirm(t('travel.confirm.toggleStatus'))) {
+    if (!(await confirmTravel(t('travel.confirm.toggleStatus')))) {
       return;
     }
 
@@ -390,7 +392,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmTravel(
       buildTravelConfirmMessage('travel.travelers.deleteConfirm', traveler?.fullName)
     );
 

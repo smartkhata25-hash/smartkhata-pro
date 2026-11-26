@@ -36,6 +36,7 @@ import {
 TravelActionButton,
   TravelMasterPageFrame,
   buildTravelConfirmMessage,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import {
   formatBookingMoney,
@@ -75,6 +76,7 @@ const getRefundItemVendorName = (item) =>
   getVendorName(item?.vendor || item?.vendorPartyId || item?.vendorId);
 
 const TravelRefundDetailPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const { id } = useParams();
   const navigate = useNavigate();
   const [refund, setRefund] = useState(null);
@@ -118,7 +120,7 @@ const TravelRefundDetailPage = () => {
 
     const label = refund.refundNumber || t('travel.common.thisRecord');
 
-    if (!window.confirm(buildTravelConfirmMessage('travel.refund.actions.deleteConfirm', label))) {
+    if (!(await confirmTravel(buildTravelConfirmMessage('travel.refund.actions.deleteConfirm', label)))) {
       return;
     }
 

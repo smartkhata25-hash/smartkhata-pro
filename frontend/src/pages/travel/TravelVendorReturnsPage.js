@@ -42,6 +42,7 @@ TravelActionButton,
   TravelSearchInput,
   buildTravelConfirmMessage,
   formatTravelMoney,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import { hasPermission } from '../../utils/permissionHelper';
 
@@ -272,6 +273,7 @@ const CompactDateFilter = ({ value, onChange, title, variant = 'blue' }) => {
 };
 
 const TravelVendorReturnsPage = ({ forceFormVisible = false, embedded = false }) => {
+  const { confirm: confirmTravel } = useTravelModal();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -745,7 +747,7 @@ setPageError(t('travel.alerts.permissionDenied'));
 
       const label = record.returnNumber || t('travel.common.thisRecord');
 
-      if (!window.confirm(buildTravelConfirmMessage('travel.vendorReturns.deleteConfirm', label))) {
+      if (!(await confirmTravel(buildTravelConfirmMessage('travel.vendorReturns.deleteConfirm', label)))) {
         return;
       }
 
@@ -767,7 +769,7 @@ setPageError(error?.response?.data?.message || t('travel.vendorReturns.deleteFai
         setDeletingId('');
       }
     },
-    [canManage]
+    [canManage, confirmTravel]
   );
 
   const receivedStatusOptions = useMemo(
@@ -1090,6 +1092,10 @@ setPageError(error?.response?.data?.message || t('travel.vendorReturns.deleteFai
       {formVisible && (
         <form
           onSubmit={handleSubmit}
+          onInvalid={(event) => {
+            event.preventDefault();
+            setFormError(event.target.validationMessage || t('travel.feedback.validationFailed'));
+          }}
           className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4"
         >
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

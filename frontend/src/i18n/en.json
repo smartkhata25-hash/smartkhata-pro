@@ -1,4 +1,12 @@
 {
+  "travel.feedback.successTitle": "Action Completed",
+  "travel.feedback.warningTitle": "Attention Required",
+  "travel.feedback.confirmTitle": "Please Confirm",
+  "travel.feedback.confirmPrompt": "Confirmation",
+  "travel.feedback.validationFailed": "Please complete the required field before continuing.",
+  "travel.common.confirm": "Confirm",
+  "travel.booking.feedback.repostWarning": "Saving this posted invoice requires the existing accounting entries to be safely reposted. Printing the last saved version does not repost accounting.",
+  "travel.booking.feedback.savePermissionWarning": "You do not have permission to save this invoice. You may only use the last saved version.",
   "travel.feedback.errorTitle": "Unable to Complete Action",
   "travel.feedback.paymentErrorTitle": "Payment Could Not Be Saved",
   "travel.feedback.reason": "Reason",
@@ -5319,4 +5327,33 @@
   ,"installments.invoices.validation.productIdentity": "Every invoice item must have a genuine saved or selected product name."
   ,"installments.invoices.validation.multipleSavedPayments": "This historical invoice has multiple supplier payments that cannot be represented safely in this correction form."
   ,"installments.invoices.validation.noCorrectionChanges": "No material invoice changes were found. The original posted invoice was not reversed."
+  ,"travel.customers.convertToParty": "Convert to Party"
+  ,"travel.customers.convertConfirm": "Convert customer {name} into a Travel Party? Their Travel history and balance will remain linked to the new Party."
+  ,"travel.customers.convertSuccess": "Travel customer converted to Party successfully."
+  ,"travel.vendors.convertToParty": "Convert to Party"
+  ,"travel.vendors.convertConfirm": "Convert vendor {name} into a Travel Party? Their Travel history and balance will remain linked to the new Party."
+  ,"travel.vendors.convertSuccess": "Travel vendor converted to Party successfully."
+  ,"travel.conversion.partyExists": "A Party with the same name already exists. Conversion was stopped."
+  ,"travel.conversion.sharedBlocked": "This shared record is also used outside Travel and cannot be converted safely."
+  ,"travel.conversion.alreadyConverted": "This record has already been converted to a Party."
+  ,"travel.conversion.inactiveSource": "Only an active Travel record can be converted."
+  ,"travel.conversion.failed": "The record could not be converted to a Party."
+  ,"travel.booking.fields.additionalCharges": "Additional Charges"
+  ,"travel.booking.fields.additionalChargesNotes": "Additional Charges Notes"
+  ,"travel.booking.fields.originalServiceAmount": "Original Service Amount"
+  ,"travel.booking.fields.invoiceTotal": "Invoice Total"
+  ,"travel.booking.placeholders.additionalChargesNotes": "Ticket date change, reissue, penalty, fare difference..."
+  ,"travel.booking.validation.additionalChargesNotes": "Enter a meaningful note for the additional charges."
+  ,"travel.booking.hints.additionalChargesPayment": "Additional charges entered here are already included in the invoice total. Collect them through normal payment and do not enter them again as a payment adjustment."
+  ,"travel.payments.adjustmentType": "Adjustment Type"
+  ,"travel.payments.adjustmentAmount": "Adjustment Amount"
+  ,"travel.payments.actualCashAmount": "Actual Cash / Bank Amount"
+  ,"travel.payments.balanceEffect": "Counterparty Balance Effect"
+  ,"travel.payments.adjustments.none": "None"
+  ,"travel.payments.adjustments.discount": "Discount"
+  ,"travel.payments.adjustments.additionalCharges": "Additional Charges"
+  ,"travel.payments.invalidAdjustmentAmount": "Enter a valid adjustment amount."
+  ,"travel.payments.adjustmentNotesRequired": "Enter a meaningful reason in Notes for this adjustment."
+  ,"travel.payments.invoiceChargeWarning": "If additional charges are already included in an invoice, collect or pay them as a normal payment. Do not add them again here."
+  ,"travel.payments.savedSuccess": "Travel payment saved successfully."
 }

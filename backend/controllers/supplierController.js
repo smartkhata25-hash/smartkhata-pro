@@ -28,10 +28,15 @@ const {
   normalizeModuleScope,
 } = require("../utils/moduleScope");
 const {
+  getTravelEffectiveJournalFilter,
+  getNonTravelVendorJournalFilter,
   getTravelVendorBalanceMap,
   getTravelVendorJournalFilter,
   roundMoney,
 } = require("../services/travel/travelAccountingMetricsService");
+const {
+  convertTravelVendorToParty: convertTravelVendorToPartyService,
+} = require("../services/travel/travelPartyConversionService");
 const {
   buildBusinessDateRange,
   getCurrentBusinessTimeInput,
@@ -152,6 +157,7 @@ const replaceTravelVendorOpeningBalanceJournal = async ({
     createdBy: userId,
     sourceType: "travel_adjustment",
     originModule: TRAVEL_VENDOR_OPENING_ORIGIN,
+    moduleScope: MODULE_SCOPES.TRAVEL,
     isDeleted: false,
   }).lean();
 
@@ -1510,6 +1516,53 @@ exports.restoreTravelVendor = async (req, res) => {
   }
 };
 
+exports.convertTravelVendorToParty = async (req, res) => {
+  try {
+    const userId =
+      req.user?.businessOwnerId || req.user?.id || req.user?._id || req.userId;
+    const actorId = req.actorId || req.user?.actorId || req.user?.id || userId;
+    const result = await convertTravelVendorToPartyService({
+      userId,
+      actorId,
+      vendorId: req.params.id,
+    });
+
+    await logActivity({
+      req,
+      action: "convert",
+      module: "travel.vendors",
+      moduleScope: MODULE_SCOPES.TRAVEL,
+      entityType: "Supplier",
+      entityId: result.source._id,
+      title: `Converted Travel vendor ${result.source.name} to Party`,
+      before: {
+        vendorId: result.source._id,
+        name: result.source.name,
+        account: result.source.account,
+      },
+      after: {
+        partyId: result.party._id,
+        role: result.party.role,
+        account: result.party.account,
+        balance: result.balance,
+      },
+      metadata: { relinked: result.relinked },
+    });
+
+    return res.status(201).json({
+      message: "Travel vendor converted to Party successfully.",
+      party: result.party,
+      balance: result.balance,
+    });
+  } catch (error) {
+    console.error("Travel vendor conversion failed:", error.message);
+    return res.status(error.statusCode || 500).json({
+      message: error.message || "Travel vendor conversion failed.",
+      code: error.code || "TRAVEL_VENDOR_CONVERSION_FAILED",
+    });
+  }
+};
+
 exports.updateSupplier = async (req, res) => {
   try {
     const userId = req.user?.id || req.userId;
@@ -2576,7 +2629,9 @@ exports.getSupplierDetailedLedger = async (req, res) => {
 
     const accountId = supplier.account._id.toString();
     const travelJournalFilter =
-      moduleScope === "travel" ? getTravelVendorJournalFilter() : {};
+      moduleScope === "travel"
+        ? { ...getTravelVendorJournalFilter(), ...getTravelEffectiveJournalFilter() }
+        : getNonTravelVendorJournalFilter();
 
     // ===============================
     // 🔑 STEP 1: OPENING BALANCE (DATE WISE)

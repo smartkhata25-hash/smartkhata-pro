@@ -324,6 +324,7 @@ const settleCustomerRefund = async ({ userId, actorId, refundId, body = {} }) =>
       const journal = await createPaymentEntry({
         userId, referenceId: refund._id, sourceType: "refund_payment",
         originModule: TRAVEL_REFUND_ORIGIN, billNo: refund.refundNumber,
+        moduleScope: MODULE_SCOPES.TRAVEL,
         accountId: account._id, counterPartyAccountId: customer.accountId, amount,
         paymentType, description, ...getCustomerJournalIdentity(customer),
         entryDate: timing.date, entryTime: timing.time, session,
@@ -404,6 +405,7 @@ const settleVendorRefund = async ({ userId, actorId, sourceType, sourceId, body 
       const journal = await createPaymentEntry({
         userId, referenceId: source.record._id,
         sourceType: "purchase_return_payment", originModule: source.originModule,
+        moduleScope: MODULE_SCOPES.TRAVEL,
         billNo: source.billNo, accountId: account._id,
         counterPartyAccountId: source.vendor.accountId, amount, paymentType,
         description, ...getVendorJournalIdentity(source.vendor),
@@ -444,6 +446,7 @@ const reverseSettlement = async ({ userId, actorId, sourceType, sourceId, journa
       if (!journal) throw httpError(404, "Active settlement journal not found");
       const amount = roundMoney(journal.lines?.[0]?.amount || 0);
       const reversal = await createReversalEntry(journal, userId, {
+        moduleScope: MODULE_SCOPES.TRAVEL,
         session, originModule, referenceId: journal.referenceId,
         customerId: journal.customerId, supplierId: journal.supplierId, partyId: journal.partyId,
         billNo: journal.billNo, description: `Reversal - ${journal.description || journal.billNo}`,

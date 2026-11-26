@@ -4,6 +4,7 @@ import { t, getCurrentLanguage } from '../i18n/i18n';
 import { sendPdfToWhatsApp } from '../utils/whatsappPdf';
 import WhatsAppShareModal from '../components/WhatsAppShareModal';
 import { FaRegClock, FaWhatsapp } from 'react-icons/fa';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 const CustomerLedgerHeader = ({
@@ -31,7 +32,9 @@ const CustomerLedgerHeader = ({
   setShowSuggestions,
   printSize,
   showAgingLedger = true,
+  moduleScope = '',
 }) => {
+  const showLedgerError = useTravelScopedFeedback(moduleScope);
   const [showShareModal, setShowShareModal] = React.useState(false);
   const [pdfLoading, setPdfLoading] = React.useState(false);
   return (
@@ -162,7 +165,7 @@ const CustomerLedgerHeader = ({
                     newWindow.print();
                   };
                 } catch (error) {
-                  alert('Print failed');
+                  showLedgerError('Print failed');
                 }
               }}
             >
@@ -215,7 +218,7 @@ const CustomerLedgerHeader = ({
 
                   window.URL.revokeObjectURL(url);
                 } catch (error) {
-                  alert('PDF generate failed');
+                  showLedgerError('PDF generate failed');
                 } finally {
                   setPdfLoading(false);
                 }
@@ -424,7 +427,7 @@ const CustomerLedgerHeader = ({
                     newWindow.print();
                   };
                 } catch (error) {
-                  alert('Print failed');
+                  showLedgerError('Print failed');
                 }
               }}
             >
@@ -476,7 +479,7 @@ const CustomerLedgerHeader = ({
 
                   window.URL.revokeObjectURL(url);
                 } catch (error) {
-                  alert('PDF generate failed');
+                  showLedgerError('PDF generate failed');
                 } finally {
                   setPdfLoading(false);
                 }
@@ -659,7 +662,7 @@ const CustomerLedgerHeader = ({
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalCredit)}
+              {formatMoneyDisplay(totalDebit)}
             </div>
           </div>
 
@@ -673,7 +676,7 @@ const CustomerLedgerHeader = ({
           >
             <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('ledger.totalCredit')}</div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalDebit)}
+              {formatMoneyDisplay(totalCredit)}
             </div>
           </div>
 

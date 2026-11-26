@@ -49,6 +49,7 @@ TravelCardLine,
   TravelSearchInput,
   buildTravelConfirmMessage,
   formatTravelMoney,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import { hasPermission } from '../../utils/permissionHelper';
 
@@ -211,6 +212,7 @@ const IconButton = ({
 };
 
 const TravelPaymentHistoryPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -590,7 +592,7 @@ setPageError(t('pdf.shareFailed'));
         ? 'travel.payments.vendorHistory.deleteConfirm'
         : 'travel.payments.receivedHistory.deleteConfirm';
 
-      if (!window.confirm(buildTravelConfirmMessage(confirmKey, label))) {
+      if (!(await confirmTravel(buildTravelConfirmMessage(confirmKey, label)))) {
         return;
       }
 
@@ -619,7 +621,7 @@ setPageError(
         setDeletingId('');
       }
     },
-    [canDeleteRecord, isVendorMode, loadRecords]
+    [canDeleteRecord, confirmTravel, isVendorMode, loadRecords]
   );
 
   const contextualReferenceColumn = useMemo(
@@ -753,6 +755,21 @@ setPageError(
             {formatTravelMoney(record.amount)}
           </span>
         ),
+      },
+
+      {
+        key: 'adjustment',
+        labelKey: 'travel.payments.adjustmentType',
+        className: 'w-[10%]',
+        render: (record) =>
+          Number(record.adjustmentAmount || 0) > 0 ? (
+            <div className="text-xs font-bold text-violet-700">
+              <p>{t(`travel.payments.adjustments.${record.adjustmentType === 'additional_charges' ? 'additionalCharges' : 'discount'}`)}</p>
+              <p>{formatTravelMoney(record.adjustmentAmount)}</p>
+            </div>
+          ) : (
+            '-'
+          ),
       },
 
       {
@@ -890,6 +907,24 @@ setPageError(
               <TravelCardLine
                 labelKey="travel.fields.paymentAccount"
                 value={getAccountLabel(record.paymentAccount)}
+              />
+
+              {Number(record.adjustmentAmount || 0) > 0 && (
+                <TravelCardLine
+                  labelKey="travel.payments.adjustmentAmount"
+                  value={`${t(
+                    `travel.payments.adjustments.${
+                      record.adjustmentType === 'additional_charges'
+                        ? 'additionalCharges'
+                        : 'discount'
+                    }`
+                  )}: ${formatTravelMoney(record.adjustmentAmount)}`}
+                />
+              )}
+
+              <TravelCardLine
+                labelKey="travel.payments.balanceEffect"
+                value={formatTravelMoney(record.balanceAdjustmentAmount ?? record.amount)}
               />
 
               <TravelCardLine

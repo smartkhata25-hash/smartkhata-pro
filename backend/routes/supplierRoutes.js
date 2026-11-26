@@ -52,6 +52,14 @@ router.post(
   ctrl.restoreTravelVendor,
 );
 
+router.post(
+  "/travel-vendors/:id/convert-to-party",
+  requireModule(MODULE_KEYS.TRAVEL),
+  requirePermission("travel.vendors.manage"),
+  requirePermission("travel.parties.manage"),
+  ctrl.convertTravelVendorToParty,
+);
+
 router.get(
   "/data-version",
   requirePermission("suppliers.view"),

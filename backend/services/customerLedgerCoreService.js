@@ -15,6 +15,9 @@ const {
   buildBusinessDateRange,
   startOfBusinessDay,
 } = require("../utils/businessDate");
+const {
+  getTravelEffectiveJournalFilter,
+} = require("./travel/travelAccountingMetricsService");
 
 const TRAVEL_JOURNAL_ORIGINS = Object.freeze([
   "travel_invoice",
@@ -95,6 +98,7 @@ const getCustomerJournalScopeFilter = (moduleScope) => {
 
   if (scope === MODULE_SCOPES.TRAVEL) {
     return {
+      ...getTravelEffectiveJournalFilter(),
       $or: getTravelJournalConditions(),
       $nor: [{ originModule: "travel_receive_payment", isReversed: true }],
     };
@@ -111,6 +115,12 @@ const resolveCustomerSourceLabel = (entry) => {
     entry.sourceType === "receive_payment"
   ) {
     return "Travel Payment";
+  }
+
+  if (entry.sourceType === "travel_receive_payment_adjustment") {
+    return entry.description?.includes("Additional Charges")
+      ? "Travel Additional Charges"
+      : "Travel Payment Discount";
   }
 
   if (

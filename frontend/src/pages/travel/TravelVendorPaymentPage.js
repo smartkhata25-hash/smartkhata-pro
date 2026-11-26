@@ -20,6 +20,7 @@ import {
   TravelMasterPageFrame,
   formatTravelMoney,
   getTravelErrorMessage,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const createInitialForm = () => ({
@@ -31,9 +32,16 @@ const createInitialForm = () => ({
   paymentType: 'cash',
   date: getLocalDateInputValue(),
   time: getLocalTimeInputValue(),
-  reference: '',
+  adjustmentType: 'none',
+  adjustmentAmount: '',
   notes: '',
 });
+
+const adjustmentTypeOptions = [
+  { value: 'none', labelKey: 'travel.payments.adjustments.none' },
+  { value: 'discount', labelKey: 'travel.payments.adjustments.discount' },
+  { value: 'additional_charges', labelKey: 'travel.payments.adjustments.additionalCharges' },
+];
 
 const paymentTypeOptions = [
   {
@@ -181,6 +189,7 @@ const BalanceBox = ({ balance }) => {
 };
 
 const TravelVendorPaymentPage = ({ modeActions = null }) => {
+  const { showSuccess, showWarning } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -333,11 +342,16 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
     setFormState((current) => ({
       ...current,
       [field]: value,
+      ...(field === 'adjustmentType' && value === 'none' ? { adjustmentAmount: '' } : {}),
     }));
 
     setFormError('');
     setFormError('');
-  }, []);
+
+    if (field === 'adjustmentType' && value === 'additional_charges') {
+      showWarning(t('travel.payments.invoiceChargeWarning'));
+    }
+  }, [showWarning]);
 
   const handlePaymentTypeChange = useCallback(
     (paymentType) => {
@@ -362,14 +376,31 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
     event.preventDefault();
 
     const numericAmount = Number(formState.amount || 0);
+    const adjustmentAmount = Number(formState.adjustmentAmount || 0);
+    const hasAdjustment = formState.adjustmentType !== 'none';
 
     if (!formState.vendorId && !formState.vendorPartyId) {
       setFormError(t('travel.payments.vendorPlaceholder'));
       return;
     }
 
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    if (
+      !Number.isFinite(numericAmount) ||
+      numericAmount < 0 ||
+      (!hasAdjustment && numericAmount <= 0) ||
+      (formState.adjustmentType === 'discount' && numericAmount <= 0)
+    ) {
       setFormError(t('travel.payments.invalidAmount'));
+      return;
+    }
+
+    if (hasAdjustment && (!Number.isFinite(adjustmentAmount) || adjustmentAmount <= 0)) {
+      setFormError(t('travel.payments.invalidAdjustmentAmount'));
+      return;
+    }
+
+    if (hasAdjustment && String(formState.notes || '').trim().length < 3) {
+      setFormError(t('travel.payments.adjustmentNotesRequired'));
       return;
     }
 
@@ -391,6 +422,8 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
         id: getRecordId(saved.journalEntryId),
         number: saved.payment?.billNo || saved.payment?._id,
       });
+
+      showSuccess(t('travel.payments.savedSuccess'));
 
       const savedVendorId = getRecordId(saved?.vendor);
       const isSavedParty =
@@ -470,6 +503,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
   return (
     <TravelMasterPageFrame
       titleKey="travel.payments.vendorTitle"
+      hideTitle
       className={modeActions ? 'mx-auto w-full max-w-5xl !pt-0' : ''}
       actions={
         <>
@@ -525,7 +559,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
 
               <input
                 type="number"
-                min="0.01"
+                min="0"
                 step="0.01"
                 value={formState.amount}
                 onChange={(event) => updateField('amount', event.target.value)}
@@ -605,15 +639,32 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
 
             <label className="min-w-0">
               <span className="mb-1 block text-xs font-extrabold text-slate-500">
-                {t('travel.fields.reference')}
+                {t('travel.payments.adjustmentType')}
               </span>
-
-              <input
-                type="text"
-                value={formState.reference}
-                onChange={(event) => updateField('reference', event.target.value)}
+              <select
+                value={formState.adjustmentType}
+                onChange={(event) => updateField('adjustmentType', event.target.value)}
                 disabled={saving}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100 disabled:bg-slate-50"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100 disabled:bg-slate-50"
+              >
+                {adjustmentTypeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="min-w-0">
+              <span className="mb-1 block text-xs font-extrabold text-slate-500">
+                {t('travel.payments.adjustmentAmount')}
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={formState.adjustmentAmount}
+                onChange={(event) => updateField('adjustmentAmount', event.target.value)}
+                disabled={saving || formState.adjustmentType === 'none'}
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100 disabled:bg-slate-50 disabled:text-slate-400"
               />
             </label>
 
@@ -634,6 +685,36 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
 
           <div className="border-t border-slate-100 pt-4">
             <BalanceBox balance={selectedVendorBalance} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3">
+            {[
+              {
+                label: t('travel.payments.actualCashAmount'),
+                value:
+                  Number(formState.amount || 0) +
+                  (formState.adjustmentType === 'additional_charges'
+                    ? Number(formState.adjustmentAmount || 0)
+                    : 0),
+              },
+              {
+                label: t('travel.payments.adjustmentAmount'),
+                value: Number(formState.adjustmentAmount || 0),
+              },
+              {
+                label: t('travel.payments.balanceEffect'),
+                value:
+                  Number(formState.amount || 0) +
+                  (formState.adjustmentType === 'discount'
+                    ? Number(formState.adjustmentAmount || 0)
+                    : 0),
+              },
+            ].map((row) => (
+              <div key={row.label} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-[11px] font-extrabold uppercase text-slate-400">{row.label}</p>
+                <p className="mt-1 text-base font-black text-slate-900">{formatTravelMoney(row.value)}</p>
+              </div>
+            ))}
           </div>
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">

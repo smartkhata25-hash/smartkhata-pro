@@ -232,7 +232,17 @@ const renderTravelInvoiceHtml = (data, options = {}) => `
       ${renderLedgerDescription(data.ledgerDescription)}
 
       <section class="totals">
-        <div class="total-line"><span>Sale</span><strong>${escapeHtml(data.totals.sale)}</strong></div>
+        <div class="total-line"><span>Original Service Amount</span><strong>${escapeHtml(data.totals.serviceSale)}</strong></div>
+        ${
+          data.totals.additionalCharges
+            ? `<div class="total-line"><span>Additional Charges${
+                data.totals.additionalChargesNotes
+                  ? ` — ${escapeHtml(data.totals.additionalChargesNotes)}`
+                  : ""
+              }</span><strong>${escapeHtml(data.totals.additionalCharges)}</strong></div>`
+            : ""
+        }
+        <div class="total-line"><span>Invoice Total</span><strong>${escapeHtml(data.totals.sale)}</strong></div>
         ${
           data.totals.discount
             ? `<div class="total-line"><span>Discount</span><strong>${escapeHtml(data.totals.discount)}</strong></div>`

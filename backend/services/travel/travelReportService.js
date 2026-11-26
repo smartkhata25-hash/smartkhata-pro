@@ -64,6 +64,8 @@ const TRAVEL_PROFIT_SOURCE_TYPES = [
   "travel_vendor_cost",
   "travel_refund",
   "travel_vendor_return",
+  "travel_receive_payment_adjustment",
+  "travel_vendor_payment_adjustment",
 ];
 const TRAVEL_PROFIT_ACCOUNT_CODES = [
   "TRAVEL_SALES",
@@ -368,7 +370,15 @@ const getProfitTotals = async ({ objectUserId, dateContext }) => {
   const customerPenalties = creditBalance("TRAVEL_PENALTY_INCOME");
   const discounts = debitBalance("TRAVEL_DISCOUNT");
   const grossRefunds = debitBalance("TRAVEL_REFUND");
-  const originalTravelCost = roundMoney(sourceRow("TRAVEL_COST", "travel_vendor_cost").debit);
+  const vendorCostAdjustments = sourceRow(
+    "TRAVEL_COST",
+    "travel_vendor_payment_adjustment",
+  );
+  const originalTravelCost = roundMoney(
+    sourceRow("TRAVEL_COST", "travel_vendor_cost").debit +
+      vendorCostAdjustments.debit -
+      vendorCostAdjustments.credit,
+  );
   const vendorRecoveries = roundMoney(sourceRow("TRAVEL_COST", "travel_refund").credit);
   const vendorReturns = roundMoney(sourceRow("TRAVEL_COST", "travel_vendor_return").credit);
 
@@ -1875,6 +1885,11 @@ const getRevenueProfitTrend = async ({ objectUserId, dateContext }) => {
     } else if (code === "TRAVEL_PENALTY_INCOME") {
       period.customerPenalties = addMoney(period.customerPenalties, credit - debit);
     } else if (code === "TRAVEL_COST" && sourceType === "travel_vendor_cost") {
+      period.originalTravelCost = addMoney(period.originalTravelCost, debit - credit);
+    } else if (
+      code === "TRAVEL_COST" &&
+      sourceType === "travel_vendor_payment_adjustment"
+    ) {
       period.originalTravelCost = addMoney(period.originalTravelCost, debit - credit);
     } else if (code === "TRAVEL_COST" && sourceType === "travel_refund") {
       period.vendorRecoveries = addMoney(period.vendorRecoveries, credit - debit);

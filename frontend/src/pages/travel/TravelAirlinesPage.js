@@ -34,6 +34,7 @@ import {
   buildTravelConfirmMessage,
   getAddAction,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const PAGE_MEMORY_DEFAULTS = {
@@ -208,6 +209,7 @@ const AirlineActionGroup = ({
 };
 
 const TravelAirlinesPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const [airlines, setAirlines] = useState(() =>
     getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.AIRLINES)
   );
@@ -373,7 +375,7 @@ setPageError(t('travel.alerts.permissionDenied'));
   };
 
   const toggleStatus = async (airline) => {
-    if (!window.confirm(t('travel.confirm.toggleStatus'))) {
+    if (!(await confirmTravel(t('travel.confirm.toggleStatus')))) {
       return;
     }
 
@@ -392,7 +394,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmTravel(
       buildTravelConfirmMessage('travel.airlines.deleteConfirm', airline?.name)
     );
 

@@ -630,6 +630,10 @@ export const createInitialBookingForm = (serviceType = 'air_ticket') => {
 
     discountAmount: '',
 
+    additionalCharges: '',
+
+    additionalChargesNotes: '',
+
     receivedAmount: '',
 
     paymentType: 'cash',
@@ -1162,6 +1166,10 @@ export const prepareBookingForForm = (booking = null, currencySettings = null) =
     travelEndDate: normalizeDateForInput(booking.travelEndDate),
 
     discountAmount: booking.discountAmount ?? '',
+
+    additionalCharges: booking.additionalCharges ?? '',
+
+    additionalChargesNotes: booking.additionalChargesNotes || '',
 
     receivedAmount: booking.receivedAmount ?? '',
 

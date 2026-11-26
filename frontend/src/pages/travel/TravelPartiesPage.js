@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
 useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  FaBook,
   FaEdit,
   FaExchangeAlt,
   FaMoneyBillWave,
@@ -39,6 +38,7 @@ TravelActionButton,
   buildTravelConfirmMessage,
   formatTravelMoney,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const PAGE_DEFAULTS = Object.freeze({
@@ -187,6 +187,7 @@ const IconActionButton = ({ icon: Icon, title, onClick, disabled = false, varian
 };
 
 const TravelPartiesPage = () => {
+  const { confirm: confirmTravel, showWarning } = useTravelModal();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -216,6 +217,10 @@ const TravelPartiesPage = () => {
     hasPermission('travel.view');
   const canManage = hasPermission('travel.parties.manage');
   const canViewLedger = hasPermission('parties.view_ledger') || canView;
+
+  useEffect(() => {
+    if (!canView) showWarning(t('travel.alerts.permissionDenied'));
+  }, [canView, showWarning]);
   const canPayCustomerRefund = hasPermission('travel.bookings.edit') || hasPermission('travel.payments');
   const canReceiveVendorRefund = hasPermission('travel.vendors.manage') || hasPermission('travel.payments');
 
@@ -390,7 +395,7 @@ const TravelPartiesPage = () => {
   const archiveParty = async (party) => {
     if (!party?._id || !canManage) return;
 
-    if (!window.confirm(buildTravelConfirmMessage('travel.parties.deleteConfirm', party.name))) {
+    if (!(await confirmTravel(buildTravelConfirmMessage('travel.parties.deleteConfirm', party.name)))) {
       return;
     }
 
@@ -438,6 +443,9 @@ setPageError(error?.response?.data?.message || t('travel.parties.restoreFailed')
 
     setMergeSource(party);
     setMergeTargetId('');
+    showWarning(
+      `${t('party.mergeWarning')}\n${t('party.mergeContinue')}\n- ${t('party.mergeMoveTransactions')}\n- ${t('party.mergeSourceHidden')}`
+    );
   };
 
   const closeMergeParty = () => {
@@ -588,13 +596,6 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
           </div>
         ) : (
           <div className="flex items-center gap-1.5">
-            <IconActionButton
-              icon={FaBook}
-              title={t('travel.parties.actions.ledger')}
-              onClick={() => openLedger(party)}
-              disabled={!canViewLedger}
-              variant="cyan"
-            />
             {(party.role === 'customer' || party.role === 'both') && (
             <IconActionButton
               icon={FaMoneyBillWave}
@@ -696,7 +697,6 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
             )
           ) : (
             <>
-              <IconActionButton icon={FaBook} title={t('travel.parties.actions.ledger')} onClick={() => openLedger(party)} />
               {(party.role === 'customer' || party.role === 'both') && (
             <IconActionButton
               icon={FaMoneyBillWave}
@@ -753,11 +753,7 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
 
   if (!canView) {
     return (
-      <TravelMasterPageFrame titleKey="travel.parties.title">
-        <div className="rounded-lg border border-rose-100 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">
-          {t('travel.alerts.permissionDenied')}
-        </div>
-      </TravelMasterPageFrame>
+      <TravelMasterPageFrame titleKey="travel.parties.title" />
     );
   }
 
@@ -842,6 +838,7 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
       <TravelMasterList
         columns={columns}
         records={visibleParties}
+        onRowClick={!isHiddenTab && canViewLedger ? openLedger : null}
         emptyKey="travel.parties.empty"
         renderMobileCard={renderMobileCard}
       />
@@ -864,14 +861,6 @@ setPageError(error?.response?.data?.message || t('alerts.mergeFailed'));
           <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-2xl">
             <h3 className="text-lg font-extrabold text-slate-950">{t('party.merge')}</h3>
             <p className="mt-1 text-sm font-semibold text-slate-500">{t('party.mergeDesc')}</p>
-
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold leading-6 text-amber-800">
-              <strong>{t('party.mergeWarning')}</strong>
-              <br />
-              {t('party.mergeContinue')}
-              <br />- {t('party.mergeMoveTransactions')}
-              <br />- {t('party.mergeSourceHidden')}
-            </div>
 
             <label className="mt-4 block text-xs font-extrabold uppercase text-slate-500">
               {t('party.selectMergeTarget')}

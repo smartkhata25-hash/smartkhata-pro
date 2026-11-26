@@ -10,6 +10,12 @@ const ReceivePayment = require("../../models/ReceivePayment");
 const Supplier = require("../../models/Supplier");
 const TravelBooking = require("../../models/TravelBooking");
 const { createPaymentEntry } = require("../../utils/paymentService");
+const {
+  ADJUSTMENT_TYPES,
+  TRAVEL_PAYMENT_REVERSAL_SOURCE_TYPES,
+  calculateTravelPaymentAdjustment,
+  postTravelPaymentAdjustment,
+} = require("../../services/travel/travelPaymentAdjustmentService");
 const { logActivity } = require("../../utils/activityLogger");
 const {
   applyModuleScopeFilter,
@@ -85,13 +91,11 @@ const optionalObjectId = (value, label) => {
   return toObjectId(value, label);
 };
 
-const moneyNumber = (value, label = "amount") => {
-  const numeric = Number(value);
-
-  if (!Number.isFinite(numeric) || numeric <= 0) {
+const nonNegativeMoneyNumber = (value, label = "amount") => {
+  const numeric = Number(value || 0);
+  if (!Number.isFinite(numeric) || numeric < 0) {
     throw createHttpError(400, `Invalid ${label}`);
   }
-
   return roundMoney(numeric);
 };
 
@@ -456,7 +460,7 @@ exports.getTravelReceivePayments = async (req, res) => {
             isReversed: { $ne: true },
           })
             .select(
-              "customer partyId date time amount finalAmount paymentType billNo account description originModule",
+              "customer partyId date time amount finalAmount actualCashAmount balanceAdjustmentAmount adjustmentType adjustmentAmount discountAmount paymentType billNo account description notes reference originModule",
             )
             .populate("customer", "name phone email moduleScope")
             .populate("partyId", "name phone email role moduleScope")
@@ -521,9 +525,18 @@ exports.getTravelReceivePayments = async (req, res) => {
             "",
           paymentAccount,
           amount: roundMoney(
-            paymentLine.amount || payment?.finalAmount || payment?.amount || 0,
+            paymentLine.amount || payment?.actualCashAmount || payment?.finalAmount || payment?.amount || 0,
           ),
-          notes: payment?.description || journal.description || "",
+          principalAmount: roundMoney(payment?.amount ?? paymentLine.amount ?? 0),
+          actualCashAmount: roundMoney(
+            payment?.actualCashAmount || paymentLine.amount || payment?.finalAmount || payment?.amount || 0,
+          ),
+          adjustmentType: payment?.adjustmentType || "none",
+          adjustmentAmount: roundMoney(payment?.adjustmentAmount || 0),
+          balanceAdjustmentAmount: roundMoney(
+            payment?.balanceAdjustmentAmount ?? payment?.amount ?? paymentLine.amount ?? 0,
+          ),
+          notes: payment?.notes || payment?.description || journal.description || "",
         };
       }),
       total,
@@ -637,7 +650,7 @@ exports.getTravelVendorPayments = async (req, res) => {
             originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
           })
             .select(
-              "supplier partyId date time amount finalAmount paymentType billNo account description originModule",
+              "supplier partyId date time amount finalAmount actualCashAmount balanceAdjustmentAmount adjustmentType adjustmentAmount discountAmount paymentType billNo account description notes reference originModule",
             )
             .populate(
               "supplier",
@@ -696,9 +709,18 @@ exports.getTravelVendorPayments = async (req, res) => {
             invoice?.vendorPaymentAccountId ||
             paymentLine.account,
           amount: roundMoney(
-            paymentLine.amount || bill?.finalAmount || bill?.amount || 0,
+            paymentLine.amount || bill?.actualCashAmount || bill?.finalAmount || bill?.amount || 0,
           ),
-          notes: bill?.description || journal.description || "",
+          principalAmount: roundMoney(bill?.amount ?? paymentLine.amount ?? 0),
+          actualCashAmount: roundMoney(
+            bill?.actualCashAmount || paymentLine.amount || bill?.finalAmount || bill?.amount || 0,
+          ),
+          adjustmentType: bill?.adjustmentType || "none",
+          adjustmentAmount: roundMoney(bill?.adjustmentAmount || 0),
+          balanceAdjustmentAmount: roundMoney(
+            bill?.balanceAdjustmentAmount ?? bill?.amount ?? paymentLine.amount ?? 0,
+          ),
+          notes: bill?.notes || bill?.description || journal.description || "",
         };
       }),
       total,
@@ -756,12 +778,25 @@ exports.createTravelReceivePayment = async (req, res) => {
   try {
     const userId = getUserId(req);
     const actorId = getActorId(req);
-    const amount = moneyNumber(req.body.amount, "payment amount");
+    const amount = nonNegativeMoneyNumber(req.body.amount, "payment amount");
+    const adjustment = calculateTravelPaymentAdjustment({
+      direction: "receive",
+      amount,
+      adjustmentType: req.body.adjustmentType,
+      adjustmentAmount: req.body.adjustmentAmount,
+    });
     const paymentType = normalizePaymentType(req.body.paymentType);
     const time = normalizeTimeInput(req.body.time, req.body.date);
     const paymentDate = normalizePaymentDate(req.body.date, time);
     const notes = cleanString(req.body.notes || req.body.description);
     const reference = cleanString(req.body.reference || req.body.referenceNo);
+
+    if (
+      adjustment.adjustmentType !== ADJUSTMENT_TYPES.NONE &&
+      notes.length < 3
+    ) {
+      throw createHttpError(400, "Notes are required for a payment adjustment");
+    }
 
     const [customer, paymentAccount] = await Promise.all([
       resolveTravelCustomerCounterparty({
@@ -797,19 +832,29 @@ exports.createTravelReceivePayment = async (req, res) => {
       date: formatDateInput(paymentDate, req.body.date),
       time,
       amount,
-      discountAmount: 0,
-      finalAmount: amount,
+      adjustmentType: adjustment.adjustmentType,
+      adjustmentAmount: adjustment.adjustmentAmount,
+      actualCashAmount: adjustment.actualCashAmount,
+      balanceAdjustmentAmount: adjustment.balanceAdjustmentAmount,
+      discountAmount:
+        adjustment.adjustmentType === ADJUSTMENT_TYPES.DISCOUNT
+          ? adjustment.adjustmentAmount
+          : 0,
+      finalAmount: adjustment.actualCashAmount,
       previousBalance: null,
       paymentType,
       billNo,
       account: paymentAccount._id,
       description,
+      notes,
+      reference: reference || existingPayment?.reference || "",
       originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
       userId,
     };
 
     let payment;
     let journal;
+    let adjustmentJournal = null;
     let accountIds = [];
     const savePayment = async () => {
       if (existingPayment) {
@@ -819,7 +864,7 @@ exports.createTravelReceivePayment = async (req, res) => {
           userId: toObjectId(userId, "user"),
           referenceId: payment._id,
           originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
-          sourceTypes: ["receive_payment"],
+          sourceTypes: TRAVEL_PAYMENT_REVERSAL_SOURCE_TYPES.receive,
           session,
           reason: "Travel receive payment edited",
         });
@@ -829,7 +874,7 @@ exports.createTravelReceivePayment = async (req, res) => {
         accountIds = reversal.accountIds;
         payment.set(paymentData);
       } else {
-        payment = await ReceivePayment.create(paymentData);
+        [payment] = await ReceivePayment.create([paymentData], { session });
       }
 
       journal = await createPaymentEntry({
@@ -837,12 +882,33 @@ exports.createTravelReceivePayment = async (req, res) => {
         referenceId: payment._id,
         sourceType: "receive_payment",
         originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
+        moduleScope: MODULE_SCOPES.TRAVEL,
         billNo,
         accountId: paymentAccount._id,
         counterPartyAccountId: customer.accountId,
-        amount,
+        amount: adjustment.actualCashAmount,
         paymentType,
         description,
+        ...getCustomerJournalIdentity(customer),
+        entryDate: paymentDate,
+        entryTime: time,
+        session,
+      });
+
+      adjustmentJournal = await postTravelPaymentAdjustment({
+        userId,
+        referenceId: payment._id,
+        billNo,
+        direction: "receive",
+        counterPartyAccountId: customer.accountId,
+        adjustmentType: adjustment.adjustmentType,
+        adjustmentAmount: adjustment.adjustmentAmount,
+        originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
+        description: `${description} - ${
+          adjustment.adjustmentType === ADJUSTMENT_TYPES.DISCOUNT
+            ? "Discount"
+            : "Additional Charges"
+        }`,
         ...getCustomerJournalIdentity(customer),
         entryDate: paymentDate,
         entryTime: time,
@@ -853,15 +919,14 @@ exports.createTravelReceivePayment = async (req, res) => {
       await payment.save(session ? { session } : undefined);
     };
 
-    if (existingPayment) {
-      session = await mongoose.startSession();
-      await session.withTransaction(savePayment);
-      await recalculateTravelSoftDeleteAccounts([
-        ...accountIds, paymentAccount._id, customer.accountId,
-      ]);
-    } else {
-      await savePayment();
-    }
+    session = await mongoose.startSession();
+    await session.withTransaction(savePayment);
+    await recalculateTravelSoftDeleteAccounts([
+      ...accountIds,
+      paymentAccount._id,
+      customer.accountId,
+      ...(adjustmentJournal?.lines || []).map((line) => line.account),
+    ]);
 
     const balanceMap =
       customer.entityType === "party"
@@ -909,15 +974,29 @@ exports.createTravelReceivePayment = async (req, res) => {
 };
 
 exports.createTravelVendorPayment = async (req, res) => {
+  let session = null;
   try {
     const userId = getUserId(req);
     const actorId = getActorId(req);
-    const amount = moneyNumber(req.body.amount, "payment amount");
+    const amount = nonNegativeMoneyNumber(req.body.amount, "payment amount");
+    const adjustment = calculateTravelPaymentAdjustment({
+      direction: "vendor",
+      amount,
+      adjustmentType: req.body.adjustmentType,
+      adjustmentAmount: req.body.adjustmentAmount,
+    });
     const paymentType = normalizePaymentType(req.body.paymentType);
     const time = normalizeTimeInput(req.body.time, req.body.date);
     const paymentDate = normalizePaymentDate(req.body.date, time);
     const notes = cleanString(req.body.notes || req.body.description);
     const reference = cleanString(req.body.reference || req.body.referenceNo);
+
+    if (
+      adjustment.adjustmentType !== ADJUSTMENT_TYPES.NONE &&
+      notes.length < 3
+    ) {
+      throw createHttpError(400, "Notes are required for a payment adjustment");
+    }
 
     const [vendor, paymentAccount] = await Promise.all([
       resolveTravelVendorCounterparty({
@@ -943,40 +1022,88 @@ exports.createTravelVendorPayment = async (req, res) => {
       notes,
     );
 
-    const bill = await PayBill.create({
-      supplier: vendor.supplierId,
-      partyId: vendor.partyId,
-      date: formatDateInput(paymentDate, req.body.date),
-      time,
-      billNo,
-      amount,
-      discountAmount: 0,
-      finalAmount: amount,
-      paymentType,
-      account: paymentAccount._id,
-      description,
-      originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
-      userId,
+    let bill;
+    let journal;
+    let adjustmentJournal;
+    session = await mongoose.startSession();
+    await session.withTransaction(async () => {
+      [bill] = await PayBill.create(
+        [
+          {
+            supplier: vendor.supplierId,
+            partyId: vendor.partyId,
+            date: formatDateInput(paymentDate, req.body.date),
+            time,
+            billNo,
+            amount,
+            adjustmentType: adjustment.adjustmentType,
+            adjustmentAmount: adjustment.adjustmentAmount,
+            actualCashAmount: adjustment.actualCashAmount,
+            balanceAdjustmentAmount: adjustment.balanceAdjustmentAmount,
+            discountAmount:
+              adjustment.adjustmentType === ADJUSTMENT_TYPES.DISCOUNT
+                ? adjustment.adjustmentAmount
+                : 0,
+            finalAmount: adjustment.actualCashAmount,
+            paymentType,
+            account: paymentAccount._id,
+            description,
+            notes,
+            reference,
+            originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+            userId,
+          },
+        ],
+        { session },
+      );
+
+      journal = await createPaymentEntry({
+        userId,
+        referenceId: bill._id,
+        sourceType: "pay_bill",
+        originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+        moduleScope: MODULE_SCOPES.TRAVEL,
+        billNo,
+        accountId: paymentAccount._id,
+        counterPartyAccountId: vendor.accountId,
+        amount: adjustment.actualCashAmount,
+        paymentType,
+        description,
+        ...getVendorJournalIdentity(vendor),
+        entryDate: paymentDate,
+        entryTime: time,
+        session,
+      });
+
+      adjustmentJournal = await postTravelPaymentAdjustment({
+        userId,
+        referenceId: bill._id,
+        billNo,
+        direction: "vendor",
+        counterPartyAccountId: vendor.accountId,
+        adjustmentType: adjustment.adjustmentType,
+        adjustmentAmount: adjustment.adjustmentAmount,
+        originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
+        description: `${description} - ${
+          adjustment.adjustmentType === ADJUSTMENT_TYPES.DISCOUNT
+            ? "Discount"
+            : "Additional Charges"
+        }`,
+        ...getVendorJournalIdentity(vendor),
+        entryDate: paymentDate,
+        entryTime: time,
+        session,
+      });
+
+      bill.journalEntryId = journal._id;
+      await bill.save({ session });
     });
 
-    const journal = await createPaymentEntry({
-      userId,
-      referenceId: bill._id,
-      sourceType: "pay_bill",
-      originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
-      billNo,
-      accountId: paymentAccount._id,
-      counterPartyAccountId: vendor.accountId,
-      amount,
-      paymentType,
-      description,
-      ...getVendorJournalIdentity(vendor),
-      entryDate: paymentDate,
-      entryTime: time,
-    });
-
-    bill.journalEntryId = journal._id;
-    await bill.save();
+    await recalculateTravelSoftDeleteAccounts([
+      paymentAccount._id,
+      vendor.accountId,
+      ...(adjustmentJournal?.lines || []).map((line) => line.account),
+    ]);
 
     const balanceMap =
       vendor.entityType === "party"
@@ -1019,6 +1146,8 @@ exports.createTravelVendorPayment = async (req, res) => {
     });
   } catch (error) {
     return sendError(res, error, "Travel vendor payment failed");
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
@@ -1029,7 +1158,7 @@ const reverseStandaloneTravelPayment = async ({
   recordLabel,
   recordField,
   originModule,
-  sourceType,
+  sourceTypes,
   activityModule,
   notFoundMessage,
   failureMessage,
@@ -1067,7 +1196,7 @@ const reverseStandaloneTravelPayment = async ({
         userId: objectUserId,
         referenceId: record._id,
         originModule,
-        sourceTypes: [sourceType],
+        sourceTypes,
         session,
         reason,
       });
@@ -1140,7 +1269,7 @@ exports.reverseTravelReceivePayment = (req, res) =>
     recordLabel: "Travel receive payment",
     recordField: "payment",
     originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
-    sourceType: "receive_payment",
+    sourceTypes: TRAVEL_PAYMENT_REVERSAL_SOURCE_TYPES.receive,
     activityModule: "travel.payments",
     notFoundMessage: "Travel receive payment not found",
     failureMessage: "Travel receive payment delete failed",
@@ -1154,7 +1283,7 @@ exports.reverseTravelVendorPayment = (req, res) =>
     recordLabel: "Travel vendor payment",
     recordField: "payment",
     originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
-    sourceType: "pay_bill",
+    sourceTypes: TRAVEL_PAYMENT_REVERSAL_SOURCE_TYPES.vendor,
     activityModule: "travel.vendorPayments",
     notFoundMessage: "Travel vendor payment not found",
     failureMessage: "Travel vendor payment delete failed",

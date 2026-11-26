@@ -1,4 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   FaBolt,
   FaCheck,
@@ -160,6 +168,187 @@ export const TravelErrorModal = ({ open, message, title, onClose }) => {
   );
 };
 
+const TRAVEL_FEEDBACK_STYLES = {
+  error: {
+    border: 'border-rose-200',
+    header: 'from-rose-700 to-red-600',
+    label: 'text-rose-700',
+    icon: FaExclamationTriangle,
+    titleKey: 'travel.feedback.errorTitle',
+    actionVariant: 'danger',
+  },
+  success: {
+    border: 'border-emerald-200',
+    header: 'from-emerald-700 to-green-600',
+    label: 'text-emerald-700',
+    icon: FaCheck,
+    titleKey: 'travel.feedback.successTitle',
+    actionVariant: 'success',
+  },
+  warning: {
+    border: 'border-amber-200',
+    header: 'from-amber-600 to-orange-600',
+    label: 'text-amber-700',
+    icon: FaExclamationTriangle,
+    titleKey: 'travel.feedback.warningTitle',
+    actionVariant: 'primary',
+  },
+  confirmation: {
+    border: 'border-cyan-200',
+    header: 'from-slate-950 to-cyan-800',
+    label: 'text-cyan-700',
+    icon: FaExclamationTriangle,
+    titleKey: 'travel.feedback.confirmTitle',
+    actionVariant: 'primary',
+  },
+};
+
+export const TravelFeedbackModal = ({
+  open,
+  variant = 'error',
+  message,
+  title,
+  onClose,
+  onConfirm,
+  confirmLabel,
+  cancelLabel,
+}) => {
+  const style = TRAVEL_FEEDBACK_STYLES[variant] || TRAVEL_FEEDBACK_STYLES.error;
+  const Icon = style.icon;
+  const isConfirmation = variant === 'confirmation';
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="travel-feedback-title"
+      dir={document.documentElement.dir || 'ltr'}
+    >
+      <div className={`w-full max-w-md overflow-hidden rounded-xl border bg-white shadow-2xl ${style.border}`}>
+        <div className={`flex items-center gap-3 bg-gradient-to-r px-4 py-3 text-white ${style.header}`}>
+          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-white/15">
+            <Icon aria-hidden="true" />
+          </span>
+          <h2 id="travel-feedback-title" className="text-lg font-extrabold">
+            {title || t(style.titleKey)}
+          </h2>
+        </div>
+        <div className="p-4 sm:p-5">
+          <p className={`text-xs font-extrabold uppercase tracking-wide ${style.label}`}>
+            {isConfirmation ? t('travel.feedback.confirmPrompt') : t('travel.feedback.reason')}
+          </p>
+          <p className="mt-2 whitespace-pre-wrap break-words text-sm font-semibold leading-6 text-slate-700">
+            {message || t('travel.feedback.defaultError')}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            {isConfirmation && (
+              <TravelActionButton onClick={onClose} variant="secondary">
+                {cancelLabel || t('travel.common.cancel')}
+              </TravelActionButton>
+            )}
+            <TravelActionButton
+              onClick={isConfirmation ? onConfirm : onClose}
+              variant={style.actionVariant}
+            >
+              {isConfirmation
+                ? confirmLabel || t('travel.common.confirm')
+                : t('travel.common.close')}
+            </TravelActionButton>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const TravelModalContext = createContext(null);
+
+export const TravelModalProvider = ({ children }) => {
+  const [modal, setModal] = useState(null);
+  const resolverRef = useRef(null);
+
+  const closeModal = useCallback((confirmed = false) => {
+    const resolver = resolverRef.current;
+    resolverRef.current = null;
+    setModal(null);
+    resolver?.(confirmed);
+  }, []);
+
+  const notify = useCallback((message, options = {}) => {
+    if (resolverRef.current) return;
+    const next = {
+      variant: options.variant || 'error',
+      message: String(message || ''),
+      title: options.title || '',
+    };
+    setModal((current) => {
+      if (
+        current &&
+        current.variant === next.variant &&
+        current.message === next.message &&
+        current.title === next.title
+      ) {
+        return current;
+      }
+      return next;
+    });
+  }, []);
+
+  const confirm = useCallback((message, options = {}) => {
+    if (resolverRef.current) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      resolverRef.current = resolve;
+      setModal({
+        variant: 'confirmation',
+        message: String(message || ''),
+        title: options.title || '',
+        confirmLabel: options.confirmLabel || '',
+        cancelLabel: options.cancelLabel || '',
+      });
+    });
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      confirm,
+      showError: (message, options) => notify(message, { ...options, variant: 'error' }),
+      showSuccess: (message, options) => notify(message, { ...options, variant: 'success' }),
+      showWarning: (message, options) => notify(message, { ...options, variant: 'warning' }),
+    }),
+    [confirm, notify]
+  );
+
+  return (
+    <TravelModalContext.Provider value={value}>
+      {children}
+      <TravelFeedbackModal
+        open={Boolean(modal)}
+        {...modal}
+        onClose={() => closeModal(false)}
+        onConfirm={() => closeModal(true)}
+      />
+    </TravelModalContext.Provider>
+  );
+};
+
+export const useTravelModal = () => {
+  const context = useContext(TravelModalContext);
+  if (!context) throw new Error('useTravelModal must be used inside TravelModalProvider');
+  return context;
+};
+
 export const TravelMasterPageFrame = ({
   titleKey,
   subtitleKey,
@@ -168,24 +357,31 @@ export const TravelMasterPageFrame = ({
   filters = null,
   className = '',
   embedded = false,
+  hideTitle = false,
 }) => (
   <div className={`${embedded ? 'min-w-0' : 'min-h-full min-w-0 overflow-x-hidden bg-gradient-to-br from-slate-50 via-white to-cyan-50/60 p-3 sm:p-4 md:p-5 lg:p-6'} ${className}`}>
     {!embedded && (
       <section className="mb-3 overflow-hidden rounded-lg border border-cyan-100 bg-white shadow-sm">
         <div className="h-0.5 w-full bg-gradient-to-r from-cyan-500 via-blue-500 to-emerald-500" />
-        <div className="flex flex-col gap-2 px-3 py-3 lg:flex-row lg:items-center lg:justify-between md:px-4">
-          <div className="min-w-0">
-            <h1 className="text-lg font-extrabold leading-tight text-slate-950 md:text-xl">
-              {t(titleKey)}
-            </h1>
-            {subtitleKey && (
-              <p className="mt-0.5 text-xs font-semibold text-slate-500 md:text-sm">
-                {t(subtitleKey)}
-              </p>
-            )}
-          </div>
+        <div className={`flex flex-col gap-2 px-3 py-3 md:px-4 lg:flex-row lg:items-center ${hideTitle ? 'lg:justify-end' : 'lg:justify-between'}`}>
+          {!hideTitle && (
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold leading-tight text-slate-950 md:text-xl">
+                {t(titleKey)}
+              </h1>
+              {subtitleKey && (
+                <p className="mt-0.5 text-xs font-semibold text-slate-500 md:text-sm">
+                  {t(subtitleKey)}
+                </p>
+              )}
+            </div>
+          )}
 
-          {actions && <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">{actions}</div>}
+          {actions && (
+            <div className={`flex flex-wrap items-center gap-1.5 sm:gap-2 ${hideTitle ? 'w-full justify-center sm:justify-end' : ''}`}>
+              {actions}
+            </div>
+          )}
         </div>
 
         {filters && (
@@ -269,7 +465,23 @@ export const TravelMasterList = ({
   emptyKey,
   selectedId = '',
   onRowClick = null,
-}) => (
+}) => {
+  const shouldIgnoreRowNavigation = (target) =>
+    Boolean(target?.closest?.('button, a, input, select, textarea, [role="button"]'));
+
+  const openRecord = (event, record) => {
+    if (!onRowClick || shouldIgnoreRowNavigation(event.target)) return;
+    onRowClick(record);
+  };
+
+  const openRecordFromKeyboard = (event, record) => {
+    if (!onRowClick || shouldIgnoreRowNavigation(event.target)) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    onRowClick(record);
+  };
+
+  return (
   <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
     <div className="hidden overflow-auto md:block">
       <table className="min-w-[980px] w-full table-fixed border-collapse text-left text-sm">
@@ -293,7 +505,10 @@ export const TravelMasterList = ({
             return (
               <tr
                 key={key}
-                onClick={() => onRowClick?.(record)}
+                onClick={(event) => openRecord(event, record)}
+                onKeyDown={(event) => openRecordFromKeyboard(event, record)}
+                tabIndex={onRowClick ? 0 : undefined}
+                role={onRowClick ? 'link' : undefined}
                 className={`border-b border-slate-200 transition ${
                   selected ? 'bg-cyan-50' : 'odd:bg-white even:bg-slate-50/40 hover:bg-cyan-50/60'
                 } ${onRowClick ? 'cursor-pointer' : ''}`}
@@ -315,7 +530,16 @@ export const TravelMasterList = ({
 
     <div className="space-y-2 p-3 md:hidden">
       {records.map((record) => (
-        <div key={record[rowKey]}>{renderMobileCard(record)}</div>
+        <div
+          key={record[rowKey]}
+          onClick={(event) => openRecord(event, record)}
+          onKeyDown={(event) => openRecordFromKeyboard(event, record)}
+          tabIndex={onRowClick ? 0 : undefined}
+          role={onRowClick ? 'link' : undefined}
+          className={onRowClick ? 'cursor-pointer transition hover:brightness-[0.98]' : ''}
+        >
+          {renderMobileCard(record)}
+        </div>
       ))}
     </div>
 
@@ -325,7 +549,8 @@ export const TravelMasterList = ({
       </div>
     )}
   </section>
-);
+  );
+};
 
 export const TravelCardLine = ({ labelKey, value }) => (
   <div className="min-w-0">
@@ -419,6 +644,7 @@ export const TravelFormModal = ({
   submitIcon: SubmitIcon = FaSave,
 }) => {
   const [errorOpen, setErrorOpen] = useState(false);
+  const [validationError, setValidationError] = useState('');
 
   useEffect(() => {
     setErrorOpen(Boolean(error));
@@ -429,7 +655,7 @@ export const TravelFormModal = ({
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        if (error) return;
+        if (error || validationError) return;
         onClose();
       }
     };
@@ -437,7 +663,7 @@ export const TravelFormModal = ({
     window.addEventListener('keydown', handleKeyDown);
 
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [error, open, onClose]);
+  }, [error, open, onClose, validationError]);
 
   if (!open) {
     return null;
@@ -463,7 +689,17 @@ export const TravelFormModal = ({
           </button>
         </div>
 
-        <form onSubmit={onSubmit}>
+        <form
+          onSubmit={onSubmit}
+          onInvalid={(event) => {
+            event.preventDefault();
+            setValidationError(event.target.validationMessage || t('travel.feedback.validationFailed'));
+            setErrorOpen(true);
+          }}
+          onChangeCapture={() => {
+            if (validationError) setValidationError('');
+          }}
+        >
           <div className="max-h-[70vh] space-y-4 overflow-y-auto p-4 md:max-h-[68vh]">
             {fields.length > 0 && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -508,7 +744,14 @@ export const TravelFormModal = ({
           </div>
         </form>
       </div>
-      <TravelErrorModal open={errorOpen} message={error} onClose={() => setErrorOpen(false)} />
+      <TravelErrorModal
+        open={errorOpen}
+        message={validationError || error}
+        onClose={() => {
+          setErrorOpen(false);
+          setValidationError('');
+        }}
+      />
     </div>
   );
 };

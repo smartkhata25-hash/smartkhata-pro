@@ -21,6 +21,9 @@ const {
   roundMoney,
 } = require("../services/travel/travelAccountingMetricsService");
 const {
+  convertTravelCustomerToParty: convertTravelCustomerToPartyService,
+} = require("../services/travel/travelPartyConversionService");
+const {
   enrichCustomerLedgerRows,
   getCustomerLedgerCore,
 } = require("../services/customerLedgerCoreService");
@@ -153,6 +156,7 @@ const replaceTravelCustomerOpeningBalanceJournal = async ({
     createdBy: userId,
     sourceType: "travel_adjustment",
     originModule: TRAVEL_CUSTOMER_OPENING_ORIGIN,
+    moduleScope: MODULE_SCOPES.TRAVEL,
     isDeleted: false,
   }).lean();
 
@@ -2064,6 +2068,53 @@ const restoreTravelCustomer = async (req, res) => {
   }
 };
 
+const convertTravelCustomerToParty = async (req, res) => {
+  try {
+    const userId =
+      req.user?.businessOwnerId || req.user?.id || req.user?._id || req.userId;
+    const actorId = req.actorId || req.user?.actorId || req.user?.id || userId;
+    const result = await convertTravelCustomerToPartyService({
+      userId,
+      actorId,
+      customerId: req.params.id,
+    });
+
+    await logActivity({
+      req,
+      action: "convert",
+      module: "travel.customers",
+      moduleScope: MODULE_SCOPES.TRAVEL,
+      entityType: "Customer",
+      entityId: result.source._id,
+      title: `Converted Travel customer ${result.source.name} to Party`,
+      before: {
+        customerId: result.source._id,
+        name: result.source.name,
+        account: result.source.account,
+      },
+      after: {
+        partyId: result.party._id,
+        role: result.party.role,
+        account: result.party.account,
+        balance: result.balance,
+      },
+      metadata: { relinked: result.relinked },
+    });
+
+    return res.status(201).json({
+      message: "Travel customer converted to Party successfully.",
+      party: result.party,
+      balance: result.balance,
+    });
+  } catch (error) {
+    console.error("Travel customer conversion failed:", error.message);
+    return res.status(error.statusCode || 500).json({
+      message: error.message || "Travel customer conversion failed.",
+      code: error.code || "TRAVEL_CUSTOMER_CONVERSION_FAILED",
+    });
+  }
+};
+
 module.exports = {
   getCustomers,
   getTravelCustomers,
@@ -2073,6 +2124,7 @@ module.exports = {
   updateTravelCustomer,
   deleteTravelCustomer,
   restoreTravelCustomer,
+  convertTravelCustomerToParty,
   updateCustomer,
   deleteCustomer,
   restoreCustomer,

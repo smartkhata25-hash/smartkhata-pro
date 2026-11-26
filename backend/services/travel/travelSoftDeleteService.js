@@ -1,6 +1,7 @@
 const JournalEntry = require("../../models/JournalEntry");
 const { recalculateAccountBalances } = require("../../utils/accountHelper");
 const { createReversalEntry } = require("../../utils/journalReversal");
+const { MODULE_SCOPES } = require("../../utils/moduleScope");
 
 const collectJournalAccountIds = (journals = []) => {
   const accountIds = new Set();
@@ -72,6 +73,7 @@ const reverseTravelJournals = async ({
     const reversal = await createReversalEntry(journal, userId, {
       session,
       originModule: journal.originModule || originModule,
+      moduleScope: MODULE_SCOPES.TRAVEL,
       referenceId: journal.referenceId || referenceId,
       invoiceId: journal.invoiceId || null,
       invoiceModel: journal.invoiceModel || null,

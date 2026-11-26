@@ -880,6 +880,23 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
     }),
     ledgerDescription: String(booking.ledgerDescription || "").trim(),
     totals: {
+      serviceSale: formatMoney(
+        safeNumber(booking.serviceSellingTotal) > 0
+          ? booking.serviceSellingTotal
+          : Math.max(
+              safeNumber(booking.sellingTotal) - safeNumber(booking.additionalCharges),
+              0,
+            ),
+        currency,
+      ),
+      additionalCharges:
+        safeNumber(booking.additionalCharges) > 0
+          ? formatMoney(booking.additionalCharges, currency)
+          : null,
+      additionalChargesNotes:
+        safeNumber(booking.additionalCharges) > 0
+          ? String(booking.additionalChargesNotes || "").trim()
+          : "",
       sale: formatMoney(booking.sellingTotal, currency),
       discount:
         safeNumber(booking.discountAmount) > 0
@@ -933,6 +950,17 @@ const buildTravelPaymentReceiptPrint = (payment, printSetting) => {
     },
     payment: {
       amount: formatMoney(payment.amount, currency),
+      principalAmount: formatMoney(payment.principalAmount ?? payment.amount, currency),
+      actualCashAmount: formatMoney(payment.actualCashAmount ?? payment.amount, currency),
+      adjustmentType: humanize(payment.adjustmentType || "none"),
+      adjustmentAmount:
+        safeNumber(payment.adjustmentAmount) > 0
+          ? formatMoney(payment.adjustmentAmount, currency)
+          : null,
+      balanceAdjustmentAmount: formatMoney(
+        payment.balanceAdjustmentAmount ?? payment.principalAmount ?? payment.amount,
+        currency,
+      ),
       method: humanize(payment.paymentMethod),
       account: getAccountLabel(payment.paymentAccount),
       reference: payment.referenceNo || payment.receiptNumber || "",

@@ -19,7 +19,7 @@ import {
   getReminderLeadPreset,
   normalizeReminderSettingsForForm,
 } from '../bookings/travelBookingConfig';
-import { TravelActionButton, TravelErrorModal } from '../master/TravelMasterUI';
+import { TravelActionButton, TravelErrorModal, useTravelModal } from '../master/TravelMasterUI';
 import {
   fetchTravelReminderSettings,
   fetchTravelReminders,
@@ -772,6 +772,7 @@ const DesktopReminderTable = ({
   onEmail,
   onOpenBooking,
   onRead,
+  onShowError,
 }) => (
   <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
     <div className="overflow-x-auto">
@@ -880,9 +881,9 @@ const DesktopReminderTable = ({
                 </StatusPill>
 
                 {reminder.emailError && (
-                  <p className="mt-1 max-w-[170px] text-[9px] font-semibold text-rose-600">
-                    {reminder.emailError}
-                  </p>
+                  <button type="button" className="mt-1 text-[9px] font-black text-rose-600 underline" onClick={() => onShowError(reminder.emailError)}>
+                    {t('travel.feedback.errorTitle')}
+                  </button>
                 )}
               </td>
 
@@ -943,6 +944,7 @@ const MobileReminderCards = ({
   onEmail,
   onOpenBooking,
   onRead,
+  onShowError,
 }) => (
   <div className="space-y-3 md:hidden">
     {reminders.map((reminder) => (
@@ -1010,9 +1012,9 @@ const MobileReminderCards = ({
           </div>
 
           {reminder.emailError && (
-            <p className="rounded-lg border border-rose-100 bg-rose-50 px-2.5 py-2 text-[10px] font-bold text-rose-700">
-              {reminder.emailError}
-            </p>
+            <button type="button" className="text-left text-[10px] font-black text-rose-600 underline" onClick={() => onShowError(reminder.emailError)}>
+              {t('travel.feedback.errorTitle')}
+            </button>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1083,6 +1085,7 @@ const TravelReminderCenter = ({
   summary = EMPTY_SUMMARY,
   onSummaryRefresh = null,
 }) => {
+  const { showError } = useTravelModal();
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState('due');
@@ -1563,6 +1566,7 @@ const TravelReminderCenter = ({
                     onEmail={handleEmail}
                     onOpenBooking={openBooking}
                     onRead={handleRead}
+                    onShowError={showError}
                   />
 
                   <MobileReminderCards
@@ -1572,6 +1576,7 @@ const TravelReminderCenter = ({
                     onEmail={handleEmail}
                     onOpenBooking={openBooking}
                     onRead={handleRead}
+                    onShowError={showError}
                   />
                 </>
               )}

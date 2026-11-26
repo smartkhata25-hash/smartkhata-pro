@@ -2,6 +2,8 @@ const Supplier = require("../models/Supplier");
 const JournalEntry = require("../models/JournalEntry");
 const mongoose = require("mongoose");
 const {
+  getTravelEffectiveJournalFilter,
+  getNonTravelVendorJournalFilter,
   getTravelVendorJournalFilter,
 } = require("../services/travel/travelAccountingMetricsService");
 const {
@@ -10,6 +12,11 @@ const {
 } = require("../utils/businessDate");
 
 const resolveSupplierSourceLabel = (entry) => {
+  if (entry.sourceType === "travel_vendor_payment_adjustment") {
+    return entry.description?.includes("Additional Charges")
+      ? "Travel Additional Vendor Charges"
+      : "Travel Vendor Discount";
+  }
   if (
     entry.sourceType === "pay_bill" &&
     ["travel_invoice", "travel_vendor_payment"].includes(entry.originModule)
@@ -66,7 +73,9 @@ exports.getSupplierLedger = async (req, res) => {
     const fromDate = start || startDate;
     const toDate = end || endDate;
     const travelJournalFilter =
-      moduleScope === "travel" ? getTravelVendorJournalFilter() : {};
+      moduleScope === "travel"
+        ? { ...getTravelVendorJournalFilter(), ...getTravelEffectiveJournalFilter() }
+        : getNonTravelVendorJournalFilter();
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: "Invalid supplier ID" });
@@ -104,7 +113,13 @@ exports.getSupplierLedger = async (req, res) => {
     if (ledgerDateRange) {
       query.date = ledgerDateRange;
     }
-    if (type) query.sourceType = type;
+    if (type) {
+      if (moduleScope === "travel") {
+        query.$and = [...(query.$and || []), { sourceType: type }];
+      } else {
+        query.sourceType = type;
+      }
+    }
 
     const entries = await JournalEntry.find(query)
       .sort({

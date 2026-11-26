@@ -500,6 +500,20 @@ export const restoreTravelVendor = async (id) => {
   return response.data;
 };
 
+export const convertTravelVendorToParty = async (id) => {
+  const response = await axios.post(
+    `${SUPPLIER_API}/travel-vendors/${id}/convert-to-party`,
+    {},
+    getConfig()
+  );
+
+  removeCachedTravelRecord(TRAVEL_CACHE_DOMAINS.VENDORS, id);
+  clearTravelVendorFinancialCaches();
+  clearTravelPartyFinancialCaches();
+
+  return response.data;
+};
+
 export const fetchTravelCustomers = (params = {}, options = {}) =>
   fetchList(
     TRAVEL_CACHE_DOMAINS.TRAVEL_CUSTOMERS,
@@ -552,6 +566,20 @@ export const restoreTravelCustomer = async (id) => {
   }
 
   clearTravelCustomerFinancialCaches();
+
+  return response.data;
+};
+
+export const convertTravelCustomerToParty = async (id) => {
+  const response = await axios.post(
+    `${CUSTOMER_API}/travel-options/${id}/convert-to-party`,
+    {},
+    getConfig()
+  );
+
+  removeCachedTravelRecord(TRAVEL_CACHE_DOMAINS.TRAVEL_CUSTOMERS, id);
+  clearTravelCustomerFinancialCaches();
+  clearTravelPartyFinancialCaches();
 
   return response.data;
 };

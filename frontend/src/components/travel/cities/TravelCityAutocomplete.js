@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FaMapMarkerAlt, FaPlus, FaSearch, FaTimes } from 'react-icons/fa';
 
 import { t } from '../../../i18n/i18n';
+import { useTravelModal } from '../master/TravelMasterUI';
 import { buildCitySuggestions, getNormalizedCityKey, normalizeCityName } from './travelCityUtils';
 
 const TravelCityAutocomplete = ({
@@ -15,11 +16,11 @@ const TravelCityAutocomplete = ({
   placeholderKey = 'travel.placeholders.city',
   inputId,
 }) => {
+  const { showError } = useTravelModal();
   const [query, setQuery] = useState(value || '');
   const [open, setOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState('');
   const createLockRef = useRef(false);
   const options = useMemo(() => buildCitySuggestions(cities, hotels), [cities, hotels]);
   const cleanQuery = normalizeCityName(query);
@@ -50,12 +51,11 @@ const TravelCityAutocomplete = ({
     if (!canAdd || createLockRef.current) return;
     createLockRef.current = true;
     setCreating(true);
-    setCreateError('');
     try {
       const saved = await onCreate(cleanQuery);
       if (saved) selectCity(saved);
     } catch (error) {
-      setCreateError(error?.response?.data?.message || t('travel.cities.createFailed'));
+      showError(error?.response?.data?.message || t('travel.cities.createFailed'));
     } finally {
       createLockRef.current = false;
       setCreating(false);
@@ -131,7 +131,6 @@ const TravelCityAutocomplete = ({
           )}
         </span>
       )}
-      {createError && <span className="mt-1 block text-xs font-semibold text-rose-600">{createError}</span>}
     </div>
   );
 };

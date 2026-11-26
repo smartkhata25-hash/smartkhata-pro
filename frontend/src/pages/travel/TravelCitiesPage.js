@@ -22,6 +22,7 @@ import {
   TravelSearchInput,
   getAddAction,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const emptyCity = { name: '', country: '', isActive: true };
@@ -32,6 +33,7 @@ const statusOptions = [
 ];
 
 const TravelCitiesPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const [cities, setCities] = useState(() => getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.CITIES));
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('active');
@@ -112,7 +114,7 @@ const TravelCitiesPage = () => {
   };
 
   const archive = async (city) => {
-    if (!window.confirm(t('travel.cities.archiveConfirm'))) return;
+    if (!(await confirmTravel(t('travel.cities.archiveConfirm')))) return;
     try {
       await deleteTravelCity(city._id, { reason: 'Travel city archived by user' });
       setCities((current) => current.filter((record) => String(record._id) !== String(city._id)));

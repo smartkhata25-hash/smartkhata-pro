@@ -36,6 +36,7 @@ TravelActionButton,
   TravelMasterPageFrame,
   buildTravelConfirmMessage,
   formatTravelMoney,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const DetailLine = ({ labelKey, value }) => (
@@ -48,6 +49,7 @@ const DetailLine = ({ labelKey, value }) => (
 );
 
 const TravelVendorReturnDetailPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const navigate = useNavigate();
   const { id } = useParams();
   const [record, setRecord] = useState(null);
@@ -105,7 +107,7 @@ const TravelVendorReturnDetailPage = () => {
 
     const label = record.returnNumber || t('travel.common.thisRecord');
 
-    if (!window.confirm(buildTravelConfirmMessage('travel.vendorReturns.deleteConfirm', label))) {
+    if (!(await confirmTravel(buildTravelConfirmMessage('travel.vendorReturns.deleteConfirm', label)))) {
       return;
     }
 

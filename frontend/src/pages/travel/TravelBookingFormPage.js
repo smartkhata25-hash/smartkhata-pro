@@ -66,6 +66,7 @@ import {
   TravelActionButton,
   TravelCompactAutocomplete,
   TravelErrorModal,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 import { TravelBookingReminderControls } from '../../components/travel/reminders/TravelReminderCenter';
 
@@ -737,6 +738,7 @@ const MiniTotal = ({ labelKey, label = '', value, accent = 'text-slate-900', ico
 );
 
 const TravelBookingFormPage = () => {
+  const { confirm: confirmTravel, showWarning } = useTravelModal();
   const navigate = useNavigate();
   const location = useLocation();
   const { id } = useParams();
@@ -2934,8 +2936,8 @@ const TravelBookingFormPage = () => {
     }));
   };
 
-  const handleClearDraft = () => {
-    if (!window.confirm(t('travel.booking.actions.clearDraftConfirm'))) {
+  const handleClearDraft = async () => {
+    if (!(await confirmTravel(t('travel.booking.actions.clearDraftConfirm')))) {
       return;
     }
 
@@ -2954,6 +2956,13 @@ const TravelBookingFormPage = () => {
     const isConfirming = ['confirmed', 'processing', 'completed'].includes(status);
     if (!formState.customerId && !formState.customerPartyId) {
       return 'Customer is required.';
+    }
+
+    if (
+      numberValue(formState.additionalCharges) > 0 &&
+      String(formState.additionalChargesNotes || '').trim().length < 3
+    ) {
+      return t('travel.booking.validation.additionalChargesNotes');
     }
 
     if (!Array.isArray(formState.bookingItems) || formState.bookingItems.length === 0) {
@@ -3356,6 +3365,11 @@ const TravelBookingFormPage = () => {
     }
 
     setDocumentPrompt({ action });
+    if (postedInvoiceEditing) {
+      showWarning(t('travel.booking.feedback.repostWarning'));
+    } else if (!canSaveDocumentVersion) {
+      showWarning(t('travel.booking.feedback.savePermissionWarning'));
+    }
   };
 
   const handleDocumentSaveChoice = (status) => {
@@ -5526,6 +5540,34 @@ const TravelBookingFormPage = () => {
     );
   };
 
+  const renderInvoiceAdditionalChargesFields = (itemIndex) => {
+    if (itemIndex !== 0) return null;
+
+    return (
+      <div className="col-span-full grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <MoneyField
+          labelKey="travel.booking.fields.additionalCharges"
+          value={formState.additionalCharges}
+          currency={baseCurrency}
+          disabled={accountingLocked}
+          onChange={(value) => updateRoot('additionalCharges', value)}
+        />
+
+        <label>
+          <FieldLabel>{t('travel.booking.fields.additionalChargesNotes')}</FieldLabel>
+          <input
+            type="text"
+            value={formState.additionalChargesNotes || ''}
+            disabled={accountingLocked}
+            onChange={(event) => updateRoot('additionalChargesNotes', event.target.value)}
+            placeholder={t('travel.booking.placeholders.additionalChargesNotes')}
+            className={fieldClass}
+          />
+        </label>
+      </div>
+    );
+  };
+
   const renderPaxPricing = (item, itemIndex) => {
     const rows =
       Array.isArray(item.paxPricing) && item.paxPricing.length
@@ -5707,6 +5749,8 @@ const TravelBookingFormPage = () => {
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {renderInvoiceAdditionalChargesFields(itemIndex)}
+
           <label>
             <FieldLabel>{t('travel.fields.currency')}</FieldLabel>
 
@@ -5957,6 +6001,8 @@ const TravelBookingFormPage = () => {
         )}
 
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {renderInvoiceAdditionalChargesFields(itemIndex)}
+
           <label>
             <FieldLabel>{t('travel.fields.currency')}</FieldLabel>
 
@@ -6004,6 +6050,8 @@ const TravelBookingFormPage = () => {
 
     return (
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        {renderInvoiceAdditionalChargesFields(itemIndex)}
+
         <label className="min-w-0">
           <FieldLabel>Quantity</FieldLabel>
 
@@ -6285,17 +6333,6 @@ const TravelBookingFormPage = () => {
                   : 'An official invoice must be saved before it can be printed or downloaded. Choose how you want to save it.'}
               </p>
 
-              {postedInvoiceEditing && (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-bold leading-5 text-amber-800">
-                  Saving this posted invoice requires the existing accounting entries to be safely reposted. Printing the last saved version does not repost accounting.
-                </p>
-              )}
-
-              {!canSaveDocumentVersion && (
-                <p className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">
-                  You do not have permission to save this invoice. You may only use the last saved version.
-                </p>
-              )}
             </div>
             <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 p-4">
               <TravelActionButton
@@ -6638,6 +6675,7 @@ const TravelBookingFormPage = () => {
                       </select>
                     </label>
                   </div>
+
                 </div>
 
                 {/* VENDOR PAYMENT */}
@@ -6780,6 +6818,21 @@ const TravelBookingFormPage = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2">
+                <MiniTotal
+                  label="Original Service Amount"
+                  value={formatMoney(totals.serviceSelling, baseCurrency)}
+                  icon={FaFileInvoiceDollar}
+                />
+
+                {totals.additionalCharges > 0 && (
+                  <MiniTotal
+                    label="Additional Charges"
+                    value={formatMoney(totals.additionalCharges, baseCurrency)}
+                    accent="text-violet-700"
+                    icon={FaPlus}
+                  />
+                )}
+
                 <MiniTotal
                   label="Invoice Total"
                   value={formatMoney(totals.invoiceTotal, baseCurrency)}

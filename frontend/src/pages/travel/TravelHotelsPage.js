@@ -33,6 +33,7 @@ TravelActionButton,
   getAddAction,
   getQuickAddAction,
   normalizeSearch,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 import TravelHotelList from '../../components/travel/hotels/TravelHotelList';
@@ -99,6 +100,7 @@ const upsertRecord = (records, record) => {
 };
 
 const TravelHotelsPage = () => {
+  const { confirm: confirmTravel } = useTravelModal();
   const [hotels, setHotels] = useState(() => getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.HOTELS));
   const [cities, setCities] = useState(() => getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.CITIES));
 
@@ -480,7 +482,7 @@ setPageError(t('travel.alerts.permissionDenied'));
   };
 
   const toggleHotelStatus = async (hotel) => {
-    if (!window.confirm(t('travel.confirm.toggleStatus'))) {
+    if (!(await confirmTravel(t('travel.confirm.toggleStatus')))) {
       return;
     }
 
@@ -501,7 +503,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       return;
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmTravel(
       buildTravelConfirmMessage('travel.hotels.deleteConfirm', hotel?.name)
     );
 

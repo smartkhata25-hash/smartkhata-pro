@@ -30,6 +30,7 @@ import {
   TravelActionButton,
   TravelErrorModal,
   TravelMasterPageFrame,
+  useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
 
 const panelClass =
@@ -374,11 +375,11 @@ const FridayTransferOptions = ({ result, onSelect }) => {
 };
 
 const TravelTripPlannerPage = () => {
+  const { showWarning } = useTravelModal();
   const navigate = useNavigate();
 
   const [values, setValues] = useState(() => initialPlannerState());
   const [result, setResult] = useState(null);
-  const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [printBranding, setPrintBranding] = useState(null);
 
@@ -427,7 +428,6 @@ const TravelTripPlannerPage = () => {
 
   const invalidateGeneratedPlan = () => {
     setResult(null);
-    setMessage('');
     setErrorMessage('');
   };
 
@@ -481,9 +481,9 @@ const TravelTripPlannerPage = () => {
     setResult(generated);
 
     setErrorMessage('');
-    setMessage(
-      hasUnresolvedFridayConflict ? t('travel.tripPlanner.fridayTransferDetected') : ''
-    );
+    if (hasUnresolvedFridayConflict) {
+      showWarning(t('travel.tripPlanner.fridayTransferDetected'));
+    }
   };
 
   const handleGenerate = (event) => {
@@ -553,7 +553,6 @@ const TravelTripPlannerPage = () => {
   const handleReset = () => {
     setValues(initialPlannerState());
     setResult(null);
-    setMessage('');
     setErrorMessage('');
   };
 
@@ -593,7 +592,7 @@ const TravelTripPlannerPage = () => {
     }
 
     if (hasUnresolvedFridayTransfer) {
-      setMessage(t('travel.tripPlanner.fridayTransferDetected'));
+      showWarning(t('travel.tripPlanner.fridayTransferDetected'));
       return;
     }
 
@@ -895,11 +894,6 @@ const TravelTripPlannerPage = () => {
               </div>
             </form>
 
-            {message && (
-              <div className="border-t border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 px-4 py-3 text-sm font-bold text-amber-800">
-                {message}
-              </div>
-            )}
           </section>
 
           <section className="space-y-4">

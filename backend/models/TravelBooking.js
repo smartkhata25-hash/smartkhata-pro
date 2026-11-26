@@ -1264,6 +1264,16 @@ const travelBookingSchema = new mongoose.Schema(
 
     sellingTotal: amountField,
 
+    serviceSellingTotal: amountField,
+
+    additionalCharges: amountField,
+
+    additionalChargesNotes: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     costTotal: amountField,
 
     discountAmount: amountField,

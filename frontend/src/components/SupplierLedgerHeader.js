@@ -2,6 +2,7 @@ import React from 'react';
 import { formatMoneyDisplay } from '../utils/money';
 import { t, getCurrentLanguage } from '../i18n/i18n';
 import { FaWhatsapp } from 'react-icons/fa';
+import useTravelScopedFeedback from '../hooks/useTravelScopedFeedback';
 
 const SupplierLedgerHeader = ({
   suppliers,
@@ -34,7 +35,9 @@ const SupplierLedgerHeader = ({
   showSuggestions,
   setShowSuggestions,
   onShareClick,
+  moduleScope = '',
 }) => {
+  const showLedgerError = useTravelScopedFeedback(moduleScope);
   const [pdfLoading, setPdfLoading] = React.useState(false);
   return (
     <>
@@ -163,7 +166,7 @@ const SupplierLedgerHeader = ({
                     newWindow.print();
                   };
                 } catch (error) {
-                  alert(t('alerts.printFailed'));
+                  showLedgerError(t('alerts.printFailed'));
                 }
               }}
             >
@@ -223,7 +226,7 @@ const SupplierLedgerHeader = ({
 
                   window.URL.revokeObjectURL(url);
                 } catch (error) {
-                  alert(t('alerts.pdfFailed'));
+                  showLedgerError(t('alerts.pdfFailed'));
                 } finally {
                   setPdfLoading(false);
                 }
@@ -403,7 +406,7 @@ const SupplierLedgerHeader = ({
                     newWindow.print();
                   };
                 } catch (error) {
-                  alert(t('alerts.printFailed'));
+                  showLedgerError(t('alerts.printFailed'));
                 }
               }}
             >
@@ -460,7 +463,7 @@ const SupplierLedgerHeader = ({
 
                   window.URL.revokeObjectURL(url);
                 } catch (error) {
-                  alert(t('alerts.pdfFailed'));
+                  showLedgerError(t('alerts.pdfFailed'));
                 } finally {
                   setPdfLoading(false);
                 }

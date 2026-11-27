@@ -3,7 +3,6 @@ import {
 useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
 import {
-  FaBookOpen,
   FaEye,
   FaFileAlt,
   FaFilePdf,
@@ -17,6 +16,7 @@ import {
 import { t } from '../../i18n/i18n';
 import {
   deleteTravelReceivePayment,
+  deleteTravelInvoicePayment,
   deleteTravelVendorPayment,
   fetchTravelCustomers,
   fetchTravelParties,
@@ -48,6 +48,7 @@ TravelCardLine,
   TravelMasterToolbar,
   TravelSearchInput,
   buildTravelConfirmMessage,
+  formatTravelPaymentAccount,
   formatTravelMoney,
   useTravelModal,
 } from '../../components/travel/master/TravelMasterUI';
@@ -57,6 +58,7 @@ const PAGE_SIZE = 50;
 
 const TRAVEL_RECEIVE_PAYMENT_ORIGIN = 'travel_receive_payment';
 const TRAVEL_VENDOR_PAYMENT_ORIGIN = 'travel_vendor_payment';
+const TRAVEL_INVOICE_ORIGIN = 'travel_invoice';
 
 const FILTER_DEFAULTS = Object.freeze({
   search: '',
@@ -102,9 +104,6 @@ const getRecordId = (record) => (typeof record === 'object' ? record?._id : reco
 
 const isTravelPartyRecord = (party) =>
   party?.counterpartyType === 'party' || party?.entityType === 'party' || Boolean(party?.role);
-
-const getAccountLabel = (account) =>
-  [account?.name, account?.code].filter(Boolean).join(' - ') || '-';
 
 const getPaymentMethodLabel = (method) =>
   method ? t(`travel.payments.paymentTypes.${method}`) : '-';
@@ -212,7 +211,12 @@ const IconButton = ({
 };
 
 const TravelPaymentHistoryPage = () => {
-  const { confirm: confirmTravel } = useTravelModal();
+  const {
+    confirm: confirmTravel,
+    showError,
+    showSuccess,
+    showWarning,
+  } = useTravelModal();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -243,6 +247,7 @@ const TravelPaymentHistoryPage = () => {
 
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
   const recordsRequestRef = useRef(0);
+  const deleteRequestRef = useRef(new Set());
   const [searchInput, setSearchInput] = useState(filters.search || '');
 
   useEffect(() => {
@@ -417,7 +422,7 @@ const TravelPaymentHistoryPage = () => {
 
       ...paymentAccounts.map((account) => ({
         value: account._id,
-        label: getAccountLabel(account),
+        label: formatTravelPaymentAccount(account),
       })),
     ],
     [paymentAccounts]
@@ -425,12 +430,6 @@ const TravelPaymentHistoryPage = () => {
 
   const openRow = useCallback(
     (record) => {
-      if (record?.invoiceId) {
-        navigate(`/travel/bookings/${record.invoiceId}`);
-
-        return;
-      }
-
       const party = isVendorMode ? record?.vendor : record?.customer;
 
       if (!party?._id) {
@@ -450,11 +449,33 @@ const TravelPaymentHistoryPage = () => {
     [isVendorMode, location.pathname, location.search, navigate]
   );
 
+  const openInvoice = useCallback(
+    (record, event = null) => {
+      event?.stopPropagation?.();
+      if (!record?.invoiceId) return;
+
+      navigate(`/travel/bookings/${record.invoiceId}`, {
+        state: buildTravelRouteState(`${location.pathname}${location.search}`),
+      });
+    },
+    [location.pathname, location.search, navigate]
+  );
+
   const canDeleteRecord = useCallback(
     (record) => {
-      if (!canDeletePayment || !record?.sourceRecordId) {
+      if (!record?.sourceRecordId) {
         return false;
       }
+
+      if (record.originModule === TRAVEL_INVOICE_ORIGIN) {
+        return Boolean(
+          hasPermission('travel.bookings.edit') &&
+            record.journalEntryId &&
+            (record.invoiceId || record.sourceRecordId)
+        );
+      }
+
+      if (!canDeletePayment) return false;
 
       return isVendorMode
         ? record.originModule === TRAVEL_VENDOR_PAYMENT_ORIGIN
@@ -586,7 +607,11 @@ setPageError(t('pdf.shareFailed'));
         return;
       }
 
-      const label = record.referenceNo || record.paymentNumber || t('travel.common.thisRecord');
+      const label = [
+        record.referenceNo || record.paymentNumber || t('travel.common.thisRecord'),
+        formatTravelMoney(record.amount),
+        formatTravelPaymentAccount(record.paymentAccount),
+      ].join(' · ');
 
       const confirmKey = isVendorMode
         ? 'travel.payments.vendorHistory.deleteConfirm'
@@ -596,32 +621,61 @@ setPageError(t('pdf.shareFailed'));
         return;
       }
 
+      const deletionKey = String(record.journalEntryId || record._id || '');
+      if (!deletionKey || deleteRequestRef.current.has(deletionKey)) return;
+
+      deleteRequestRef.current.add(deletionKey);
+      setDeletingId(deletionKey);
+
       try {
-        setDeletingId(record._id);
+        if (record.originModule === TRAVEL_INVOICE_ORIGIN) {
+          await deleteTravelInvoicePayment(
+            record.invoiceId || record.sourceRecordId,
+            record.journalEntryId
+          );
+        } else {
+          const deleteFn = isVendorMode ? deleteTravelVendorPayment : deleteTravelReceivePayment;
 
-        const deleteFn = isVendorMode ? deleteTravelVendorPayment : deleteTravelReceivePayment;
-
-        await deleteFn(record.sourceRecordId, {
-          reason: isVendorMode
-            ? 'Travel vendor payment reversed and archived by user'
-            : 'Travel receive payment reversed and archived by user',
-        });
+          await deleteFn(record.sourceRecordId, {
+            reason: isVendorMode
+              ? 'Travel vendor payment reversed and archived by user'
+              : 'Travel receive payment reversed and archived by user',
+          });
+        }
 
         await loadRecords();
+        showSuccess(
+          t(
+            isVendorMode
+              ? 'travel.payments.vendorHistory.deleteSuccess'
+              : 'travel.payments.receivedHistory.deleteSuccess'
+          )
+        );
       } catch (error) {
         console.error('Travel payment delete failed:', error);
 
-setPageError(
+        const message =
           error?.response?.data?.message ||
-            (isVendorMode
-              ? t('travel.payments.vendorHistory.deleteFailed')
-              : t('travel.payments.receivedHistory.deleteFailed'))
-        );
+          (isVendorMode
+            ? t('travel.payments.vendorHistory.deleteFailed')
+            : t('travel.payments.receivedHistory.deleteFailed'));
+
+        if (error?.response?.status === 409) showWarning(message);
+        else showError(message);
       } finally {
+        deleteRequestRef.current.delete(String(record.journalEntryId || record._id || ''));
         setDeletingId('');
       }
     },
-    [canDeleteRecord, confirmTravel, isVendorMode, loadRecords]
+    [
+      canDeleteRecord,
+      confirmTravel,
+      isVendorMode,
+      loadRecords,
+      showError,
+      showSuccess,
+      showWarning,
+    ]
   );
 
   const contextualReferenceColumn = useMemo(
@@ -662,20 +716,13 @@ setPageError(
       },
 
       {
-        key: 'time',
-        labelKey: 'travel.fields.time',
-        className: 'w-[6%]',
-        render: (record) => record.time || '-',
-      },
-
-      {
         key: 'referenceNo',
 
         labelKey: isVendorMode
           ? 'travel.payments.fields.paymentNumber'
           : 'travel.payments.fields.receiptNumber',
 
-        className: 'w-[12%]',
+        className: 'w-[11%]',
 
         render: (record) => (
           <button
@@ -734,11 +781,14 @@ setPageError(
 
         labelKey: 'travel.fields.paymentAccount',
 
-        className: 'w-[12%]',
+        className: 'w-[14%]',
 
         render: (record) => (
-          <span className="font-semibold text-slate-700">
-            {getAccountLabel(record.paymentAccount)}
+          <span
+            className="block min-w-0 truncate font-semibold text-slate-700"
+            title={formatTravelPaymentAccount(record.paymentAccount)}
+          >
+            {formatTravelPaymentAccount(record.paymentAccount)}
           </span>
         ),
       },
@@ -760,7 +810,7 @@ setPageError(
       {
         key: 'adjustment',
         labelKey: 'travel.payments.adjustmentType',
-        className: 'w-[10%]',
+        className: 'w-[8%]',
         render: (record) =>
           Number(record.adjustmentAmount || 0) > 0 ? (
             <div className="text-xs font-bold text-violet-700">
@@ -777,7 +827,7 @@ setPageError(
 
         labelKey: 'travel.fields.actions',
 
-        className: 'w-[21%]',
+        className: 'w-[19%]',
         cellClassName: '!px-1 !py-2',
 
         render: (record) => (
@@ -819,23 +869,22 @@ setPageError(
               </>
             )}
 
-            <IconButton
-              icon={record.invoiceId ? FaEye : FaBookOpen}
-              variant={record.invoiceId ? 'blue' : 'emerald'}
-              title={record.invoiceId ? t('travel.common.view') : t('travel.common.viewLedger')}
-              compact
-              onClick={(event) => {
-                event.stopPropagation();
-                openRow(record);
-              }}
-            />
+            {record.invoiceId && (
+              <IconButton
+                icon={FaEye}
+                variant="blue"
+                title={t('travel.common.view')}
+                compact
+                onClick={(event) => openInvoice(record, event)}
+              />
+            )}
 
             {canDeleteRecord(record) && (
               <IconButton
                 icon={FaTrash}
                 variant="red"
                 title={t('travel.common.delete')}
-                disabled={deletingId === record._id}
+                disabled={deletingId === String(record.journalEntryId || record._id)}
                 compact
                 onClick={(event) => handleDeletePayment(record, event)}
               />
@@ -854,6 +903,7 @@ setPageError(
       handleOpenPaymentPrint,
       handleSharePaymentPdf,
       isVendorMode,
+      openInvoice,
       openRow,
       sharingId,
     ]
@@ -897,8 +947,6 @@ setPageError(
             <div className="mt-3 grid grid-cols-2 gap-3">
               <TravelCardLine labelKey="travel.fields.date" value={getDisplayDate(record.date)} />
 
-              <TravelCardLine labelKey="travel.fields.time" value={record.time || '-'} />
-
               <TravelCardLine
                 labelKey="travel.fields.paymentType"
                 value={getPaymentMethodLabel(record.paymentMethod)}
@@ -906,7 +954,7 @@ setPageError(
 
               <TravelCardLine
                 labelKey="travel.fields.paymentAccount"
-                value={getAccountLabel(record.paymentAccount)}
+                value={formatTravelPaymentAccount(record.paymentAccount)}
               />
 
               {Number(record.adjustmentAmount || 0) > 0 && (
@@ -977,23 +1025,22 @@ setPageError(
                 </>
               )}
 
-              <IconButton
-                icon={record.invoiceId ? FaEye : FaBookOpen}
-                variant={record.invoiceId ? 'blue' : 'emerald'}
-                title={record.invoiceId ? t('travel.common.view') : t('travel.common.viewLedger')}
-                compact
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openRow(record);
-                }}
-              />
+              {record.invoiceId && (
+                <IconButton
+                  icon={FaEye}
+                  variant="blue"
+                  title={t('travel.common.view')}
+                  compact
+                  onClick={(event) => openInvoice(record, event)}
+                />
+              )}
 
               {canDeleteRecord(record) && (
                 <IconButton
                   icon={FaTrash}
                   variant="red"
                   title={t('travel.common.delete')}
-                  disabled={deletingId === record._id}
+                  disabled={deletingId === String(record.journalEntryId || record._id)}
                   compact
                   onClick={(event) => handleDeletePayment(record, event)}
                 />
@@ -1012,7 +1059,7 @@ setPageError(
       handleOpenPaymentPrint,
       handleSharePaymentPdf,
       isVendorMode,
-      openRow,
+      openInvoice,
       sharingId,
     ]
   );

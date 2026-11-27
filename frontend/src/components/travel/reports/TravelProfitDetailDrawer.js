@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { formatMoneyDisplay } from '../../../utils/money';
+import { formatTravelCurrencyAmount } from '../../../utils/travelDisplay';
 import {
   FaChartLine,
   FaFileInvoiceDollar,
@@ -16,7 +16,7 @@ const getSafeNumber = (value) => {
 };
 
 const formatMoney = (value) =>
-  `Rs. ${formatMoneyDisplay(value)}`;
+  formatTravelCurrencyAmount(value);
 
 const formatPercent = (value) =>
   `${getSafeNumber(value).toLocaleString('en-GB', {

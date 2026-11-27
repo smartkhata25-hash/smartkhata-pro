@@ -428,7 +428,7 @@ exports.getTravelReceivePayments = async (req, res) => {
     const [journals, total] = await Promise.all([
       JournalEntry.find(query)
         .select(
-          "date time description billNo originModule referenceId customerId partyId lines createdAt",
+          "date time description billNo originModule referenceId paymentComponentId customerId partyId lines createdAt",
         )
         .populate("customerId", "name phone email moduleScope")
         .populate("partyId", "name phone email role moduleScope")
@@ -476,11 +476,12 @@ exports.getTravelReceivePayments = async (req, res) => {
             isVoided: { $ne: true },
           })
             .select(
-              "bookingNumber invoiceNumber customerType customerId customerPartyId accountId paymentType notes",
+              "bookingNumber invoiceNumber customerType customerId customerPartyId accountId paymentType customerPayments notes",
             )
             .populate("customerId", "name phone email moduleScope")
             .populate("customerPartyId", "name phone email role moduleScope")
             .populate("accountId", "name code category type")
+            .populate("customerPayments.accountId", "name code category type")
             .lean()
         : [],
     ]);
@@ -495,6 +496,13 @@ exports.getTravelReceivePayments = async (req, res) => {
         const payment = paymentMap.get(String(journal.referenceId || ""));
         const invoice = invoiceMap.get(String(journal.referenceId || ""));
         const paymentLine = buildPaymentAccount(journal, "debit");
+        const paymentComponent = invoice && journal.paymentComponentId
+          ? invoice.customerPayments?.find(
+              (component) =>
+                String(component?.componentId || "") === String(journal.paymentComponentId) &&
+                String(component?.journalEntryId || "") === String(journal._id),
+            ) || null
+          : null;
         const customer =
           payment?.partyId ||
           payment?.customer ||
@@ -504,11 +512,12 @@ exports.getTravelReceivePayments = async (req, res) => {
           invoice?.customerId ||
           null;
         const paymentAccount =
-          payment?.account || invoice?.accountId || paymentLine.account;
+          payment?.account || paymentComponent?.accountId || invoice?.accountId || paymentLine.account;
 
         return {
           _id: journal._id,
           journalEntryId: journal._id,
+          paymentComponentId: journal.paymentComponentId || null,
           sourceRecordId:
             payment?._id || invoice?._id || journal.referenceId || null,
           originModule: journal.originModule,
@@ -521,6 +530,7 @@ exports.getTravelReceivePayments = async (req, res) => {
           invoiceNo: invoice?.invoiceNumber || invoice?.bookingNumber || "",
           paymentMethod:
             normalizeHistoryPaymentType(payment?.paymentType) ||
+            normalizeHistoryPaymentType(paymentComponent?.paymentType) ||
             paymentLine.paymentType ||
             "",
           paymentAccount,
@@ -616,7 +626,7 @@ exports.getTravelVendorPayments = async (req, res) => {
     const [journals, total] = await Promise.all([
       JournalEntry.find(query)
         .select(
-          "date time description billNo originModule referenceId supplierId partyId lines createdAt",
+          "date time description billNo originModule referenceId paymentComponentId supplierId partyId lines createdAt",
         )
         .populate("supplierId", "name phone email travelVendorType moduleScope")
         .populate("partyId", "name phone email role moduleScope")
@@ -670,9 +680,10 @@ exports.getTravelVendorPayments = async (req, res) => {
             isVoided: { $ne: true },
           })
             .select(
-              "bookingNumber invoiceNumber vendorPaymentAccountId vendorPaymentType",
+              "bookingNumber invoiceNumber vendorPaymentAccountId vendorPaymentType vendorPayments",
             )
             .populate("vendorPaymentAccountId", "name code category type")
+            .populate("vendorPayments.accountId", "name code category type")
             .lean()
         : [],
     ]);
@@ -687,11 +698,19 @@ exports.getTravelVendorPayments = async (req, res) => {
         const bill = billMap.get(String(journal.referenceId || ""));
         const invoice = invoiceMap.get(String(journal.referenceId || ""));
         const paymentLine = buildPaymentAccount(journal, "credit");
+        const paymentComponent = invoice && journal.paymentComponentId
+          ? invoice.vendorPayments?.find(
+              (component) =>
+                String(component?.componentId || "") === String(journal.paymentComponentId) &&
+                String(component?.journalEntryId || "") === String(journal._id),
+            ) || null
+          : null;
         const vendor = bill?.partyId || bill?.supplier || journal.partyId || journal.supplierId || null;
 
         return {
           _id: journal._id,
           journalEntryId: journal._id,
+          paymentComponentId: journal.paymentComponentId || null,
           sourceRecordId: bill?._id || journal.referenceId || null,
           originModule: journal.originModule,
           date: bill?.date || journal.date,
@@ -699,13 +718,16 @@ exports.getTravelVendorPayments = async (req, res) => {
           paymentNumber: bill?.billNo || journal.billNo || "",
           referenceNo: bill?.billNo || journal.billNo || "",
           vendor,
+          invoiceId: invoice?._id || null,
           invoiceNo: invoice?.invoiceNumber || invoice?.bookingNumber || "",
           paymentMethod:
             normalizeHistoryPaymentType(bill?.paymentType) ||
+            normalizeHistoryPaymentType(paymentComponent?.paymentType) ||
             paymentLine.paymentType ||
             "",
           paymentAccount:
             bill?.account ||
+            paymentComponent?.accountId ||
             invoice?.vendorPaymentAccountId ||
             paymentLine.account,
           amount: roundMoney(

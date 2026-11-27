@@ -60,7 +60,7 @@ import {
   openBackendPrintWindow,
 } from '../../utils/backendPrintDocument';
 import { generateWhatsAppLink } from '../../utils/whatsapp';
-import { formatMoneyDisplay } from '../../utils/money';
+import { formatTravelCurrencyAmount } from '../../utils/travelDisplay';
 
 import {
   TravelActionButton,
@@ -174,7 +174,7 @@ const getItemTravelers = (booking, item) =>
 const renderRoute = (from, to) => [from, to].filter(Boolean).join(' → ') || '-';
 
 const formatPlainMoney = (amount, currency = 'PKR') =>
-  `${currency || 'PKR'} ${formatMoneyDisplay(amount)}`;
+  formatTravelCurrencyAmount(amount, currency || 'PKR');
 
 const getPaxLabel = (paxType) => {
   if (paxType === 'child') {

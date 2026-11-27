@@ -1,5 +1,5 @@
 import { DEFAULT_TRAVEL_CURRENCY, getTravelCurrencyOptions } from '../../../config/travelConfig';
-import { formatMoneyDisplay } from '../../../utils/money';
+import { formatTravelCurrencyAmount } from '../../../utils/travelDisplay';
 
 import {
   formatBusinessDateForDisplay,
@@ -1260,7 +1260,7 @@ export const formatDateTime = (value) => {
 };
 
 export const formatBookingMoney = (amount, currency = DEFAULT_TRAVEL_CURRENCY) =>
-  `${currency || DEFAULT_TRAVEL_CURRENCY} ${formatMoneyDisplay(amount)}`;
+  formatTravelCurrencyAmount(amount, currency || DEFAULT_TRAVEL_CURRENCY);
 
 export const getCustomerName = (customer) =>
   typeof customer === 'object' ? customer?.name || '-' : '-';

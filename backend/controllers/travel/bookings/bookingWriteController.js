@@ -43,6 +43,9 @@ const {
   cancelBookingReminders,
   syncTravelBookingReminder,
 } = require("../../../services/travel/travelReminderService");
+const {
+  removeTravelBookingPaymentComponent,
+} = require("../../../services/travel/travelPaymentComponentService");
 
 const runReminderTask = async (task, label) => {
   try {
@@ -521,68 +524,7 @@ exports.removeTravelBookingPayment = async (req, res) => {
       }
 
       before = booking.toObject();
-      if (journal.sourceType === "receive_payment") {
-        if (Array.isArray(booking.customerPayments)) {
-          const componentId = String(journal.paymentComponentId || "");
-          const index = booking.customerPayments.findIndex(
-            (payment) =>
-              componentId &&
-              String(payment.componentId || "") === componentId &&
-              String(payment.journalEntryId || "") === String(journal._id),
-          );
-          if (index < 0) {
-            throw Object.assign(
-              new Error("Exact customer payment component cannot be resolved safely"),
-              { statusCode: 409 },
-            );
-          }
-          booking.customerPayments.splice(index, 1);
-          booking.receivedAmount = booking.customerPayments.reduce(
-            (sum, payment) => sum + Number(payment.receivedAmount || 0),
-            0,
-          );
-        } else {
-          if (String(booking.paymentJournalEntryId || "") !== String(journal._id)) {
-            throw Object.assign(new Error("Customer payment identity does not match this invoice"), {
-              statusCode: 409,
-            });
-          }
-          booking.receivedAmount = 0;
-          booking.paymentType = "credit";
-          booking.accountId = null;
-        }
-        removedType = "customer payment";
-      } else {
-        if (
-          !Array.isArray(booking.vendorPayments) ||
-          !(booking.vendorPaymentJournalEntryIds || []).some(
-            (id) => String(id) === String(journal._id),
-          )
-        ) {
-          throw Object.assign(new Error("Exact vendor payment component cannot be resolved safely"), {
-            statusCode: 409,
-          });
-        }
-
-        const componentId = String(journal.paymentComponentId || "");
-        const index = booking.vendorPayments.findIndex(
-          (payment) =>
-            componentId &&
-            String(payment.componentId || "") === componentId &&
-            String(payment.journalEntryId || "") === String(journal._id),
-        );
-        if (index < 0) {
-          throw Object.assign(new Error("Exact vendor payment component cannot be resolved safely"), {
-            statusCode: 409,
-          });
-        }
-        booking.vendorPayments.splice(index, 1);
-        booking.vendorPaidTotal = booking.vendorPayments.reduce(
-          (sum, payment) => sum + Number(payment.paidAmount || 0),
-          0,
-        );
-        removedType = "vendor payment";
-      }
+      removedType = removeTravelBookingPaymentComponent(booking, journal);
 
       const reversal = await reverseTravelJournals({
         userId,
@@ -839,3 +781,4 @@ exports.archiveTravelBooking = (req, res) =>
 
 exports.voidTravelBooking = (req, res) =>
   archiveOrVoidTravelBooking(req, res, { forceVoid: true });
+

@@ -2,7 +2,7 @@ import React from 'react';
 import { FaCheckCircle, FaSave } from 'react-icons/fa';
 
 import { t } from '../../../../i18n/i18n';
-import { formatMoneyDisplay } from '../../../../utils/money';
+import { formatTravelCurrencyAmount } from '../../../../utils/travelDisplay';
 import { TravelActionButton } from '../../master/TravelMasterUI';
 import { Section } from './BookingFormControls';
 
@@ -32,7 +32,7 @@ const BookingReviewPanel = ({ customer, selectedTravelers, totals, saving, onSub
               {t('travel.booking.fields.estimatedSellingBase')}
             </p>
             <p className="mt-1 text-lg font-black text-emerald-800">
-              {totals.baseCurrency} {formatMoneyDisplay(totals.selling)}
+              {formatTravelCurrencyAmount(totals.selling, totals.baseCurrency)}
             </p>
           </div>
           <div className="rounded-lg border border-rose-200 bg-rose-50 p-3">
@@ -40,7 +40,7 @@ const BookingReviewPanel = ({ customer, selectedTravelers, totals, saving, onSub
               {t('travel.booking.fields.estimatedCostBase')}
             </p>
             <p className="mt-1 text-lg font-black text-rose-800">
-              {totals.baseCurrency} {formatMoneyDisplay(totals.cost)}
+              {formatTravelCurrencyAmount(totals.cost, totals.baseCurrency)}
             </p>
           </div>
           <div className="rounded-lg border border-cyan-200 bg-cyan-50 p-3">
@@ -48,7 +48,7 @@ const BookingReviewPanel = ({ customer, selectedTravelers, totals, saving, onSub
               {t('travel.booking.fields.estimatedProfit')}
             </p>
             <p className="mt-1 text-lg font-black text-cyan-800">
-              {totals.baseCurrency} {formatMoneyDisplay(totals.profit)}
+              {formatTravelCurrencyAmount(totals.profit, totals.baseCurrency)}
             </p>
           </div>
         </div>

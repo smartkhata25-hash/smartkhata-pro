@@ -15,13 +15,13 @@ import { fetchTravelDashboardSummary } from '../../services/travelMasterService'
 import { hasAnyPermission, hasPermission } from '../../utils/permissionHelper';
 import TravelProfitSummaryModal from '../../components/travel/reports/TravelProfitSummaryModal';
 import { TravelErrorModal } from '../../components/travel/master/TravelMasterUI';
-import { formatMoneyDisplay } from '../../utils/money';
+import { formatTravelCurrencyAmount } from '../../utils/travelDisplay';
 
 const formatDashboardValue = (value, format) => {
   const safeValue = Number(value || 0);
 
   if (format === 'currency') {
-    return `${t('currency.rs')} ${formatMoneyDisplay(safeValue)}`;
+    return formatTravelCurrencyAmount(safeValue);
   }
 
   return safeValue.toLocaleString('en-GB');

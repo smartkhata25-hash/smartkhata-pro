@@ -19,9 +19,9 @@ import {
   FaTimes,
 } from 'react-icons/fa';
 
-import { DEFAULT_TRAVEL_CURRENCY } from '../../../config/travelConfig';
 import { t } from '../../../i18n/i18n';
-import { formatMoneyDisplay } from '../../../utils/money';
+import { formatTravelCurrencyAmount } from '../../../utils/travelDisplay';
+export { formatTravelPaymentAccount } from '../../../utils/travelDisplay';
 
 export const useIsCompactTravelView = () => {
   const [isCompact, setIsCompact] = useState(() => window.innerWidth < 768);
@@ -42,11 +42,8 @@ export const normalizeSearch = (value = '') =>
     .trim()
     .toLowerCase();
 
-export const formatTravelMoney = (value, currency = '') => {
-  const prefix = `${String(currency || DEFAULT_TRAVEL_CURRENCY).toUpperCase()} `;
-
-  return `${prefix}${formatMoneyDisplay(value)}`;
-};
+export const formatTravelMoney = (value, currency = '') =>
+  formatTravelCurrencyAmount(value, currency || 'PKR');
 
 export const TravelActionButton = ({
   children,

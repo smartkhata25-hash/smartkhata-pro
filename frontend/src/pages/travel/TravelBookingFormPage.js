@@ -55,7 +55,7 @@ import { fetchTravelReminderSettings } from '../../services/travelReminderServic
 import { t } from '../../i18n/i18n';
 import useFormPersist from '../../hooks/useFormPersist';
 import { hasPermission } from '../../utils/permissionHelper';
-import { formatMoneyDisplay } from '../../utils/money';
+import { formatTravelCurrencyAmount } from '../../utils/travelDisplay';
 import {
   downloadBackendPdf,
   openBackendPrintWindow,
@@ -483,7 +483,7 @@ const clearUmrahHotelPricingBreakdown = (pricing = {}) => {
 };
 
 const formatMoney = (amount, currency = DEFAULT_TRAVEL_CURRENCY) =>
-  `${currency || DEFAULT_TRAVEL_CURRENCY} ${formatMoneyDisplay(amount)}`;
+  formatTravelCurrencyAmount(amount, currency || DEFAULT_TRAVEL_CURRENCY);
 
 const applyServiceDefaults = (item, service) => {
   const defaultCost =

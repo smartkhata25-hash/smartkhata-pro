@@ -14,7 +14,7 @@ import {
 import { t } from '../../../i18n/i18n';
 import { formatDateWithOptionalTime } from '../../../utils/localDateTime';
 import { buildTravelRouteState } from '../../../utils/travelContext';
-import { formatMoneyDisplay } from '../../../utils/money';
+import { formatTravelCurrencyAmount } from '../../../utils/travelDisplay';
 import BalanceBreakdownModal from '../../BalanceBreakdownModal';
 
 import {
@@ -46,7 +46,7 @@ const formatPanelValue = (value, format) => {
   const safeValue = safeNumber(value);
 
   if (format === 'currency') {
-    return `${t('currency.rs')} ${formatMoneyDisplay(safeValue)}`;
+    return formatTravelCurrencyAmount(safeValue);
   }
 
   return safeValue.toLocaleString('en-GB');

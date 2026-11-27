@@ -268,13 +268,13 @@ test("Pax x Rate groups identical authoritative rates and keeps the service amou
   });
 
   assert.deepEqual(built.items[0].paxRateLines, ["3 × SAR 100", "1 × SAR 200"]);
-  assert.equal(built.items[0].amount, "PKR 45,600");
+  assert.equal(built.items[0].amount, "45,600");
 
   const html = renderTravelInvoiceHtml(built);
   assert.match(html, /Pax &times; Rate/);
   assert.ok(html.indexOf("Pax &times; Rate") < html.indexOf(">Amount<"));
   assert.match(html, /3 × SAR 100/);
-  assert.match(html, /PKR 45,600/);
+  assert.match(html, />45,600</);
 });
 
 test("round-trip Air Ticket shows saved flight facts and keeps financial internals out", () => {
@@ -387,10 +387,10 @@ test("multi-city Air Ticket prints ordered sectors and sector rate lines without
   assert.ok(details.indexOf("Sector 1") < details.indexOf("Sector 2"));
   assert.doesNotMatch(details, /STALE|Return Route/);
   assert.deepEqual(built.items[0].paxRateLines, [
-    "Sector 1 Adult: 2 Ã— PKR 150",
-    "Sector 1 Child: 1 Ã— PKR 90",
-    "Sector 2 Adult: 1 Ã— PKR 260",
-    "Sector 2 Infant: 1 Ã— PKR 40",
+    "Sector 1 Adult: 2 Ã— 150",
+    "Sector 1 Child: 1 Ã— 90",
+    "Sector 2 Adult: 1 Ã— 260",
+    "Sector 2 Infant: 1 Ã— 40",
   ]);
   assert.doesNotMatch(JSON.stringify(built), /costPrice|vendorId/);
 });

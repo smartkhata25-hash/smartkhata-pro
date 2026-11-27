@@ -9,7 +9,7 @@ import {
 } from 'react-icons/fa';
 
 import { fetchTravelReportSummary } from '../../../services/travelMasterService';
-import { formatMoneyDisplay } from '../../../utils/money';
+import { formatTravelCurrencyAmount } from '../../../utils/travelDisplay';
 
 import TravelProfitDetailDrawer from './TravelProfitDetailDrawer';
 
@@ -75,8 +75,6 @@ const getSafeNumber = (value) => {
 
   return Number.isFinite(number) ? number : 0;
 };
-
-const formatMoney = formatMoneyDisplay;
 
 const TravelProfitSummaryModal = ({ isOpen, onClose, data = null }) => {
   const requestIdRef = useRef(0);
@@ -388,7 +386,7 @@ const TravelProfitSummaryModal = ({ isOpen, onClose, data = null }) => {
         </span>
 
         <span className={`shrink-0 text-sm font-extrabold ${currentTone.value}`}>
-          Rs. {formatMoney(value)}
+          {formatTravelCurrencyAmount(value, summary.currency)}
         </span>
       </button>
     );

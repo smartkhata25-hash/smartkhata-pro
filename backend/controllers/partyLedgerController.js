@@ -8,6 +8,9 @@ const {
   normalizeModuleScope,
 } = require("../utils/moduleScope");
 const {
+  TRAVEL_PARTY_OPENING_ORIGIN,
+} = require("../services/travel/travelCounterpartyService");
+const {
   TRAVEL_PARTY_BALANCE_ORIGINS,
   getTravelPartyEffectiveJournalFilter,
 } = require("../services/travel/travelAccountingMetricsService");

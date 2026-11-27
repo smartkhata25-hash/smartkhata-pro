@@ -37,7 +37,7 @@ TravelActionButton,
 } from '../../components/travel/master/TravelMasterUI';
 import { hasPermission } from '../../utils/permissionHelper';
 import { buildTravelRouteState } from '../../utils/travelContext';
-import { formatMoneyDisplay } from '../../utils/money';
+import { formatTravelCurrencyAmount } from '../../utils/travelDisplay';
 import {
   getFirstStayDate,
   getLastStayCheckoutDate,
@@ -82,7 +82,7 @@ const numberValue = (value, fallback = 0) => {
 const roundMoney = (value) => Number(Number(value || 0).toFixed(2));
 
 const formatMoney = (amount, currency = 'SAR') =>
-  `${currency} ${formatMoneyDisplay(amount)}`;
+  formatTravelCurrencyAmount(amount, currency);
 
 const upsertRecord = (records, record) => {
   if (!record?._id) return records;

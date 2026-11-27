@@ -44,7 +44,7 @@ const AccountTransactionTable = ({
   };
 
   const formatMoney = formatMoneyDisplay;
-  const displayMoney = (value) => `${isTravelScoped || isWeavingScoped ? 'Rs. ' : ''}${formatMoney(value)}`;
+  const displayMoney = (value) => `${isWeavingScoped ? 'Rs. ' : ''}${formatMoney(value)}`;
   const displayBillNo = (value) => formatDocumentReference(
     isInstallmentsScoped ? formatInstallmentsDisplayRef(value, 'reference') : value,
   );

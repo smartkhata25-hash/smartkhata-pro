@@ -64,8 +64,12 @@ const safeNumber = (value) => {
   return Number.isFinite(amount) ? amount : 0;
 };
 
-const formatMoney = (value, currency = "PKR") =>
-  `${String(currency || "PKR").toUpperCase()} ${formatMoneyValue(value)}`;
+const formatMoney = (value, currency = "PKR") => {
+  const code = String(currency || "PKR").trim().toUpperCase();
+  const amount = formatMoneyValue(value);
+
+  return code === "PKR" ? amount : `${code} ${amount}`;
+};
 
 const humanize = (value = "") =>
   String(value || "")

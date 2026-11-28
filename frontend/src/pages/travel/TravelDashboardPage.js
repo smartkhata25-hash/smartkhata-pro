@@ -178,23 +178,18 @@ const TravelDashboardPage = () => {
   const displayLoading = loading || Boolean(layoutTravelDashboardSummaryLoading);
 
   return (
-    <div className="travel-dashboard-shell min-h-full min-w-0 space-y-4 overflow-x-hidden bg-gradient-to-br from-slate-50 via-white to-cyan-50/60 p-3 sm:p-4 md:p-5 lg:p-6">
+    <div className="travel-dashboard-shell min-h-full min-w-0 space-y-3 overflow-x-hidden bg-gradient-to-br from-slate-50 via-white to-cyan-50/60 px-3 pb-3 pt-0 sm:px-4 sm:pb-4 md:px-5 md:pb-5 lg:px-6 lg:pb-6">
       <header className="overflow-hidden rounded-lg border border-cyan-100 bg-white shadow-sm">
         <div className="h-0.5 w-full bg-gradient-to-r from-cyan-500 via-blue-500 to-indigo-500" />
-        <div className="flex flex-col gap-3 px-3 py-3 md:flex-row md:items-center md:justify-between md:px-4">
+        <div className="flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center md:justify-between md:px-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-600 to-blue-700 text-base text-white shadow-sm shadow-cyan-200 ring-1 ring-cyan-200">
               <FaPlaneDeparture aria-hidden="true" />
             </span>
 
-            <div className="min-w-0">
-              <h1 className="text-xl font-extrabold leading-tight text-slate-950 md:text-2xl">
-                {t('travel.dashboard.title')}
-              </h1>
-              <p className="mt-0.5 text-sm font-semibold text-slate-500">
-                {t('travel.dashboard.compactSubtitle')}
-              </p>
-            </div>
+            <h1 className="min-w-0 text-xl font-extrabold leading-tight text-slate-950 md:text-2xl">
+              {t('travel.dashboard.title')}
+            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -220,13 +215,7 @@ const TravelDashboardPage = () => {
         onClose={() => setPageError('')}
       />
 
-      <section className="space-y-3" aria-label={t('travel.dashboard.sections.operationalSummary')}>
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-extrabold text-slate-900 md:text-lg">
-            {t('travel.dashboard.sections.operationalSummary')}
-          </h2>
-        </div>
-
+      <section aria-label={t('travel.dashboard.sections.operationalSummary')}>
         {renderSummaryCards(
           travelOperationalSummaryCards,
           displaySummary,
@@ -236,13 +225,7 @@ const TravelDashboardPage = () => {
         )}
       </section>
 
-      <section className="space-y-3" aria-label={t('travel.dashboard.sections.financialSummary')}>
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-extrabold text-slate-900 md:text-lg">
-            {t('travel.dashboard.sections.financialSummary')}
-          </h2>
-        </div>
-
+      <section aria-label={t('travel.dashboard.sections.financialSummary')}>
         <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
           {travelFinancialSummaryCards.map((card) => (
             <TravelSummaryCard
@@ -255,13 +238,7 @@ const TravelDashboardPage = () => {
         </div>
       </section>
 
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-extrabold text-slate-900 md:text-lg">
-            {t('travel.dashboard.sections.quickActions')}
-          </h2>
-        </div>
-
+      <section aria-label={t('travel.dashboard.sections.quickActions')}>
         <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 md:grid-cols-3">
           {quickActions.map((action) => (
             <TravelQuickAction key={action.key} action={action} />

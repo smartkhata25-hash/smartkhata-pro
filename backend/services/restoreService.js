@@ -99,6 +99,7 @@ const MODEL_LOADERS = {
   businessassetcategories: () => require("../models/BusinessAssetCategory"),
 
   businessassets: () => require("../models/BusinessAsset"),
+  businessassettransactions: () => require("../models/BusinessAssetTransaction"),
 
   businessliabilities: () => require("../models/BusinessLiability"),
 

@@ -9,6 +9,7 @@ import {
   calculateAssetPurchaseValue,
   calculateAssetCurrentValue,
   formatAssetAmount,
+  fetchBusinessAssetOptions,
 } from '../../services/businessAssetService';
 
 const BusinessAssetForm = ({
@@ -24,6 +25,8 @@ const BusinessAssetForm = ({
   const [formData, setFormData] = useState(getEmptyBusinessAsset());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [options, setOptions] = useState({ accounts: [], counterparties: [] });
 
   const isEditing = Boolean(asset?._id);
 
@@ -45,13 +48,22 @@ const BusinessAssetForm = ({
           : '',
         notes: asset.notes || '',
         status: asset.status || 'active',
+        entryType: asset.entryType || 'existing',
+        paymentMethod: '',
+        paymentAccountId: '',
+        counterpartyType: '',
+        counterpartyId: '',
       });
     } else {
       setFormData(getEmptyBusinessAsset());
     }
 
     setError('');
-  }, [asset, isOpen]);
+    setSuccess('');
+    fetchBusinessAssetOptions({ moduleScope })
+      .then((result) => setOptions(result))
+      .catch((err) => setError(err.message));
+  }, [asset, isOpen, moduleScope]);
 
   const purchaseValue = useMemo(() => calculateAssetPurchaseValue(formData), [formData]);
 
@@ -61,6 +73,9 @@ const BusinessAssetForm = ({
     setFormData((current) => ({
       ...current,
       [field]: value,
+      ...(field === 'purchaseCost' && current.entryType === 'new_purchase'
+        ? { currentValue: value }
+        : {}),
     }));
   };
 
@@ -89,6 +104,18 @@ const BusinessAssetForm = ({
       return t('businessValue.assetCurrentValueInvalid');
     }
 
+    if (formData.entryType === 'new_purchase') {
+      if (!['cash', 'bank', 'credit'].includes(formData.paymentMethod)) {
+        return 'Purchase payment method is required.';
+      }
+      if (formData.paymentMethod === 'credit' && !formData.counterpartyId) {
+        return 'Supplier, vendor or party is required.';
+      }
+      if (formData.paymentMethod !== 'credit' && !formData.paymentAccountId) {
+        return 'Cash or bank account is required.';
+      }
+    }
+
     return '';
   };
 
@@ -113,8 +140,7 @@ const BusinessAssetForm = ({
       if (onSaved) {
         onSaved(result.asset);
       }
-
-      onClose();
+      setSuccess(result.message || (isEditing ? 'Asset updated successfully.' : 'Asset created successfully.'));
     } catch (err) {
       setError(
         err.message ||
@@ -172,13 +198,27 @@ const BusinessAssetForm = ({
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto p-3 sm:p-5">
-            {error && (
-              <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
-                {error}
-              </div>
-            )}
-
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {!isEditing && (
+                <select
+                  value={formData.entryType}
+                  onChange={(event) =>
+                    setFormData((current) => ({
+                      ...current,
+                      entryType: event.target.value,
+                      ...(event.target.value === 'new_purchase'
+                        ? { currentValue: current.purchaseCost }
+                        : {}),
+                    }))
+                  }
+                  disabled={saving}
+                  className={`${inputClass} sm:col-span-2`}
+                  aria-label={t('businessValue.entryType')}
+                >
+                  <option value="existing">{t('businessValue.existingAsset')}</option>
+                  <option value="new_purchase">{t('businessValue.newPurchase')}</option>
+                </select>
+              )}
               <div className="sm:col-span-2">
                 <input
                   list="business-asset-titles"
@@ -233,17 +273,6 @@ const BusinessAssetForm = ({
                 )}
               </div>
 
-              <select
-                value={formData.status}
-                onChange={(event) => handleChange('status', event.target.value)}
-                disabled={saving}
-                className={inputClass}
-              >
-                <option value="active">{t('businessValue.assetStatusActive')}</option>
-                <option value="sold">{t('businessValue.assetStatusSold')}</option>
-                <option value="removed">{t('businessValue.assetStatusRemoved')}</option>
-              </select>
-
               <input
                 type="number"
                 min="0.01"
@@ -254,6 +283,74 @@ const BusinessAssetForm = ({
                 disabled={saving}
                 className={inputClass}
               />
+
+              {!isEditing && formData.entryType === 'new_purchase' && (
+                <>
+                  <select
+                    value={formData.paymentMethod}
+                    onChange={(event) =>
+                      setFormData((current) => ({
+                        ...current,
+                        paymentMethod: event.target.value,
+                        paymentAccountId: '',
+                        counterpartyId: '',
+                        counterpartyType: '',
+                      }))
+                    }
+                    disabled={saving}
+                    className={inputClass}
+                    aria-label={t('businessValue.paymentMethod')}
+                  >
+                    <option value="">{t('businessValue.paymentMethod')}</option>
+                    <option value="cash">{t('businessValue.cashPurchase')}</option>
+                    <option value="bank">{t('businessValue.bankPurchase')}</option>
+                    <option value="credit">{t('businessValue.creditPurchase')}</option>
+                  </select>
+
+                  {formData.paymentMethod && formData.paymentMethod !== 'credit' && (
+                    <select
+                      value={formData.paymentAccountId}
+                      onChange={(event) => handleChange('paymentAccountId', event.target.value)}
+                      disabled={saving}
+                      className={inputClass}
+                      aria-label="Payment Account"
+                    >
+                      <option value="">{t('businessValue.selectAccount')}</option>
+                      {options.accounts
+                        .filter((account) =>
+                          formData.paymentMethod === 'cash'
+                            ? account.category === 'cash'
+                            : ['bank', 'online', 'cheque'].includes(account.category)
+                        )
+                        .map((account) => (
+                          <option key={account._id} value={account._id}>{account.name}</option>
+                        ))}
+                    </select>
+                  )}
+
+                  {formData.paymentMethod === 'credit' && (
+                    <select
+                      value={`${formData.counterpartyType}:${formData.counterpartyId}`}
+                      onChange={(event) => {
+                        const [counterpartyType, counterpartyId] = event.target.value.split(':');
+                        setFormData((current) => ({ ...current, counterpartyType, counterpartyId }));
+                      }}
+                      disabled={saving}
+                      className={inputClass}
+                      aria-label="Supplier Vendor or Party"
+                    >
+                      <option value=":">{t('businessValue.selectCounterparty')}</option>
+                      {options.counterparties
+                        .filter((row) => ['supplier', 'party', 'weaving_party'].includes(row.type))
+                        .map((row) => (
+                          <option key={`${row.type}:${row._id}`} value={`${row.type}:${row._id}`}>
+                            {row.name} ({row.type.replace('_', ' ')})
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </>
+              )}
 
               <input
                 type="date"
@@ -353,6 +450,24 @@ const BusinessAssetForm = ({
           </div>
         </form>
       </div>
+      {error && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 text-center shadow-2xl">
+            <div className="text-3xl text-red-600">!</div>
+            <p className="mt-3 text-sm font-semibold text-gray-700">{error}</p>
+            <button type="button" onClick={() => setError('')} className="mt-4 h-10 rounded-xl bg-red-600 px-6 text-sm font-bold text-white">OK</button>
+          </div>
+        </div>
+      )}
+      {success && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 text-center shadow-2xl">
+            <div className="text-3xl text-emerald-600">✓</div>
+            <p className="mt-3 text-sm font-semibold text-gray-700">{success}</p>
+            <button type="button" onClick={() => { setSuccess(''); onClose(); }} className="mt-4 h-10 rounded-xl bg-emerald-600 px-6 text-sm font-bold text-white">OK</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

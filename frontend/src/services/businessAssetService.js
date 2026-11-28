@@ -66,7 +66,12 @@ const normalizeAssetPayload = (asset = {}) => {
     currentValue: Number(asset.currentValue || 0),
     purchaseDate: asset.purchaseDate || null,
     notes: String(asset.notes || '').trim(),
-    status: asset.status || 'active',
+    entryType: asset.entryType || 'existing',
+    paymentMethod: asset.paymentMethod || '',
+    paymentAccountId: asset.paymentAccountId || '',
+    counterpartyType: asset.counterpartyType || '',
+    counterpartyId: asset.counterpartyId || '',
+    idempotencyKey: asset.idempotencyKey || '',
   };
 };
 
@@ -152,8 +157,14 @@ export const updateBusinessAsset = async (assetId, assetData, options = {}) => {
       throw new Error('Asset ID is required');
     }
 
+    const normalized = normalizeAssetPayload(assetData);
+    if (assetData?.entryType === 'new_purchase') {
+      ['quantity', 'purchaseCost', 'purchaseDate', 'entryType', 'paymentMethod', 'paymentAccountId', 'counterpartyType', 'counterpartyId', 'idempotencyKey'].forEach(
+        (key) => delete normalized[key]
+      );
+    }
     const payload = withBusinessValueModuleScope(
-      normalizeAssetPayload(assetData),
+      normalized,
       options.moduleScope || assetData?.moduleScope
     );
 
@@ -216,6 +227,55 @@ export const restoreBusinessAsset = async (assetId, options = {}) => {
   }
 };
 
+export const fetchBusinessAssetOptions = async ({ moduleScope } = {}) => {
+  try {
+    const response = await axios.get(`${BASE_URL}/api/business-assets/options`, {
+      ...getAuthConfig(),
+      params: getBusinessValueModuleScopeParams(moduleScope),
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(getErrorMessage(error, 'Failed to load asset accounting options'));
+  }
+};
+
+export const sellBusinessAsset = async (assetId, saleData, options = {}) => {
+  try {
+    const response = await axios.post(
+      `${BASE_URL}/api/business-assets/${assetId}/sales`,
+      withBusinessValueModuleScope(saleData, options.moduleScope),
+      getAuthConfig()
+    );
+    return response.data;
+  } catch (error) {
+    throw new Error(getErrorMessage(error, 'Failed to record asset sale'));
+  }
+};
+
+export const fetchBusinessAssetHistory = async (assetId, options = {}) => {
+  try {
+    const response = await axios.get(`${BASE_URL}/api/business-assets/${assetId}/history`, {
+      ...getAuthConfig(),
+      params: getBusinessValueModuleScopeParams(options.moduleScope),
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(getErrorMessage(error, 'Failed to load asset history'));
+  }
+};
+
+export const reverseBusinessAssetSale = async (assetId, transactionId, options = {}) => {
+  try {
+    const response = await axios.delete(
+      `${BASE_URL}/api/business-assets/${assetId}/sales/${transactionId}`,
+      { ...getAuthConfig(), params: getBusinessValueModuleScopeParams(options.moduleScope) }
+    );
+    return response.data;
+  } catch (error) {
+    throw new Error(getErrorMessage(error, 'Failed to reverse asset sale'));
+  }
+};
+
 export const getEmptyBusinessAsset = () => {
   return {
     categoryId: '',
@@ -226,6 +286,12 @@ export const getEmptyBusinessAsset = () => {
     purchaseDate: '',
     notes: '',
     status: 'active',
+    entryType: 'existing',
+    paymentMethod: '',
+    paymentAccountId: '',
+    counterpartyType: '',
+    counterpartyId: '',
+    idempotencyKey: `asset-purchase-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   };
 };
 

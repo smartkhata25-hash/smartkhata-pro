@@ -115,6 +115,8 @@ const journalEntrySchema = new mongoose.Schema(
         "travel_commission",
         "travel_refund",
         "travel_adjustment",
+        "business_asset_purchase",
+        "business_asset_sale",
         "installments_customer_receipt",
         "installments_customer_advance",
         "installments_supplier_payment",

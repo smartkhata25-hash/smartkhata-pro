@@ -21,6 +21,30 @@ const businessAssetSchema = new mongoose.Schema(
       index: true,
     },
 
+    entryType: {
+      type: String,
+      enum: ["existing", "new_purchase"],
+      default: "existing",
+    },
+
+    originalQuantity: {
+      type: Number,
+      min: 0.01,
+      default: null,
+    },
+
+    purchaseTransactionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "BusinessAssetTransaction",
+      default: null,
+    },
+
+    purchaseJournalEntryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "JournalEntry",
+      default: null,
+    },
+
     name: {
       type: String,
       required: true,
@@ -31,8 +55,14 @@ const businessAssetSchema = new mongoose.Schema(
     quantity: {
       type: Number,
       required: true,
-      min: 0.01,
+      min: 0,
       default: 1,
+      validate: {
+        validator(value) {
+          return Number(value) > 0 || (Number(value) === 0 && this.status === "sold");
+        },
+        message: "Quantity must be greater than zero unless the asset is fully sold.",
+      },
     },
 
     purchaseCost: {

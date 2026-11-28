@@ -66,6 +66,7 @@ const TRAVEL_PROFIT_SOURCE_TYPES = [
   "travel_vendor_return",
   "travel_receive_payment_adjustment",
   "travel_vendor_payment_adjustment",
+  "business_asset_sale",
 ];
 const TRAVEL_PROFIT_ACCOUNT_CODES = [
   "TRAVEL_SALES",
@@ -73,6 +74,8 @@ const TRAVEL_PROFIT_ACCOUNT_CODES = [
   "TRAVEL_REFUND",
   "TRAVEL_PENALTY_INCOME",
   "TRAVEL_COST",
+  "TRAVEL_ASSET_DISPOSAL_GAIN",
+  "TRAVEL_ASSET_DISPOSAL_LOSS",
 ];
 
 const SERVICE_LABELS = Object.freeze({
@@ -120,10 +123,16 @@ const calculateTravelProfitMath = ({
   vendorRecoveries = 0,
   vendorReturns = 0,
   travelExpenses = 0,
+  assetDisposalGain = 0,
+  assetDisposalLoss = 0,
 } = {}) => {
   const netRevenue = addMoney(grossSales, customerPenalties, -discounts, -grossRefunds);
   const netTravelCost = subtractMoney(originalTravelCost, vendorRecoveries, vendorReturns);
-  const grossProfit = subtractMoney(netRevenue, netTravelCost);
+  const grossProfit = addMoney(
+    subtractMoney(netRevenue, netTravelCost),
+    assetDisposalGain,
+    -assetDisposalLoss,
+  );
   const netProfit = subtractMoney(grossProfit, travelExpenses);
 
   return {
@@ -139,6 +148,8 @@ const calculateTravelProfitMath = ({
     netTravelCost,
     grossProfit,
     travelExpenses: roundMoney(travelExpenses),
+    assetDisposalGain: roundMoney(assetDisposalGain),
+    assetDisposalLoss: roundMoney(assetDisposalLoss),
     netProfit,
     grossMarginPct: netRevenue ? roundMoney((grossProfit / netRevenue) * 100) : 0,
     netMarginPct: netRevenue ? roundMoney((netProfit / netRevenue) * 100) : 0,
@@ -381,6 +392,8 @@ const getProfitTotals = async ({ objectUserId, dateContext }) => {
   );
   const vendorRecoveries = roundMoney(sourceRow("TRAVEL_COST", "travel_refund").credit);
   const vendorReturns = roundMoney(sourceRow("TRAVEL_COST", "travel_vendor_return").credit);
+  const assetDisposalGain = creditBalance("TRAVEL_ASSET_DISPOSAL_GAIN");
+  const assetDisposalLoss = debitBalance("TRAVEL_ASSET_DISPOSAL_LOSS");
 
   return calculateTravelProfitMath({
     grossSales,
@@ -390,6 +403,8 @@ const getProfitTotals = async ({ objectUserId, dateContext }) => {
     originalTravelCost,
     vendorRecoveries,
     vendorReturns,
+    assetDisposalGain,
+    assetDisposalLoss,
   });
 };
 
@@ -2011,6 +2026,8 @@ const getTravelReportSummary = async ({ userId, query = {} }) => {
       vendorRecoveries: profit.vendorRecoveries,
       vendorReturns: profit.vendorReturns,
       travelExpenses: expenses.total,
+      assetDisposalGain: profit.assetDisposalGain,
+      assetDisposalLoss: profit.assetDisposalLoss,
     }),
     invoiceCount,
     refundCount: refunds.totals.count,
@@ -2044,7 +2061,7 @@ const getTravelReportSummary = async ({ userId, query = {} }) => {
     formulas: {
       netRevenue: "grossSales - discounts - grossRefunds + customerPenalties",
       netTravelCost: "originalTravelCost - vendorRecoveries - vendorReturns",
-      grossProfit: "netRevenue - netTravelCost",
+      grossProfit: "netRevenue - netTravelCost + assetDisposalGain - assetDisposalLoss",
       netProfit: "grossProfit - travelExpenses",
       cashMovement: "cashIn - cashOut",
     },

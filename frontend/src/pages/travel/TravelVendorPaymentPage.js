@@ -15,6 +15,7 @@ import {
 } from '../../services/travelMasterService';
 import { getLocalDateInputValue, getLocalTimeInputValue } from '../../utils/localDateTime';
 import { downloadBackendPdf, openBackendPrintWindow } from '../../utils/backendPrintDocument';
+import { mergeTravelPaymentOptions } from '../../utils/travelPaymentHydration';
 import {
   TravelActionButton,
   TravelCompactAutocomplete,
@@ -208,6 +209,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
 
   const [formError, setFormError] = useState('');
   const loadedPaymentIdRef = useRef('');
+  const [loadedPaymentId, setLoadedPaymentId] = useState('');
 
   const queryVendorId = searchParams.get('vendorId') || '';
   const queryVendorType = searchParams.get('vendorType') === 'party' ? 'party' : 'vendor';
@@ -291,9 +293,9 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
       const safeParties = Array.isArray(partyData) ? partyData : [];
       const safeAccounts = Array.isArray(accountData) ? accountData : [];
 
-      setVendors(safeVendors);
-      setParties(safeParties);
-      setPaymentAccounts(safeAccounts);
+      setVendors((current) => mergeTravelPaymentOptions(safeVendors, current));
+      setParties((current) => mergeTravelPaymentOptions(safeParties, current));
+      setPaymentAccounts((current) => mergeTravelPaymentOptions(safeAccounts, current));
 
       const firstCashAccount = safeAccounts.find(
         (account) => String(account?.category || '').toLowerCase() === 'cash'
@@ -334,12 +336,37 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
 
     let active = true;
     loadedPaymentIdRef.current = paymentId;
+    setLoadedPaymentId('');
     const loadPayment = async () => {
       try {
         setLoading(true);
         setFormError('');
         const payment = await fetchTravelVendorPayment(paymentId);
         if (!active) return;
+        const paymentVendor = payment?.supplier && typeof payment.supplier === 'object'
+          ? payment.supplier
+          : null;
+        const paymentParty = payment?.partyId && typeof payment.partyId === 'object'
+          ? payment.partyId
+          : null;
+        const paymentAccount = payment?.account && typeof payment.account === 'object'
+          ? payment.account
+          : null;
+        if (paymentVendor?._id) {
+          setVendors((current) => current.some((row) => String(row._id) === String(paymentVendor._id))
+            ? current
+            : [paymentVendor, ...current]);
+        }
+        if (paymentParty?._id) {
+          setParties((current) => current.some((row) => String(row._id) === String(paymentParty._id))
+            ? current
+            : [paymentParty, ...current]);
+        }
+        if (paymentAccount?._id) {
+          setPaymentAccounts((current) => current.some((row) => String(row._id) === String(paymentAccount._id))
+            ? current
+            : [paymentAccount, ...current]);
+        }
         const partyId = getRecordId(payment?.partyId);
         const vendorId = getRecordId(payment?.supplier);
         setFormState({
@@ -357,6 +384,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
             : '',
           notes: payment?.notes || payment?.description || '',
         });
+        setLoadedPaymentId(paymentId);
         setSavedReceipt({
           id: getRecordId(payment?.journalEntryId),
           number: payment?.billNo || payment?._id,
@@ -364,6 +392,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
       } catch (error) {
         if (active) {
           loadedPaymentIdRef.current = '';
+          setLoadedPaymentId('');
           setFormError(getTravelErrorMessage(error, t('travel.payments.loadFailed')));
         }
       } finally {
@@ -426,6 +455,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (paymentId && loadedPaymentId !== paymentId) return;
 
     const numericAmount = Number(formState.amount || 0);
     const adjustmentAmount = Number(formState.adjustmentAmount || 0);
@@ -798,7 +828,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
             <TravelActionButton icon={FaTimes} variant="secondary" onClick={() => navigate('/travel/payments/vendors')} disabled={saving}>
               {t('cancel')}
             </TravelActionButton>
-            <TravelActionButton type="submit" icon={FaSave} disabled={saving || loading}>
+            <TravelActionButton type="submit" icon={FaSave} disabled={saving || loading || (paymentId && loadedPaymentId !== paymentId)}>
               {saving ? t('travel.common.saving') : t('travel.payments.vendorAction')}
             </TravelActionButton>
           </div>

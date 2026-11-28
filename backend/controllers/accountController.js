@@ -201,6 +201,17 @@ const assertScopeEnabled = (req, moduleScope) => {
   }
 };
 
+const assertRequestedJournalScope = (req, journalScope) => {
+  const requestedScope = getAccountScope({ ...(req.query || {}), ...(req.body || {}) });
+  const actualScope = normalizeModuleScope(journalScope, MODULE_SCOPES.TRADING);
+  if (requestedScope !== actualScope) {
+    const error = new Error("This transaction belongs to another business module.");
+    error.statusCode = 403;
+    throw error;
+  }
+  return actualScope;
+};
+
 const applyAccountScopeFilter = (query, scope = MODULE_SCOPES.TRADING) => {
   if (scope === "all") {
     return query;
@@ -1386,7 +1397,8 @@ exports.getAccountTransfer = async (req, res) => {
       return res.status(404).json({ message: "Account transfer not found." });
     }
 
-    assertScopeEnabled(req, journal.moduleScope);
+    const journalScope = assertRequestedJournalScope(req, journal.moduleScope);
+    assertScopeEnabled(req, journalScope);
 
     const debitLine = (journal.lines || []).find((l) => l.type === "debit");
     const creditLine = (journal.lines || []).find((l) => l.type === "credit");
@@ -1432,7 +1444,7 @@ exports.updateAccountTransfer = async (req, res) => {
       return res.status(404).json({ message: "Account transfer not found." });
     }
 
-    const moduleScope = journal.moduleScope;
+    const moduleScope = assertRequestedJournalScope(req, journal.moduleScope);
     assertScopeEnabled(req, moduleScope);
 
     const fromAccountId = req.body.fromAccountId;
@@ -1646,7 +1658,8 @@ exports.getAccountAdjustment = async (req, res) => {
       return res.status(404).json({ message: "Adjustment not found." });
     }
 
-    assertScopeEnabled(req, journal.moduleScope);
+    const journalScope = assertRequestedJournalScope(req, journal.moduleScope);
+    assertScopeEnabled(req, journalScope);
 
     let adjustedLine = (journal.lines || []).find(
       (l) =>
@@ -1715,7 +1728,7 @@ exports.updateAccountAdjustment = async (req, res) => {
       return res.status(404).json({ message: "Adjustment not found." });
     }
 
-    const moduleScope = journal.moduleScope;
+    const moduleScope = assertRequestedJournalScope(req, journal.moduleScope);
     assertScopeEnabled(req, moduleScope);
 
     const accountId = req.body.accountId;
@@ -1975,7 +1988,8 @@ exports.getOwnerTransaction = async (req, res) => {
       return res.status(404).json({ message: "Owner transaction not found." });
     }
 
-    assertScopeEnabled(req, journal.moduleScope);
+    const journalScope = assertRequestedJournalScope(req, journal.moduleScope);
+    assertScopeEnabled(req, journalScope);
 
     let paymentLine = (journal.lines || []).find(
       (l) =>
@@ -2029,7 +2043,7 @@ exports.updateOwnerTransaction = async (req, res) => {
       return res.status(404).json({ message: "Owner transaction not found." });
     }
 
-    const moduleScope = journal.moduleScope;
+    const moduleScope = assertRequestedJournalScope(req, journal.moduleScope);
     assertScopeEnabled(req, moduleScope);
 
     const transactionType = String(
@@ -2284,6 +2298,7 @@ exports.getAccountTransactions = async (req, res) => {
           "invoiceId",
           "invoiceModel",
           "referenceId",
+          "paymentComponentId",
           "customerId",
           "supplierId",
           "partyId",
@@ -2308,11 +2323,11 @@ exports.getAccountTransactions = async (req, res) => {
         .map((line, lineIndex) => {
           const debit = line.type === "debit" ? Number(line.amount || 0) : 0;
           const credit = line.type === "credit" ? Number(line.amount || 0) : 0;
-          const clickableReferenceId =
-            entry.referenceId || entry.invoiceId || entry._id || null;
+          const sourceReferenceId = entry.referenceId || entry.invoiceId || null;
 
           return {
             _id: entry._id,
+            journalId: entry._id,
             date: entry.date,
             time: entry.time || "",
             description: entry.description || "",
@@ -2323,9 +2338,10 @@ exports.getAccountTransactions = async (req, res) => {
             referenceType: entry.sourceType || "",
             originModule: entry.originModule || "",
             moduleScope: entry.moduleScope || "",
-            referenceId: clickableReferenceId,
+            referenceId: sourceReferenceId,
             invoiceId: entry.invoiceId || null,
             invoiceModel: entry.invoiceModel || null,
+            paymentComponentId: entry.paymentComponentId || null,
             customerId: entry.customerId || null,
             supplierId: entry.supplierId || null,
             partyId: entry.partyId || null,

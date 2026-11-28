@@ -1,597 +1,95 @@
 const mongoose = require("mongoose");
-
 const BusinessAsset = require("../models/BusinessAsset");
 const BusinessAssetCategory = require("../models/BusinessAssetCategory");
-const {
-  applyBusinessValueScopeFilter,
-  getControllerStatusCode,
-  requireBusinessValueModuleScope,
-} = require("../utils/businessValueModuleScope");
+const BusinessAssetTransaction = require("../models/BusinessAssetTransaction");
+const JournalEntry = require("../models/JournalEntry");
+const { logActivity } = require("../utils/activityLogger");
+const { clearTravelReportCache } = require("../services/travel/travelReportCacheService");
+const { applyBusinessValueScopeFilter, getControllerStatusCode, requireBusinessValueModuleScope, getScopedBusinessValueOrigin } = require("../utils/businessValueModuleScope");
+const { getOrCreateSystemAccount, getPaymentAccount, getCounterpartyAccount, buildPurchaseLines, buildSaleLines, calculateAssetSalePosition, createAssetJournal, createReversalEntry, listOptions, money } = require("../services/businessAssetAccountingService");
 
-const DEFAULT_ASSET_TITLES = [
-  "Rack",
-  "Counter",
-  "Shelf",
-  "Table",
-  "Chair",
-  "Office Desk",
-  "Cupboard",
-  "Laptop",
-  "Desktop Computer",
-  "Monitor",
-  "Keyboard",
-  "Mouse",
-  "Printer",
-  "Scanner",
-  "Mobile Phone",
-  "Tablet",
-  "Camera",
-  "CCTV Camera",
-  "DVR",
-  "NVR",
-  "LED TV",
-  "Fan",
-  "Air Conditioner",
-  "Air Cooler",
-  "Refrigerator",
-  "UPS",
-  "Battery",
-  "Inverter",
-  "Generator",
-  "Solar Panel",
-  "Internet Router",
-  "Telephone",
-  "Barcode Scanner",
-  "Cash Drawer",
-  "Weighing Scale",
-  "Packing Machine",
-  "Shop Machinery",
-  "Delivery Motorcycle",
-  "Delivery Vehicle",
-  "Other",
-];
+const DEFAULT_ASSET_TITLES = ["Rack", "Counter", "Shelf", "Table", "Chair", "Office Desk", "Cupboard", "Laptop", "Desktop Computer", "Monitor", "Printer", "Scanner", "Mobile Phone", "Camera", "CCTV Camera", "LED TV", "Fan", "Air Conditioner", "Refrigerator", "UPS", "Battery", "Inverter", "Generator", "Solar Panel", "Internet Router", "Barcode Scanner", "Cash Drawer", "Weighing Scale", "Packing Machine", "Shop Machinery", "Delivery Motorcycle", "Delivery Vehicle", "Other"];
+const ids = (req) => ({ userId: new mongoose.Types.ObjectId(req.user.id), actorId: new mongoose.Types.ObjectId(req.user.actorId || req.actorId || req.user.id) });
+const scopedQuery = (id, userId, moduleScope, extra = {}) => { const query = { ...(id ? { _id: id } : {}), userId, ...extra }; applyBusinessValueScopeFilter(query, moduleScope); return query; };
+const validateCategory = (categoryId, userId, moduleScope, session) => !mongoose.Types.ObjectId.isValid(categoryId) ? null : BusinessAssetCategory.findOne(scopedQuery(categoryId, userId, moduleScope, { isDeleted: false, isActive: true })).session(session || null);
+const validateBase = (body) => { const quantity = Number(body.quantity); const purchaseCost = Number(body.purchaseCost); const currentValue = Number(body.currentValue); if (!String(body.name || "").trim()) throw Object.assign(new Error("Asset name is required."), { statusCode: 400 }); if (!Number.isFinite(quantity) || quantity <= 0) throw Object.assign(new Error("Quantity must be greater than zero."), { statusCode: 400 }); if (!Number.isFinite(purchaseCost) || purchaseCost < 0) throw Object.assign(new Error("Purchase cost cannot be negative."), { statusCode: 400 }); if (!Number.isFinite(currentValue) || currentValue < 0) throw Object.assign(new Error("Current value cannot be negative."), { statusCode: 400 }); return { quantity, purchaseCost, currentValue }; };
+const respondError = (res, label, error) => { console.error(label, error); res.status(getControllerStatusCode(error)).json({ success: false, message: error.message || "Request failed." }); };
+const clearScopedCaches = (userId, moduleScope) => { if (moduleScope === "travel") clearTravelReportCache(userId); };
 
-const getUserIds = (req) => {
-  return {
-    userId: new mongoose.Types.ObjectId(req.user.id),
-
-    actorId: new mongoose.Types.ObjectId(
-      req.user.actorId || req.actorId || req.user.id,
-    ),
-  };
-};
-
-const validateCategory = async (categoryId, userId, moduleScope) => {
-  if (!mongoose.Types.ObjectId.isValid(categoryId)) {
-    return null;
-  }
-
-  const query = {
-    _id: categoryId,
-    userId,
-    isDeleted: false,
-    isActive: true,
-  };
-
-  applyBusinessValueScopeFilter(query, moduleScope);
-
-  return BusinessAssetCategory.findOne(query);
-};
-
-exports.getAssetTitles = async (req, res) => {
-  try {
-    res.json({
-      success: true,
-      titles: DEFAULT_ASSET_TITLES,
-      allowCustomTitle: true,
-    });
-  } catch (error) {
-    console.error("Get Business Asset Titles Error:", error);
-
-    res.status(500).json({
-      success: false,
-      message: "Failed to load asset titles.",
-      error: error.message,
-    });
-  }
-};
+exports.getAssetTitles = (req, res) => res.json({ success: true, titles: DEFAULT_ASSET_TITLES, allowCustomTitle: true });
+exports.getAssetOptions = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); res.json({ success: true, ...(await listOptions({ userId, moduleScope })) }); } catch (error) { respondError(res, "Get Business Asset Options Error:", error); } };
 
 exports.createAsset = async (req, res) => {
+  const session = await mongoose.startSession();
   try {
-    const { userId, actorId } = getUserIds(req);
-    const moduleScope = requireBusinessValueModuleScope(req);
-
-    const {
-      categoryId,
-      name,
-      quantity = 1,
-      purchaseCost = 0,
-      currentValue = 0,
-      purchaseDate,
-      notes = "",
-      status = "active",
-    } = req.body;
-
-    const cleanName = String(name || "").trim();
-
-    if (!cleanName) {
-      return res.status(400).json({
-        success: false,
-        message: "Asset name is required.",
-      });
-    }
-
-    const category = await validateCategory(categoryId, userId, moduleScope);
-
-    if (!category) {
-      return res.status(400).json({
-        success: false,
-        message: "Valid asset category is required.",
-      });
-    }
-
-    const assetQuantity = Number(quantity);
-    const assetPurchaseCost = Number(purchaseCost);
-    const assetCurrentValue = Number(currentValue);
-
-    if (!Number.isFinite(assetQuantity) || assetQuantity <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Quantity must be greater than zero.",
-      });
-    }
-
-    if (!Number.isFinite(assetPurchaseCost) || assetPurchaseCost < 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Purchase cost cannot be negative.",
-      });
-    }
-
-    if (!Number.isFinite(assetCurrentValue) || assetCurrentValue < 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Current value cannot be negative.",
-      });
-    }
-
-    const asset = await BusinessAsset.create({
-      userId,
-      moduleScope,
-      categoryId: category._id,
-      name: cleanName,
-      quantity: assetQuantity,
-      purchaseCost: assetPurchaseCost,
-      currentValue: assetCurrentValue,
-      purchaseDate: purchaseDate || null,
-      notes: String(notes || "").trim(),
-      status,
-      isActive: status === "active",
-      isDeleted: false,
-      createdBy: actorId,
-      updatedBy: actorId,
+    const { userId, actorId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const values = validateBase(req.body); const entryType = req.body.entryType === "new_purchase" ? "new_purchase" : "existing"; let createdId;
+    await session.withTransaction(async () => {
+      const category = await validateCategory(req.body.categoryId, userId, moduleScope, session); if (!category) throw Object.assign(new Error("Valid asset category is required."), { statusCode: 400 });
+      const [asset] = await BusinessAsset.create([{ userId, moduleScope, categoryId: category._id, name: String(req.body.name).trim(), ...values, originalQuantity: values.quantity, entryType, purchaseDate: req.body.purchaseDate || new Date(), notes: String(req.body.notes || "").trim(), status: "active", isActive: true, isDeleted: false, createdBy: actorId, updatedBy: actorId }], { session });
+      const totalAmount = money(values.quantity * values.purchaseCost); const paymentMethod = entryType === "existing" ? "existing" : req.body.paymentMethod; let settlementAccountId = null; let paymentAccountId = null; let counterpartyAccountId = null;
+      if (entryType === "new_purchase") {
+        if (!String(req.body.idempotencyKey || "").trim()) throw Object.assign(new Error("Purchase request identity is required."), { statusCode: 400 });
+        if (totalAmount <= 0) throw Object.assign(new Error("New purchase total must be greater than zero."), { statusCode: 400 });
+        if (!["cash", "bank", "credit"].includes(paymentMethod)) throw Object.assign(new Error("Purchase payment method is required."), { statusCode: 400 });
+        if (paymentMethod === "credit") { const result = await getCounterpartyAccount({ userId, moduleScope, counterpartyType: req.body.counterpartyType, counterpartyId: req.body.counterpartyId, purpose: "supplier", session }); settlementAccountId = result.accountId; counterpartyAccountId = result.accountId; }
+        else { const account = await getPaymentAccount({ userId, moduleScope, accountId: req.body.paymentAccountId, paymentMethod, session }); settlementAccountId = account._id; paymentAccountId = account._id; }
+      }
+      const [transaction] = await BusinessAssetTransaction.create([{ userId, moduleScope, assetId: asset._id, transactionType: entryType === "existing" ? "registration" : "purchase", quantity: values.quantity, remainingQuantity: values.quantity, unitAmount: values.purchaseCost, totalAmount, carryingValue: totalAmount, paymentMethod, paymentAccountId, counterpartyType: paymentMethod === "credit" ? req.body.counterpartyType : "", counterpartyId: paymentMethod === "credit" ? req.body.counterpartyId : null, counterpartyAccountId, transactionDate: asset.purchaseDate, notes: asset.notes, createdBy: actorId, idempotencyKey: String(req.body.idempotencyKey || `registration-${asset._id}`).trim() }], { session });
+      asset.purchaseTransactionId = transaction._id;
+      if (entryType === "new_purchase") { const assetAccount = await getOrCreateSystemAccount(userId, moduleScope, "asset", session); const journal = await createAssetJournal({ userId, moduleScope, transactionType: "purchase", assetId: asset._id, transactionId: transaction._id, date: asset.purchaseDate, notes: asset.notes, lines: buildPurchaseLines({ assetAccountId: assetAccount._id, settlementAccountId, totalAmount }), counterpartyType: transaction.counterpartyType, counterpartyId: transaction.counterpartyId, session }); transaction.journalEntryId = journal._id; asset.purchaseJournalEntryId = journal._id; await transaction.save({ session }); }
+      await asset.save({ session }); createdId = asset._id;
     });
-
-    const populatedAsset = await BusinessAsset.findById(asset._id)
-      .populate("categoryId", "name")
-      .lean();
-
-    res.status(201).json({
-      success: true,
-      message: "Asset created successfully.",
-      asset: populatedAsset,
-    });
-  } catch (error) {
-    console.error("Create Business Asset Error:", error);
-    const statusCode = getControllerStatusCode(error);
-
-    res.status(statusCode).json({
-      success: false,
-      message: "Failed to create asset.",
-      error: error.message,
-    });
-  }
+    const createdAsset = await BusinessAsset.findById(createdId).populate("categoryId", "name").lean();
+    clearScopedCaches(userId, moduleScope);
+    await logActivity({ req, action: "create", module: "business.assets", moduleScope, entityType: "BusinessAsset", entityId: createdId, title: createdAsset?.name, description: entryType === "new_purchase" ? "Business asset purchase recorded" : "Existing business asset registered" });
+    res.status(201).json({ success: true, message: "Asset created successfully.", asset: createdAsset });
+  } catch (error) { respondError(res, "Create Business Asset Error:", error); } finally { await session.endSession(); }
 };
 
 exports.getAssets = async (req, res) => {
-  try {
-    const { userId } = getUserIds(req);
-    const moduleScope = requireBusinessValueModuleScope(req);
-
-    const {
-      search = "",
-      categoryId,
-      status,
-      includeInactive = "false",
-      page = "1",
-      limit = "100",
-    } = req.query;
-
-    const filter = {
-      userId,
-      isDeleted: false,
-    };
-
-    applyBusinessValueScopeFilter(filter, moduleScope);
-
-    if (search.trim()) {
-      filter.name = {
-        $regex: search.trim(),
-        $options: "i",
-      };
-    }
-
-    if (categoryId && mongoose.Types.ObjectId.isValid(categoryId)) {
-      filter.categoryId = new mongoose.Types.ObjectId(categoryId);
-    }
-
-    if (status && ["active", "sold", "removed"].includes(status)) {
-      filter.status = status;
-    }
-
-    if (includeInactive !== "true" && !status) {
-      filter.status = "active";
-      filter.isActive = true;
-    }
-
-    const pageNumber = Math.max(Number(page) || 1, 1);
-    const pageLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
-    const skip = (pageNumber - 1) * pageLimit;
-
-    const [assets, total] = await Promise.all([
-      BusinessAsset.find(filter)
-        .populate("categoryId", "name")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(pageLimit)
-        .lean(),
-
-      BusinessAsset.countDocuments(filter),
-    ]);
-
-    const rows = assets.map((asset) => ({
-      ...asset,
-      totalPurchaseValue:
-        Number(asset.quantity || 0) * Number(asset.purchaseCost || 0),
-
-      totalCurrentValue:
-        Number(asset.quantity || 0) * Number(asset.currentValue || 0),
-    }));
-
-    res.json({
-      success: true,
-      assets: rows,
-      pagination: {
-        page: pageNumber,
-        limit: pageLimit,
-        total,
-        totalPages: Math.ceil(total / pageLimit),
-      },
-    });
-  } catch (error) {
-    console.error("Get Business Assets Error:", error);
-    const statusCode = getControllerStatusCode(error);
-
-    res.status(statusCode).json({
-      success: false,
-      message: "Failed to load assets.",
-      error: error.message,
-    });
-  }
+  try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const filter = scopedQuery(null, userId, moduleScope, { isDeleted: false }); if (req.query.search?.trim()) filter.name = { $regex: req.query.search.trim(), $options: "i" }; if (mongoose.Types.ObjectId.isValid(req.query.categoryId)) filter.categoryId = req.query.categoryId; if (["active", "sold", "removed"].includes(req.query.status)) filter.status = req.query.status; else if (req.query.includeInactive !== "true") Object.assign(filter, { status: "active", isActive: true }); const page = Math.max(Number(req.query.page) || 1, 1); const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500); const [assets, total] = await Promise.all([BusinessAsset.find(filter).populate("categoryId", "name").sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), BusinessAsset.countDocuments(filter)]); res.json({ success: true, assets: assets.map((a) => ({ ...a, totalPurchaseValue: money(a.quantity * a.purchaseCost), totalCurrentValue: money(a.quantity * a.currentValue) })), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } }); }
+  catch (error) { respondError(res, "Get Business Assets Error:", error); }
 };
-
-exports.getAssetById = async (req, res) => {
-  try {
-    const { userId } = getUserIds(req);
-    const moduleScope = requireBusinessValueModuleScope(req);
-
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid asset ID.",
-      });
-    }
-
-    const query = {
-      _id: req.params.id,
-      userId,
-      isDeleted: false,
-    };
-
-    applyBusinessValueScopeFilter(query, moduleScope);
-
-    const asset = await BusinessAsset.findOne(query)
-      .populate("categoryId", "name")
-      .lean();
-
-    if (!asset) {
-      return res.status(404).json({
-        success: false,
-        message: "Asset not found.",
-      });
-    }
-
-    res.json({
-      success: true,
-      asset: {
-        ...asset,
-
-        totalPurchaseValue:
-          Number(asset.quantity || 0) * Number(asset.purchaseCost || 0),
-
-        totalCurrentValue:
-          Number(asset.quantity || 0) * Number(asset.currentValue || 0),
-      },
-    });
-  } catch (error) {
-    console.error("Get Business Asset Error:", error);
-    const statusCode = getControllerStatusCode(error);
-
-    res.status(statusCode).json({
-      success: false,
-      message: "Failed to load asset.",
-      error: error.message,
-    });
-  }
-};
+exports.getAssetById = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false })).populate("categoryId", "name").lean(); if (!asset) return res.status(404).json({ success: false, message: "Asset not found." }); res.json({ success: true, asset }); } catch (error) { respondError(res, "Get Business Asset Error:", error); } };
 
 exports.updateAsset = async (req, res) => {
-  try {
-    const { userId, actorId } = getUserIds(req);
-    const moduleScope = requireBusinessValueModuleScope(req);
+  try { const { userId, actorId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false })); if (!asset) return res.status(404).json({ success: false, message: "Asset not found." });
+    if (asset.entryType === "new_purchase" && ["quantity", "purchaseCost", "purchaseDate", "entryType", "paymentMethod", "paymentAccountId", "counterpartyId"].some((key) => req.body[key] !== undefined && String(req.body[key]) !== String(asset[key] ?? ""))) return res.status(409).json({ success: false, message: "Financial purchase fields cannot be edited directly. Remove and re-enter the purchase safely." });
+    if (req.body.status !== undefined) return res.status(400).json({ success: false, message: "Asset status can only change through sale or removal actions." });
+    if (req.body.categoryId !== undefined) { const category = await validateCategory(req.body.categoryId, userId, moduleScope); if (!category) return res.status(400).json({ success: false, message: "Valid asset category is required." }); asset.categoryId = category._id; }
+    if (req.body.name !== undefined) { if (!String(req.body.name).trim()) return res.status(400).json({ success: false, message: "Asset name is required." }); asset.name = String(req.body.name).trim(); }
+    if (asset.entryType !== "new_purchase" && (req.body.quantity !== undefined || req.body.purchaseCost !== undefined)) { const values = validateBase({ ...asset.toObject(), ...req.body }); asset.quantity = values.quantity; asset.purchaseCost = values.purchaseCost; }
+    if (req.body.currentValue !== undefined) { const value = Number(req.body.currentValue); if (!Number.isFinite(value) || value < 0) return res.status(400).json({ success: false, message: "Current value cannot be negative." }); asset.currentValue = value; }
+    if (req.body.notes !== undefined) asset.notes = String(req.body.notes || "").trim(); asset.updatedBy = actorId; await asset.save(); clearScopedCaches(userId, moduleScope); res.json({ success: true, message: "Asset updated successfully.", asset: await BusinessAsset.findById(asset._id).populate("categoryId", "name").lean() });
+  } catch (error) { respondError(res, "Update Business Asset Error:", error); }
+};
 
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid asset ID.",
-      });
-    }
+exports.sellAsset = async (req, res) => {
+  const session = await mongoose.startSession();
+  try { const { userId, actorId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); let transactionId;
+    await session.withTransaction(async () => { const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false, status: "active" })).session(session); if (!asset) throw Object.assign(new Error("Active asset not found."), { statusCode: 404 }); const salePosition = calculateAssetSalePosition({ availableQuantity: asset.quantity, saleQuantity: req.body.quantity }); const quantity = salePosition.quantity; const unitAmount = Number(req.body.unitAmount); const method = req.body.paymentMethod; if (!String(req.body.idempotencyKey || "").trim()) throw Object.assign(new Error("Sale request identity is required."), { statusCode: 400 }); if (!Number.isFinite(unitAmount) || unitAmount < 0) throw Object.assign(new Error("Valid selling price is required."), { statusCode: 400 }); if (!["cash", "bank", "credit"].includes(method)) throw Object.assign(new Error("Sale payment method is required."), { statusCode: 400 }); let proceedsAccountId; let paymentAccountId = null; let counterpartyAccountId = null;
+      if (method === "credit") { const result = await getCounterpartyAccount({ userId, moduleScope, counterpartyType: req.body.counterpartyType, counterpartyId: req.body.counterpartyId, purpose: "customer", session }); proceedsAccountId = result.accountId; counterpartyAccountId = result.accountId; } else { const account = await getPaymentAccount({ userId, moduleScope, accountId: req.body.paymentAccountId, paymentMethod: method, session }); proceedsAccountId = account._id; paymentAccountId = account._id; }
+      const saleAmount = money(quantity * unitAmount); const carryingValue = money(quantity * asset.purchaseCost); const remainingQuantity = salePosition.remainingQuantity; const [assetAccount, gainAccount, lossAccount, legacyEquityAccount] = await Promise.all([asset.entryType === "new_purchase" ? getOrCreateSystemAccount(userId, moduleScope, "asset", session) : null, getOrCreateSystemAccount(userId, moduleScope, "gain", session), getOrCreateSystemAccount(userId, moduleScope, "loss", session), asset.entryType !== "new_purchase" ? getOrCreateSystemAccount(userId, moduleScope, "legacyEquity", session) : null]); const sale = buildSaleLines({ assetAccountId: assetAccount?._id, legacyEquityAccountId: legacyEquityAccount?._id, proceedsAccountId, gainAccountId: gainAccount._id, lossAccountId: lossAccount._id, saleAmount, carryingValue });
+      if (saleAmount <= 0 && carryingValue <= 0) throw Object.assign(new Error("A zero-value asset sale cannot create a valid accounting entry."), { statusCode: 400 });
+      const [transaction] = await BusinessAssetTransaction.create([{ userId, moduleScope, assetId: asset._id, transactionType: "sale", quantity, remainingQuantity, unitAmount, totalAmount: saleAmount, carryingValue, gainLoss: sale.gainLoss, paymentMethod: method, paymentAccountId, counterpartyType: method === "credit" ? req.body.counterpartyType : "", counterpartyId: method === "credit" ? req.body.counterpartyId : null, counterpartyAccountId, transactionDate: req.body.transactionDate || new Date(), notes: String(req.body.notes || "").trim(), createdBy: actorId, idempotencyKey: String(req.body.idempotencyKey).trim() }], { session }); const journal = await createAssetJournal({ userId, moduleScope, transactionType: "sale", assetId: asset._id, transactionId: transaction._id, date: transaction.transactionDate, notes: transaction.notes, lines: sale.lines, counterpartyType: transaction.counterpartyType, counterpartyId: transaction.counterpartyId, session }); transaction.journalEntryId = journal._id; await transaction.save({ session }); asset.quantity = remainingQuantity; asset.status = salePosition.isFullSale ? "sold" : "active"; asset.isActive = !salePosition.isFullSale; asset.updatedBy = actorId; await asset.save({ session }); transactionId = transaction._id; });
+    await logActivity({ req, action: "create", module: "business.assets", moduleScope, entityType: "BusinessAssetTransaction", entityId: transactionId, description: "Business asset sale recorded" });
+    clearScopedCaches(userId, moduleScope);
+    res.status(201).json({ success: true, message: "Asset sale recorded successfully.", transactionId });
+  } catch (error) { respondError(res, "Sell Business Asset Error:", error); } finally { await session.endSession(); }
+};
 
-    const query = {
-      _id: req.params.id,
-      userId,
-      isDeleted: false,
-    };
+exports.getAssetHistory = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false })).lean(); if (!asset) return res.status(404).json({ success: false, message: "Asset not found." }); const transactions = await BusinessAssetTransaction.find({ userId, moduleScope, assetId: asset._id }).populate("paymentAccountId counterpartyAccountId", "name code").sort({ transactionDate: 1, createdAt: 1 }).lean(); res.json({ success: true, asset, transactions }); } catch (error) { respondError(res, "Get Asset History Error:", error); } };
 
-    applyBusinessValueScopeFilter(query, moduleScope);
-
-    const asset = await BusinessAsset.findOne(query);
-
-    if (!asset) {
-      return res.status(404).json({
-        success: false,
-        message: "Asset not found.",
-      });
-    }
-
-    if (req.body.categoryId !== undefined) {
-      const category = await validateCategory(
-        req.body.categoryId,
-        userId,
-        moduleScope,
-      );
-
-      if (!category) {
-        return res.status(400).json({
-          success: false,
-          message: "Valid asset category is required.",
-        });
-      }
-
-      asset.categoryId = category._id;
-    }
-
-    if (req.body.name !== undefined) {
-      const cleanName = String(req.body.name || "").trim();
-
-      if (!cleanName) {
-        return res.status(400).json({
-          success: false,
-          message: "Asset name is required.",
-        });
-      }
-
-      asset.name = cleanName;
-    }
-
-    if (req.body.quantity !== undefined) {
-      const quantity = Number(req.body.quantity);
-
-      if (!Number.isFinite(quantity) || quantity <= 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Quantity must be greater than zero.",
-        });
-      }
-
-      asset.quantity = quantity;
-    }
-
-    if (req.body.purchaseCost !== undefined) {
-      const purchaseCost = Number(req.body.purchaseCost);
-
-      if (!Number.isFinite(purchaseCost) || purchaseCost < 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Purchase cost cannot be negative.",
-        });
-      }
-
-      asset.purchaseCost = purchaseCost;
-    }
-
-    if (req.body.currentValue !== undefined) {
-      const currentValue = Number(req.body.currentValue);
-
-      if (!Number.isFinite(currentValue) || currentValue < 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Current value cannot be negative.",
-        });
-      }
-
-      asset.currentValue = currentValue;
-    }
-
-    if (req.body.purchaseDate !== undefined) {
-      asset.purchaseDate = req.body.purchaseDate || null;
-    }
-
-    if (req.body.notes !== undefined) {
-      asset.notes = String(req.body.notes || "").trim();
-    }
-
-    if (req.body.status !== undefined) {
-      if (!["active", "sold", "removed"].includes(req.body.status)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid asset status.",
-        });
-      }
-
-      asset.status = req.body.status;
-      asset.isActive = req.body.status === "active";
-    }
-
-    asset.updatedBy = actorId;
-
-    await asset.save();
-
-    const updatedAsset = await BusinessAsset.findById(asset._id)
-      .populate("categoryId", "name")
-      .lean();
-
-    res.json({
-      success: true,
-      message: "Asset updated successfully.",
-      asset: updatedAsset,
-    });
-  } catch (error) {
-    console.error("Update Business Asset Error:", error);
-    const statusCode = getControllerStatusCode(error);
-
-    res.status(statusCode).json({
-      success: false,
-      message: "Failed to update asset.",
-      error: error.message,
-    });
-  }
+exports.reverseSale = async (req, res) => {
+  const session = await mongoose.startSession();
+  try { const { userId, actorId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); await session.withTransaction(async () => { const transaction = await BusinessAssetTransaction.findOne({ _id: req.params.transactionId, userId, moduleScope, assetId: req.params.id, transactionType: "sale", status: "active" }).session(session); if (!transaction) throw Object.assign(new Error("Active asset sale not found."), { statusCode: 404 }); const journal = await JournalEntry.findOne({ _id: transaction.journalEntryId, createdBy: userId, isDeleted: { $ne: true }, isReversed: { $ne: true } }).session(session); if (!journal) throw Object.assign(new Error("Sale journal is unavailable or already reversed."), { statusCode: 409 }); const reversal = await createReversalEntry(journal, userId, { session, originModule: getScopedBusinessValueOrigin("business_asset_sale_reversal", moduleScope), moduleScope, referenceId: transaction._id }); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false })).session(session); if (!asset) throw Object.assign(new Error("Asset not found."), { statusCode: 404 }); asset.quantity = money(asset.quantity + transaction.quantity); asset.status = "active"; asset.isActive = true; asset.updatedBy = actorId; await asset.save({ session }); transaction.status = "reversed"; transaction.reversalJournalEntryId = reversal._id; transaction.reversedBy = actorId; transaction.reversedAt = new Date(); await transaction.save({ session }); }); clearScopedCaches(userId, moduleScope); res.json({ success: true, message: "Asset sale reversed successfully." }); }
+  catch (error) { respondError(res, "Reverse Asset Sale Error:", error); } finally { await session.endSession(); }
 };
 
 exports.deleteAsset = async (req, res) => {
-  try {
-    const { userId, actorId } = getUserIds(req);
-    const moduleScope = requireBusinessValueModuleScope(req);
-
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid asset ID.",
-      });
-    }
-
-    const query = {
-      _id: req.params.id,
-      userId,
-      isDeleted: false,
-    };
-
-    applyBusinessValueScopeFilter(query, moduleScope);
-
-    const asset = await BusinessAsset.findOne(query);
-
-    if (!asset) {
-      return res.status(404).json({
-        success: false,
-        message: "Asset not found.",
-      });
-    }
-
-    asset.isDeleted = true;
-    asset.isActive = false;
-    asset.status = "removed";
-    asset.updatedBy = actorId;
-
-    await asset.save();
-
-    res.json({
-      success: true,
-      message: "Asset deleted successfully.",
-    });
-  } catch (error) {
-    console.error("Delete Business Asset Error:", error);
-    const statusCode = getControllerStatusCode(error);
-
-    res.status(statusCode).json({
-      success: false,
-      message: "Failed to delete asset.",
-      error: error.message,
-    });
-  }
+  const session = await mongoose.startSession();
+  try { const { userId, actorId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); await session.withTransaction(async () => { const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false })).session(session); if (!asset) throw Object.assign(new Error("Asset not found."), { statusCode: 404 }); const activeSale = await BusinessAssetTransaction.exists({ userId, moduleScope, assetId: asset._id, transactionType: "sale", status: "active" }).session(session); if (activeSale) throw Object.assign(new Error("Reverse active asset sales before removing this asset."), { statusCode: 409 }); if (asset.purchaseJournalEntryId) { const journal = await JournalEntry.findOne({ _id: asset.purchaseJournalEntryId, createdBy: userId, isDeleted: { $ne: true }, isReversed: { $ne: true } }).session(session); if (journal) await createReversalEntry(journal, userId, { session, originModule: getScopedBusinessValueOrigin("business_asset_purchase_reversal", moduleScope), moduleScope, referenceId: asset.purchaseTransactionId }); } asset.isDeleted = true; asset.isActive = false; asset.status = "removed"; asset.updatedBy = actorId; await asset.save({ session }); await BusinessAssetTransaction.updateMany({ userId, moduleScope, assetId: asset._id, transactionType: { $in: ["purchase", "registration"] }, status: "active" }, { $set: { status: "reversed", reversedBy: actorId, reversedAt: new Date() } }, { session }); }); clearScopedCaches(userId, moduleScope); res.json({ success: true, message: "Asset removed and accounting reversed successfully." }); }
+  catch (error) { respondError(res, "Delete Business Asset Error:", error); } finally { await session.endSession(); }
 };
 
-exports.restoreAsset = async (req, res) => {
-  try {
-    const { userId, actorId } = getUserIds(req);
-    const moduleScope = requireBusinessValueModuleScope(req);
-
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid asset ID.",
-      });
-    }
-
-    const query = {
-      _id: req.params.id,
-      userId,
-      isDeleted: true,
-    };
-
-    applyBusinessValueScopeFilter(query, moduleScope);
-
-    const asset = await BusinessAsset.findOne(query);
-
-    if (!asset) {
-      return res.status(404).json({
-        success: false,
-        message: "Deleted asset not found.",
-      });
-    }
-
-    const category = await validateCategory(
-      asset.categoryId,
-      userId,
-      moduleScope,
-    );
-
-    if (!category) {
-      return res.status(400).json({
-        success: false,
-        message: "Restore the asset category first.",
-      });
-    }
-
-    asset.isDeleted = false;
-    asset.isActive = true;
-    asset.status = "active";
-    asset.updatedBy = actorId;
-
-    await asset.save();
-
-    res.json({
-      success: true,
-      message: "Asset restored successfully.",
-      asset,
-    });
-  } catch (error) {
-    console.error("Restore Business Asset Error:", error);
-    const statusCode = getControllerStatusCode(error);
-
-    res.status(statusCode).json({
-      success: false,
-      message: "Failed to restore asset.",
-      error: error.message,
-    });
-  }
-};
+exports.restoreAsset = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: true })); if (!asset) return res.status(404).json({ success: false, message: "Deleted asset not found." }); if (asset.entryType === "new_purchase") return res.status(409).json({ success: false, message: "A reversed financial asset cannot be restored; record a new purchase instead." }); asset.isDeleted = false; asset.isActive = true; asset.status = "active"; await asset.save(); res.json({ success: true, message: "Asset restored successfully.", asset }); } catch (error) { respondError(res, "Restore Business Asset Error:", error); } };

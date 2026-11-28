@@ -787,7 +787,11 @@ const travelReceivePaymentQuery = (req) => ({
 
 exports.getTravelReceivePayment = async (req, res) => {
   try {
-    const payment = await ReceivePayment.findOne(travelReceivePaymentQuery(req)).lean();
+    const payment = await ReceivePayment.findOne(travelReceivePaymentQuery(req))
+      .populate("customer", "name phone email moduleScope isActive hiddenReason")
+      .populate("partyId", "name phone email role moduleScope isActive isDeleted hiddenReason")
+      .populate("account", "name code category moduleScope isActive")
+      .lean();
     if (!payment) throw createHttpError(404, "Travel receive payment not found");
     return res.json(payment);
   } catch (error) {
@@ -805,7 +809,11 @@ const travelVendorPaymentQuery = (req) => ({
 
 exports.getTravelVendorPayment = async (req, res) => {
   try {
-    const payment = await PayBill.findOne(travelVendorPaymentQuery(req)).lean();
+    const payment = await PayBill.findOne(travelVendorPaymentQuery(req))
+      .populate("supplier", "name phone email moduleScope isDeleted hiddenReason")
+      .populate("partyId", "name phone email role moduleScope isActive isDeleted hiddenReason")
+      .populate("account", "name code category moduleScope isActive")
+      .lean();
     if (!payment) throw createHttpError(404, "Travel vendor payment not found");
     return res.json(payment);
   } catch (error) {

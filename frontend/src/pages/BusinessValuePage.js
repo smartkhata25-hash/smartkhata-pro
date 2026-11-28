@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 
 import { t } from '../i18n/i18n';
 
@@ -72,6 +73,7 @@ const TRAVEL_PRESET_OPTIONS = [
 ];
 
 const BusinessValuePage = ({ moduleScope = '' }) => {
+  const location = useLocation();
   const isTravelScope = moduleScope === BUSINESS_VALUE_MODULE_SCOPES.TRAVEL;
   const serviceScope = useMemo(
     () => moduleScope && moduleScope !== BUSINESS_VALUE_MODULE_SCOPES.TRADING
@@ -175,6 +177,13 @@ const BusinessValuePage = ({ moduleScope = '' }) => {
 
     return tabs;
   }, [canViewAssets, canViewLiabilities, canViewReceivableLoans]);
+
+  useEffect(() => {
+    const requestedTab = new URLSearchParams(location.search).get('tab');
+    if (requestedTab && visibleTabs.some((tab) => tab.key === requestedTab)) {
+      setActiveTab(requestedTab);
+    }
+  }, [location.search, visibleTabs]);
 
   const loadBusinessValue = useCallback(
     async ({
@@ -636,6 +645,7 @@ const BusinessValuePage = ({ moduleScope = '' }) => {
             onAdd={openNewAssetForm}
             onEdit={openEditAssetForm}
             onDeleted={handleAssetDeleted}
+            onChanged={handleAssetSaved}
             moduleScope={serviceScope.moduleScope}
           />
         )}

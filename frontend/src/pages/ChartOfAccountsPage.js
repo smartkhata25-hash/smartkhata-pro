@@ -312,7 +312,13 @@ const ChartOfAccountsPage = () => {
     setShowAdjustmentForm(false);
     setShowOwnerForm(false);
     setError('');
-    clearManualEdit();
+    const returnTo = location.state?.manualReturnTo;
+    const base = pageModuleScope === 'installments' ? '/installments/accounts' : pageModuleScope === 'weaving' ? '/weaving/accounts' : pageModuleScope === 'travel' ? '/travel/accounts' : '/accounts';
+    if (manualEdit && typeof returnTo === 'string' && returnTo.startsWith(base + '/')) {
+      navigate(returnTo, { replace: true });
+    } else {
+      clearManualEdit();
+    }
   };
 
   const saveManualTransaction = async (type, values) => {

@@ -18,6 +18,13 @@ router.get(
   controller.getAssetTitles,
 );
 
+router.get(
+  "/options",
+  authMiddleware,
+  requirePermission(PERMISSIONS.BUSINESS_ASSETS.VIEW),
+  controller.getAssetOptions,
+);
+
 // All Assets
 router.get(
   "/",
@@ -40,6 +47,27 @@ router.post(
   authMiddleware,
   requirePermission(PERMISSIONS.BUSINESS_ASSETS.CREATE),
   controller.createAsset,
+);
+
+router.post(
+  "/:id/sales",
+  authMiddleware,
+  requirePermission(PERMISSIONS.BUSINESS_ASSETS.EDIT),
+  controller.sellAsset,
+);
+
+router.get(
+  "/:id/history",
+  authMiddleware,
+  requirePermission(PERMISSIONS.BUSINESS_ASSETS.VIEW),
+  controller.getAssetHistory,
+);
+
+router.delete(
+  "/:id/sales/:transactionId",
+  authMiddleware,
+  requirePermission(PERMISSIONS.BUSINESS_ASSETS.DELETE),
+  controller.reverseSale,
 );
 
 // Update Asset

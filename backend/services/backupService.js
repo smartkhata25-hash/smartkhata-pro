@@ -98,6 +98,7 @@ const COLLECTION_CONFIG = {
 
   businessassetcategories: { field: "userId", required: true },
   businessassets: { field: "userId", required: true },
+  businessassettransactions: { field: "userId", required: true },
 
   businessliabilities: { field: "userId", required: true },
   businessliabilitypayments: { field: "userId", required: true },

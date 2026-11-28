@@ -15,6 +15,7 @@ import {
 } from '../../services/travelMasterService';
 import { getLocalDateInputValue, getLocalTimeInputValue } from '../../utils/localDateTime';
 import { downloadBackendPdf, openBackendPrintWindow } from '../../utils/backendPrintDocument';
+import { mergeTravelPaymentOptions } from '../../utils/travelPaymentHydration';
 import {
   TravelActionButton,
   TravelCompactAutocomplete,
@@ -258,9 +259,9 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
 
       const safeAccounts = Array.isArray(accountData) ? accountData : [];
 
-      setCustomers(safeCustomers);
-      setParties(safeParties);
-      setPaymentAccounts(safeAccounts);
+      setCustomers((current) => mergeTravelPaymentOptions(safeCustomers, current));
+      setParties((current) => mergeTravelPaymentOptions(safeParties, current));
+      setPaymentAccounts((current) => mergeTravelPaymentOptions(safeAccounts, current));
 
       setFormState((current) => ({
         ...current,
@@ -286,6 +287,30 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
     fetchTravelReceivePayment(paymentId)
       .then((payment) => {
         if (cancelled) return;
+        const paymentCustomer = payment?.customer && typeof payment.customer === 'object'
+          ? payment.customer
+          : null;
+        const paymentParty = payment?.partyId && typeof payment.partyId === 'object'
+          ? payment.partyId
+          : null;
+        const paymentAccount = payment?.account && typeof payment.account === 'object'
+          ? payment.account
+          : null;
+        if (paymentCustomer?._id) {
+          setCustomers((current) => current.some((row) => String(row._id) === String(paymentCustomer._id))
+            ? current
+            : [paymentCustomer, ...current]);
+        }
+        if (paymentParty?._id) {
+          setParties((current) => current.some((row) => String(row._id) === String(paymentParty._id))
+            ? current
+            : [paymentParty, ...current]);
+        }
+        if (paymentAccount?._id) {
+          setPaymentAccounts((current) => current.some((row) => String(row._id) === String(paymentAccount._id))
+            ? current
+            : [paymentAccount, ...current]);
+        }
         setFormState({
           ...createInitialForm(),
           customerType: payment.partyId ? 'party' : 'customer',
@@ -294,7 +319,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
           amount: payment.amount,
           accountId: getRecordId(payment.account),
           paymentType: payment.paymentType === 'bank' ? 'online' : payment.paymentType,
-          date: payment.date,
+          date: String(payment.date || '').slice(0, 10),
           time: payment.time || '',
           adjustmentType: payment.adjustmentType || 'none',
           adjustmentAmount: payment.adjustmentAmount || '',

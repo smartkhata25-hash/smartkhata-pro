@@ -17,6 +17,10 @@ import {
   compareAccountTransactionsChronologically,
   getAccountOpeningBalance,
 } from '../utils/accountRunningBalance';
+import {
+  resolveTransactionSource,
+  TRANSACTION_SOURCE_REASONS,
+} from '../utils/transactionSourceResolver';
 
 const AccountTransactionTable = ({
   transactions = [],
@@ -37,6 +41,7 @@ const AccountTransactionTable = ({
   const [quickPeriod, setQuickPeriod] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [navigationFeedback, setNavigationFeedback] = useState(null);
 
   const getSafeNumber = (value) => {
     const number = Number(value);
@@ -271,150 +276,25 @@ const AccountTransactionTable = ({
 
   const travelActivityBalance = getSafeNumber(selectedAccount?.balance);
 
-  const getReferenceId = (txn) =>
-    txn.referenceId ||
-    txn.invoiceId ||
-    txn.sourceId ||
-    txn.paymentId ||
-    txn.expenseId ||
-    txn.refundId ||
-    txn.purchaseReturnId ||
-    txn._sourceId ||
-    '';
+  const currentModule = isInstallmentsScoped
+    ? 'installments'
+    : isWeavingScoped
+      ? 'weaving'
+      : isTravelScoped
+        ? 'travel'
+        : 'trading';
 
-  const getTransactionType = (txn) =>
-    [
-      txn.originModule,
-      txn.sourceType,
-      txn.referenceType,
-      txn.module,
-      txn.transactionType,
-      txn.invoiceModel,
-      txn.description,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .trim()
-      .toLowerCase()
-      .replace(/-/g, '_');
+  const resolveTransaction = (txn) =>
+    resolveTransactionSource(txn, { currentModule, permissionChecker: hasPermission });
 
-  const getManualType = (txn) => ({
-    account_transfer: 'transfer', adjustment: 'adjustment', travel_adjustment: 'adjustment',
-    owner_money_in: 'owner', owner_money_out: 'owner',
-  })[txn.sourceType] || null;
-
-  const getTransactionRoute = (txn) => {
-    const manualType = getManualType(txn);
-    if (manualType) {
-      const canEdit = isInstallmentsScoped
-        ? ['installments.accounts.edit', 'installments.accounts.manage', 'installments.accounts.transfer', 'installments.accounts.adjust'].some((permission) => hasPermission(permission))
-        : hasPermission('accounts.edit');
-      if (!txn._id || !canEdit) return null;
-      const scope = txn.moduleScope || (isInstallmentsScoped ? 'installments' : isWeavingScoped ? 'weaving' : isTravelScoped ? 'travel' : 'trading');
-      const base = scope === 'installments' ? '/installments/accounts' : scope === 'weaving' ? '/weaving/accounts' : scope === 'travel' ? '/travel/accounts' : '/accounts';
-      return base + '?' + new URLSearchParams({ manualType, manualId: txn._id }).toString();
-    }
-    const referenceId = getReferenceId(txn);
-
-    if (!referenceId) {
-      return null;
-    }
-
-    const type = getTransactionType(txn);
-
-    if (type.includes('travel_refund')) {
-      return `/travel/refunds/${referenceId}`;
-    }
-
-    if (type.includes('travel_vendor_return')) {
-      return `/travel/vendor-returns/${referenceId}`;
-    }
-
-    if (type.includes('purchase_return_payment') && txn.originModule === 'travel_refund') {
-      return `/travel/refunds/${referenceId}`;
-    }
-
-    if (type.includes('purchase_return_payment') && txn.originModule === 'travel_vendor_return') {
-      return `/travel/vendor-returns/${referenceId}`;
-    }
-
-    if (
-      type.includes('travel_invoice') ||
-      type.includes('travel_booking') ||
-      type.includes('travel_vendor_cost')
-    ) {
-      return `/travel/bookings/${referenceId}`;
-    }
-
-    if (
-      type.includes('sale_invoice') ||
-      type.includes('sales_invoice') ||
-      type.includes('opening_sale_invoice') ||
-      type.includes('sale_payment')
-    ) {
-      return `/create-sale?invoiceId=${referenceId}`;
-    }
-
-    if (
-      type.includes('purchase_return') ||
-      type.includes('purchase_return_payment') ||
-      type.includes('opening_purchase_return')
-    ) {
-      return `/purchase-returns/edit/${referenceId}`;
-    }
-
-    if (
-      type.includes('purchase_invoice') ||
-      type.includes('opening_purchase_invoice') ||
-      type.includes('purchase_payment') ||
-      type.includes('purchase_discount')
-    ) {
-      return `/purchase-invoice/${referenceId}`;
-    }
-
-    if (
-      type.includes('refund_invoice') ||
-      type.includes('opening_refund_invoice') ||
-      type.includes('refund_payment') ||
-      type.includes('sale_return') ||
-      type.includes('sales_return')
-    ) {
-      return `/refunds/edit/${referenceId}`;
-    }
-
-    if (
-      type.includes('receive_payment_form') ||
-      type.includes('receive_payment') ||
-      type.includes('receive_payment_discount') ||
-      type.includes('receipt')
-    ) {
-      return `/receive-payments/edit/${referenceId}`;
-    }
-
-    if (type.includes('pay_bill')) {
-      return `/pay-bills/edit/${referenceId}`;
-    }
-
-    if (type.includes('travel_expense') || (isTravelScoped && type.includes('expense'))) {
-      return `/travel/expenses/${referenceId}/edit`;
-    }
-
-    if (type.includes('weaving_expense') || (isWeavingScoped && type.includes('expense'))) {
-      return `/weaving/expenses/${referenceId}/edit`;
-    }
-
-    if (type.includes('expense')) {
-      return `/edit-expense/${referenceId}`;
-    }
-
-    return null;
-  };
+  const getTransactionRoute = (txn) => resolveTransaction(txn).route || null;
 
   const handleTransactionClick = (txn) => {
-    const route = getTransactionRoute(txn);
+    const resolution = resolveTransaction(txn);
+    const route = resolution.route;
 
     if (route) {
-      if (getManualType(txn)) {
+      if (resolution.manualType) {
         const params = new URLSearchParams(location.search);
         if (/^[a-f0-9]{24}$/i.test(selectedAccount?._id || '')) params.set('accountId', selectedAccount._id);
         const returnTo = location.pathname + (params.size ? '?' + params.toString() : '');
@@ -422,9 +302,18 @@ const AccountTransactionTable = ({
           : route.startsWith('/travel/') ? buildTravelRouteState(returnTo) : {};
         navigate(route, { state: { ...context, manualReturnTo: returnTo } });
       } else {
-        navigate(route);
+        const returnTo = `${location.pathname}${location.search}`;
+        const context = currentModule === 'weaving'
+          ? buildWeavingRouteState(returnTo)
+          : currentModule === 'travel'
+            ? buildTravelRouteState(returnTo)
+            : {};
+        navigate(route, { state: context });
       }
+      return;
     }
+
+    setNavigationFeedback(resolution);
   };
 
   const renderClickableAmount = (txn, amount, moneyType) => {
@@ -460,8 +349,8 @@ const AccountTransactionTable = ({
       txn.time || ''
     }-${txn.debit || 0}-${txn.credit || 0}`;
 
-    const route = getTransactionRoute(txn);
-    const isClickable = Boolean(route);
+    const resolution = resolveTransaction(txn);
+    const isClickable = Boolean(resolution.route || resolution.reason);
 
     return (
       <article
@@ -896,8 +785,8 @@ const AccountTransactionTable = ({
                       txn._id || txn.referenceId || index
                     }-${txn.date || ''}-${txn.time || ''}-${txn.debit || 0}-${txn.credit || 0}`;
 
-                    const route = getTransactionRoute(txn);
-                    const isClickable = Boolean(route);
+                    const resolution = resolveTransaction(txn);
+                    const isClickable = Boolean(resolution.route || resolution.reason);
 
                     return (
                       <tr
@@ -1032,6 +921,21 @@ const AccountTransactionTable = ({
             {filtered.map(renderMobileTransactionCard)}
           </div>
         </>
+      )}
+      {navigationFeedback && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 text-center shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-2xl font-black text-amber-700">!</div>
+            <h3 className="mt-3 text-lg font-black text-slate-900">{t('accounts.transactionUnavailableTitle')}</h3>
+            <p className="mt-2 text-sm font-medium leading-6 text-slate-600">
+              {t(`accounts.transactionUnavailable.${navigationFeedback.reason}`)}
+              {navigationFeedback.reason === TRANSACTION_SOURCE_REASONS.OTHER_MODULE && navigationFeedback.sourceModule
+                ? ` (${navigationFeedback.sourceModule})`
+                : ''}
+            </p>
+            <button type="button" onClick={() => setNavigationFeedback(null)} className="mt-5 h-10 rounded-xl bg-amber-600 px-6 text-sm font-bold text-white hover:bg-amber-700">{t('close')}</button>
+          </div>
+        </div>
       )}
     </div>
   );

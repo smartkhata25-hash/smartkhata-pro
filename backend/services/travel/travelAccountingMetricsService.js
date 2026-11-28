@@ -90,6 +90,8 @@ const TRAVEL_PROFIT_ACCOUNT_CODES = Object.freeze([
   "TRAVEL_REFUND",
   "TRAVEL_PENALTY_INCOME",
   "TRAVEL_COST",
+  "TRAVEL_ASSET_DISPOSAL_GAIN",
+  "TRAVEL_ASSET_DISPOSAL_LOSS",
 ]);
 
 const TRAVEL_VENDOR_PAYMENT_ORIGINS = Object.freeze([
@@ -104,6 +106,9 @@ const roundMoney = (value = 0) =>
 
 const getTravelCustomerJournalFilter = () => ({
   $or: [
+    {
+      originModule: { $in: TRAVEL_BUSINESS_VALUE_ACCOUNT_ORIGINS },
+    },
     {
       sourceType: "travel_booking",
     },
@@ -143,6 +148,9 @@ const getTravelCustomerJournalFilter = () => ({
 
 const getTravelVendorJournalFilter = () => ({
   $or: [
+    {
+      originModule: { $in: TRAVEL_BUSINESS_VALUE_ACCOUNT_ORIGINS },
+    },
     {
       sourceType: "travel_vendor_cost",
     },
@@ -215,6 +223,7 @@ const getTravelProfitJournalFilter = () => ({
       "travel_vendor_return",
       "travel_receive_payment_adjustment",
       "travel_vendor_payment_adjustment",
+      "business_asset_sale",
     ],
   },
 });
@@ -638,6 +647,8 @@ const getTravelProfitTotals = async (userId) => {
   const refunds = debitBalance("TRAVEL_REFUND");
 
   const netTravelCost = debitBalance("TRAVEL_COST");
+  const assetDisposalGain = creditBalance("TRAVEL_ASSET_DISPOSAL_GAIN");
+  const assetDisposalLoss = debitBalance("TRAVEL_ASSET_DISPOSAL_LOSS");
 
   const netTravelRevenue = roundMoney(sales + penalties - discounts - refunds);
 
@@ -653,7 +664,11 @@ const getTravelProfitTotals = async (userId) => {
 
     netTravelCost,
 
-    grossProfit: roundMoney(netTravelRevenue - netTravelCost),
+    assetDisposalGain,
+    assetDisposalLoss,
+    grossProfit: roundMoney(
+      netTravelRevenue - netTravelCost + assetDisposalGain - assetDisposalLoss,
+    ),
   };
 };
 

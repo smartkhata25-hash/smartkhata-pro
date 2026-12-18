@@ -148,3 +148,8 @@ exports.updateCategory = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createCategory", "updateCategory", "deleteCategory"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

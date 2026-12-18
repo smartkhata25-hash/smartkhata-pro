@@ -3,6 +3,7 @@ const path = require("path");
 const crypto = require("crypto");
 
 const mongoose = require("mongoose");
+const { touchCloudAuthority, withConnectedFinancialExclusion } = require("./financialFence");
 const unzipper = require("unzipper");
 
 const { createBackup, COLLECTION_CONFIG } = require("./backupService");
@@ -19,6 +20,7 @@ const {
 } = require("./backupProgressService");
 
 const UPLOADS_DIR = path.join(__dirname, "../../uploads");
+const { beginActivity, isDeviceBlocked, AccountUnavailable } = require("./tenantActivity");
 
 const MIN_BACKUP_SCHEMA_VERSION = 2;
 
@@ -472,6 +474,7 @@ async function restoreDatabase(userId, zipFile, manifest) {
   try {
     await session.withTransaction(
       async () => {
+        await touchCloudAuthority(userId, session);
         for (let index = 0; index < RESTORE_ORDER.length; index += 1) {
           const collectionName = RESTORE_ORDER[index];
 
@@ -658,6 +661,8 @@ async function rollbackFromSafetyBackup(userId, safetyBackupPath) {
 }
 
 async function restoreBackup(userId, source = null) {
+  let release;
+  let progressStarted = false;
   let safetyBackupPath = null;
   let restoreSource = null;
 
@@ -672,7 +677,10 @@ async function restoreBackup(userId, source = null) {
       throw new Error("Invalid user ID");
     }
 
+    release = await beginActivity(userId);
+    if (await isDeviceBlocked(userId)) throw new AccountUnavailable();
     initProgress(userId, "restore");
+    progressStarted = true;
 
     updateProgress(userId, 5, "Preparing restore...");
 
@@ -781,7 +789,7 @@ async function restoreBackup(userId, source = null) {
         : `CRITICAL: Restore failed and automatic rollback also failed. Reason: ${error.message}. Rollback error: ${rollbackErrorMessage}`
       : `Restore cancelled safely before live data was changed. Reason: ${error.message}`;
 
-    failProgress(userId, finalMessage);
+    if (progressStarted) failProgress(userId, finalMessage);
 
     return {
       success: false,
@@ -792,7 +800,7 @@ async function restoreBackup(userId, source = null) {
     };
   } finally {
     try {
-      cleanTemp(tempDir);
+      if (progressStarted) cleanTemp(tempDir);
     } catch (error) {
       console.error("❌ Restore temp cleanup failed:", error.message);
     }
@@ -808,9 +816,17 @@ async function restoreBackup(userId, source = null) {
     } catch (error) {
       console.error("❌ Downloaded backup cleanup failed:", error.message);
     }
+    if (release) await release();
   }
 }
 
 module.exports = {
-  restoreBackup,
+  async restoreBackup(userId, source) {
+    try {
+      return await withConnectedFinancialExclusion(userId, () => restoreBackup(userId, source), { pristine: true });
+    } catch (error) {
+      if (error.code !== "AUTHORITY_CONFLICT") throw error;
+      return { success: false, code: error.code, statusCode: error.statusCode, message: error.message };
+    }
+  },
 };

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 
 import ProductModal from '../components/ProductModal';
+import { t } from '../i18n/i18n';
+import { localInvoiceOptions, useTradingLocal } from '../offline/tradingData';
 import ProductTable from '../components/ProductTable';
 import LowStockModal from '../components/LowStockModal';
 import MultipleProductForm from '../components/MultipleProductForm';
@@ -21,6 +23,8 @@ import {
 } from '../utils/inventoryCache';
 
 const InventoryPage = () => {
+  const local = useTradingLocal();
+  const [localProducts, setLocalProducts] = useState(null);
   const [products, setProducts] = useState(() => {
     return getCachedProducts();
   });
@@ -39,7 +43,17 @@ const InventoryPage = () => {
 
   const canCreateProducts = hasPermission('products.create');
   const canEditProducts = hasPermission('products.edit');
-  const canBulkCreateProducts = hasPermission('products.bulk_create');
+  const canBulkCreateProducts = !local && hasPermission('products.bulk_create');
+
+  const loadOfflineInventory = async () => {
+    try {
+      const { categories, products } = await localInvoiceOptions();
+      const byId = new Map(categories.map((category) => [category._id, category]));
+      setLocalProducts(products.map((product) => ({ ...product, categoryId: byId.get(product.categoryId) || null })));
+    } catch {
+      setLocalProducts(null);
+    }
+  };
 
   const loadProducts = async (inventoryVersion = null) => {
     const data = await fetchProducts();
@@ -97,7 +111,8 @@ const InventoryPage = () => {
       }
     };
 
-    if (showDeletedItems) {
+    if (local) void loadOfflineInventory();
+    else if (showDeletedItems) {
       fetchDeletedProducts().then(setDeletedProducts).catch((error) => alert(error.response?.data?.message || 'Could not load Deleted Items.'));
     } else prepareInventory();
 
@@ -115,11 +130,12 @@ const InventoryPage = () => {
     if (query.get('lowstock') === 'true' && canViewInventory) {
       setShowLowStock(true);
     }
-  }, [location, canBulkCreateProducts, canCreateProducts, canViewInventory, showDeletedItems]);
+  }, [local, location, canBulkCreateProducts, canCreateProducts, canViewInventory, showDeletedItems]);
 
   // ➕ Add Product
   const handleAdd = async (closeModal = true) => {
-    await loadProducts();
+    if (local) await loadOfflineInventory();
+    else await loadProducts();
 
     if (closeModal) {
       setShowModal(false);
@@ -165,6 +181,7 @@ const InventoryPage = () => {
         overflow: 'hidden',
       }}
     >
+      {local && <p className="text-sm" role="status">{t(localProducts ? 'inventory.offlineStockScope' : 'inventory.offlineStockUnavailable')}</p>}
       {!showMultipleForm && (
         <>
           {showDeletedItems ? <DeletedProductsTable products={deletedProducts} onRestored={(id) => setDeletedProducts((current) => current.filter((product) => product._id !== id))} /> : <>
@@ -172,7 +189,7 @@ const InventoryPage = () => {
           <LowStockModal
             open={showLowStock}
             onClose={() => setShowLowStock(false)}
-            products={products}
+            products={local ? localProducts || [] : products}
           />
 
           {/* 🟢 Product Modal */}
@@ -190,7 +207,8 @@ const InventoryPage = () => {
 
           {/* 📋 Product Table */}
           <ProductTable
-            products={products}
+            localInventory={local}
+            products={local ? localProducts || [] : products}
             onEdit={handleEdit}
             onDelete={handleDelete}
             onAddClick={() => {

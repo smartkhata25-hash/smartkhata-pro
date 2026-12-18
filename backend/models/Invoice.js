@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 // Invoice Line Item Schema
 const invoiceItemSchema = new mongoose.Schema({
+  postedProduct: { name: String, unit: String, description: String },
   productId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Product",
@@ -50,6 +51,9 @@ const invoiceSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    accountingRuleVersion: { type: String, immutable: true },
+    offlineNumberAllocation: { type: String, immutable: true },
+    discountPercent: { type: Number },
 
     customerName: {
       type: String,

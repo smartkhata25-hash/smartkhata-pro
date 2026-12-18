@@ -17,7 +17,7 @@ const storage = multer.diskStorage({
   filename(req, file, cb) {
     const uniqueId = crypto.randomBytes(12).toString("hex");
 
-    cb(null, `backup-${Date.now()}-${uniqueId}.zip`);
+    cb(null, `backup-${req.userId}-${Date.now()}-${uniqueId}.zip`);
   },
 });
 

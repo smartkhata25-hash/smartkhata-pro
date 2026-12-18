@@ -1,3 +1,5 @@
+import { InvoiceCorrectionNotice, localInvoiceOptions, saveLocalSettlement, settlementFormValues, submitSettlementCorrection,
+  useEntryCorrection, useTradingLocal } from '../offline/tradingData';
 // src/components/ReceivePaymentForm.js
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
@@ -28,6 +30,8 @@ import AttachmentViewerModal from './AttachmentViewerModal';
 import './ReceivePaymentForm.css';
 
 const ReceivePaymentForm = () => {
+  const local = useTradingLocal();
+  const offlineTicket = useRef(null);
   const [customers, setCustomers] = useState([]);
   const [parties, setParties] = useState([]);
   const [selectedCustomerType, setSelectedCustomerType] = useState('customer');
@@ -43,6 +47,7 @@ const ReceivePaymentForm = () => {
   const [pdfLoading, setPdfLoading] = React.useState(false);
   const printRef = useRef();
   const fileInputRef = useRef(null);
+  const createRequestKey = useRef(null);
 
   const [formData, setFormData] = useState({
     customer: '',
@@ -69,6 +74,25 @@ const ReceivePaymentForm = () => {
 
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
+  // Offline conflict correction opens the saved receipt in this same form.
+  const correction = useEntryCorrection('receipt.create');
+  useEffect(() => {
+    if (!correction.draft) return;
+    const values = settlementFormValues(correction.draft);
+    const { options } = correction.draft;
+    // The saved counterparty may be a customer or a Trading Party; keep its original type.
+    const party = (options.parties || []).find(({ _id }) => _id === values.partyId);
+    const customer = party || options.customers.find(({ _id }) => _id === values.partyId);
+    setSelectedCustomerType(party ? 'party' : 'customer');
+    setCustomerName(customer?.name || '');
+    setCustomers(options.customers);
+    setParties(options.parties || []);
+    setAccounts(options.paymentAccounts);
+    setFormData((previous) => ({ ...previous, customer: party ? '' : values.partyId, partyId: party ? values.partyId : '', date: values.date,
+      discountAmount: values.discountAmount, description: values.description, attachments: [] }));
+    setPaymentEntries(values.entries);
+  }, [correction.draft]);
+
   useEffect(() => {
     const handleResize = () => {
       setIsMobile(window.innerWidth <= 768);
@@ -81,7 +105,7 @@ const ReceivePaymentForm = () => {
   useEffect(() => {
     let cancelled = false;
 
-    const cachedOptions = getCachedInvoiceFormOptions();
+    const cachedOptions = local ? null : getCachedInvoiceFormOptions();
 
     if (cachedOptions) {
       setCustomers(Array.isArray(cachedOptions.customers) ? cachedOptions.customers : []);
@@ -186,7 +210,7 @@ const ReceivePaymentForm = () => {
     return () => {
       cancelled = true;
     };
-  }, [id, canViewReceivePayments, canEditReceivePayments, navigate]);
+  }, [id, canViewReceivePayments, canEditReceivePayments, navigate, local]);
   useEffect(() => {
     let cancelled = false;
 
@@ -231,7 +255,7 @@ const ReceivePaymentForm = () => {
       }
     };
 
-    const cachedOptions = getCachedInvoiceFormOptions();
+    const cachedOptions = local ? null : getCachedInvoiceFormOptions();
 
     if (cachedOptions) {
       applyOptions(cachedOptions);
@@ -239,7 +263,7 @@ const ReceivePaymentForm = () => {
 
     const loadFormOptions = async () => {
       try {
-        const options = await fetchInvoiceFormOptions();
+        const options = await (local ? localInvoiceOptions() : fetchInvoiceFormOptions());
 
         applyOptions(options);
       } catch (error) {
@@ -252,7 +276,7 @@ const ReceivePaymentForm = () => {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, local]);
   useEffect(() => {
     const selectedId = selectedCustomerType === 'party' ? formData.partyId : formData.customer;
 
@@ -269,6 +293,11 @@ const ReceivePaymentForm = () => {
       try {
         setLedgerLoading(true);
 
+        if (local) {
+          const customer = (selectedCustomerType === 'party' ? parties : customers).find(({ _id }) => _id === selectedId);
+          if (!cancelled) { setCustomerBalance(customer?.balance ?? null); setCustomerLedger([]); }
+          return;
+        }
         let balanceResponse = null;
         let ledgerResponse = null;
 
@@ -338,7 +367,7 @@ const ReceivePaymentForm = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedCustomerType, formData.customer, formData.partyId, customers, isMobile]);
+  }, [selectedCustomerType, formData.customer, formData.partyId, customers, parties, isMobile, local]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -367,6 +396,7 @@ const ReceivePaymentForm = () => {
   };
 
   const resetForm = () => {
+    createRequestKey.current = null;
     clear();
 
     setFormData({
@@ -814,6 +844,13 @@ const ReceivePaymentForm = () => {
       shouldSave: shouldSaveReceivePaymentDraft,
     }
   );
+  // A new offline settlement is dated on today's Pakistan business date: a restored draft must not carry an older
+  // date into the offline writer (this runs after the draft restore effect declared above). Existing records (id) and offline corrections keep their own date; online is unchanged.
+  useEffect(() => {
+    if (!local || id || correction.id) return;
+    const today = getBusinessDateInputValue();
+    setFormData((previous) => (previous.date === today ? previous : { ...previous, date: today, time: getBusinessTimeInputValue() }));
+  }, [local, id, correction.id]);
 
   const filteredSuggestions = useMemo(() => {
     const search = customerName.trim().toLowerCase();
@@ -898,12 +935,23 @@ const ReceivePaymentForm = () => {
     try {
       setLoading(true);
 
-      if (id) {
+      if (local && correction.id) {
+        await submitSettlementCorrection(correction, data, false);
+        clear();
+        navigate('/offline', { replace: true });
+        return;
+      } else if (local) {
+        if (id || createRequestKey.current) throw new Error('Verify the online settlement before re-entering it.');
+        await saveLocalSettlement(offlineTicket, data, false, currentBalance <= 0 && discountAmount === 0);
+        clear();
+      } else if (id) {
         await updateReceivePayment(id, data);
 
         alert(t('alerts.paymentUpdated'));
       } else {
-        await createReceivePayment(data);
+        createRequestKey.current ||= Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
+        await createReceivePayment(data, createRequestKey.current);
+        createRequestKey.current = null;
 
         clear();
       }
@@ -965,6 +1013,7 @@ const ReceivePaymentForm = () => {
             <h2 className="text-xl font-bold md:col-span-2 mb-2">
               {id ? t('payment.edit') : t('payment.new')}
             </h2>
+            <div className="md:col-span-2"><InvoiceCorrectionNotice correction={correction} /></div>
 
             {/* CUSTOMER (SEARCH + SUGGESTIONS) */}
             <div

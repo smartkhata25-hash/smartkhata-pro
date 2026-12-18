@@ -268,3 +268,8 @@ exports.stock = async (req, res) => {
     return fail(res, error, "Failed to load Sizing stock");
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createIssue", "voidIssue", "updateIssue", "createReceipt", "voidReceipt", "updateReceipt", "createReturn", "voidReturn", "updateReturn", "createBill", "voidBill", "updateBill"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

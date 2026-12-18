@@ -1,3 +1,4 @@
+import { localInvoiceOptions, saveLocalParty, tradingLocal, useTradingLocal } from '../offline/tradingData';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { formatMoneyDisplay } from '../utils/money';
 import {
@@ -137,14 +138,17 @@ const SuppliersPage = () => {
   const location = useLocation();
 
   const token = localStorage.getItem('token');
+  const local = useTradingLocal();
+  const localPartyTicket = useRef(null);
+  const savingParty = useRef(false);
 
   const canViewSuppliers = hasPermission('suppliers.view');
   const canCreateSuppliers = hasPermission('suppliers.create');
   const canEditSuppliers = hasPermission('suppliers.edit');
-  const canDeleteSuppliers = hasPermission('suppliers.delete');
+  const canDeleteSuppliers = !local && hasPermission('suppliers.delete');
   const canRestoreSuppliers = hasPermission('suppliers.restore');
   const canMergeSuppliers = hasPermission('suppliers.merge');
-  const canConvertSuppliers = hasPermission('suppliers.convert');
+  const canConvertSuppliers = !local && hasPermission('suppliers.convert');
   const canViewSupplierLedger = hasPermission('suppliers.view_ledger');
 
   const ledgerRestoreRef = useRef(false);
@@ -161,7 +165,7 @@ const SuppliersPage = () => {
     }
 
     try {
-      const data = await fetchSuppliers({
+      const data = local ? (await localInvoiceOptions()).suppliers : await fetchSuppliers({
         search: '',
         type: '',
         status: activeTab === 'hidden' ? 'hidden' : 'active',
@@ -172,7 +176,7 @@ const SuppliersPage = () => {
       console.error(t('alerts.loadSuppliersError'), error);
       setSuppliers([]);
     }
-  }, [canViewSuppliers, activeTab]);
+  }, [local, canViewSuppliers, activeTab]);
 
   useEffect(() => {
     loadSuppliers();
@@ -212,7 +216,7 @@ const SuppliersPage = () => {
       setLedgerLoading(true);
 
       try {
-        const data = await fetchSupplierLedger(supplierId, {
+        const data = local ? await tradingLocal('partyLedger', 'supplier', supplierId, { from: startDate || '', through: endDate || '' }) : await fetchSupplierLedger(supplierId, {
           start: startDate || '',
           end: endDate || '',
         });
@@ -226,7 +230,7 @@ const SuppliersPage = () => {
         setLedgerLoading(false);
       }
     },
-    [ledgerStartDate, ledgerEndDate, canViewSupplierLedger]
+    [local, ledgerStartDate, ledgerEndDate, canViewSupplierLedger]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -437,6 +441,21 @@ const SuppliersPage = () => {
       return;
     }
 
+    if (local) {
+      if (savingParty.current) return;
+      savingParty.current = true;
+      try {
+        await saveLocalParty(localPartyTicket, 'supplier', formData, editingSupplier);
+        setShowForm(false);
+        setEditingSupplier(null);
+        await loadSuppliers();
+      } catch (error) {
+        alert(error.message || t('offline.partyProfileScope'));
+      } finally {
+        savingParty.current = false;
+      }
+      return;
+    }
     try {
       if (editingSupplier) {
         const res = await updateSupplier(editingSupplier._id, formData);
@@ -628,6 +647,7 @@ const SuppliersPage = () => {
     <PageLayout>
       {showForm && (
         <SupplierForm
+          localProfileOnly={local}
           initialData={editingSupplier}
           onSubmit={handleFormSubmit}
           onCancel={() => {
@@ -1116,7 +1136,7 @@ const SuppliersPage = () => {
                   openingBalance={ledgerData?.openingBalance || 0}
                   onRowClick={handleRowClick}
                   onEdit={handleRowClick}
-                  onDeleteEntry={ledgerDelete.deleteEntry}
+                  onDeleteEntry={local ? undefined : ledgerDelete.deleteEntry}
                   canDeleteEntry={ledgerDelete.canDeleteEntry}
                   deletingEntryId={ledgerDelete.deletingEntryId}
                 />

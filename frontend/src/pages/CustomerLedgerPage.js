@@ -1,3 +1,4 @@
+import { localInvoiceOptions, tradingLocal, useTradingLocal } from '../offline/tradingData';
 // 📁 src/pages/CustomerLedgerPage.js
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
@@ -43,6 +44,9 @@ export default function CustomerLedgerPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const isTravelLedger = isTravelContext(location);
+  const offlineWriter = useTradingLocal();
+  const local = offlineWriter && !isTravelLedger;
+  const [localLedgerState, setLocalLedgerState] = useState(null);
   const showLedgerError = useTravelScopedFeedback(isTravelLedger ? 'travel' : '');
 
   const [customers, setCustomers] = useState([]);
@@ -105,7 +109,7 @@ export default function CustomerLedgerPage() {
   }, [printSize]);
 
   const dateFilteredLedger = ledger.filter((e) => {
-    if (!start && !end) return true;
+    if (local || (!start && !end)) return true;
 
     const d = new Date(e.date);
     const s = start ? new Date(start) : null;
@@ -138,6 +142,13 @@ export default function CustomerLedgerPage() {
   }
 
   useEffect(() => {
+    if (local) {
+      let alive = true;
+      localInvoiceOptions().then(({ customers }) => {
+        if (alive) setCustomers(customers);
+      }).catch(() => { if (alive) setCustomers([]); });
+      return () => { alive = false; };
+    }
     if (isTravelLedger) {
       fetchTravelCustomers({ includeBalance: 'true' }, { forceRefresh: true })
         .then((data) => setCustomers(Array.isArray(data) ? data : []))
@@ -155,7 +166,7 @@ export default function CustomerLedgerPage() {
       })
       .then((res) => setCustomers(res.data))
       .catch(console.error);
-  }, [isTravelLedger, token]);
+  }, [isTravelLedger, token, local]);
 
   const load = useCallback(
     async (id, s = '', e = '') => {
@@ -193,7 +204,8 @@ export default function CustomerLedgerPage() {
       setLoading(!ledgerRequestRef.current.hasData);
 
       try {
-        const data = await getLedgerByCustomerId(id, s || '', e || '', {
+        if (local) setLocalLedgerState(null);
+        const data = local ? await tradingLocal('partyLedger', 'customer', String(id), { from: s || '', through: e || '' }) : await getLedgerByCustomerId(id, s || '', e || '', {
           moduleScope: isTravelLedger ? 'travel' : '',
         });
 
@@ -204,6 +216,7 @@ export default function CustomerLedgerPage() {
         setCid(customer._id);
         setCustomerName(customer.name || '');
 
+        if (local) setLocalLedgerState({ asOf: data.asOf });
         setOpening(Number(data?.openingBalance || 0));
         setLedger(ledgerRows);
         ledgerRequestRef.current.hasData = true;
@@ -217,7 +230,7 @@ export default function CustomerLedgerPage() {
         }
       }
     },
-    [customers, isTravelLedger, setCid, setCustomerName]
+    [customers, isTravelLedger, setCid, setCustomerName, local]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -400,7 +413,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalMoneyIn)}
+              {local && !localLedgerState ? '—' : formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -424,7 +437,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalCredit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(totalMoneyOut)}
+              {local && !localLedgerState ? '—' : formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 
@@ -448,7 +461,10 @@ export default function CustomerLedgerPage() {
               {t('ledger.closing')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {formatMoneyDisplay(closingBalance)}
+              {local && !localLedgerState ? '—' : formatMoneyDisplay(closingBalance)}
+              {local && <span className="block text-xs font-normal">{getCurrentLanguage() === 'ur'
+                ? (localLedgerState ? 'محفوظ ابتدائی بیلنس اور مقامی اندراجات' : 'تصدیق شدہ مقامی کھاتہ دستیاب نہیں')
+                : (localLedgerState ? 'Opening snapshot and local entries only' : 'Verified offline ledger unavailable')}</span>}
             </div>
             <div
               style={{
@@ -601,7 +617,7 @@ export default function CustomerLedgerPage() {
             <button
               className="btn btn-primary text-xs md:text-sm"
               style={{ height: window.innerWidth < 768 ? 32 : 36 }}
-              disabled={!cid}
+              disabled={local || !cid}
               onClick={print}
             >
               {t('print')}
@@ -611,7 +627,7 @@ export default function CustomerLedgerPage() {
                 pdfLoading ? 'bg-gray-400 cursor-not-allowed' : 'btn-primary'
               }`}
               style={{ height: window.innerWidth < 768 ? 32 : 36 }}
-              disabled={!cid || pdfLoading}
+              disabled={local || !cid || pdfLoading}
               onClick={async () => {
                 if (!cid) return;
 
@@ -673,7 +689,7 @@ export default function CustomerLedgerPage() {
                 boxShadow: '0 2px 6px rgba(0,0,0,0.15)',
                 transition: 'all 0.2s ease',
               }}
-              disabled={!cid}
+              disabled={local || !cid}
               onClick={() =>
                 navigate(
                   `/customer-ledger/${cid}/detail${isTravelLedger ? '?moduleScope=travel' : ''}`,
@@ -707,14 +723,14 @@ export default function CustomerLedgerPage() {
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
-                disabled={!cid}
+                disabled={local || !cid}
                 onClick={() => navigate(`/customer-aging-ledger/${cid}`)}
               >
                 {window.innerWidth < 768 ? <FaRegClock size={14} /> : t('agingLedger.title')}
               </button>
             )}
             <button
-              disabled={!cid}
+              disabled={local || !cid}
               onClick={() => setShowShareModal(true)}
               style={{
                 height: window.innerWidth < 768 ? 32 : 36,
@@ -831,7 +847,7 @@ export default function CustomerLedgerPage() {
             ledgerData={dateFilteredLedger}
             search={search}
             openingBalance={opening}
-            onDeleteEntry={ledgerDelete.deleteEntry}
+            onDeleteEntry={local ? undefined : ledgerDelete.deleteEntry}
             canDeleteEntry={ledgerDelete.canDeleteEntry}
             deletingEntryId={ledgerDelete.deletingEntryId}
             compactActions={isTravelLedger}

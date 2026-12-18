@@ -951,3 +951,8 @@ exports.getExpenseById = async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createExpense", "updateExpense", "deleteExpense"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

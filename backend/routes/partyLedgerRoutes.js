@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const { protect } = require("../middleware/authMiddleware");
+const { requirePartyLedgerAccess } = require("../middleware/partyLedgerAccess");
 
 const {
   getPartyLedger,
@@ -14,6 +15,9 @@ const {
 } = require("../controllers/partyDetailLedgerPrintController");
 
 router.use(protect);
+
+// Same scope resolver and permissions as the Party ledger print routes.
+router.use(requirePartyLedgerAccess);
 
 router.get("/balance/:partyId", getPartyBalance);
 

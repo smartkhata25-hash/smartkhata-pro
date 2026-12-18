@@ -12,6 +12,7 @@ import ProductDropdown from './ProductDropdown';
 import PurchaseInvoiceSearchModal from './PurchaseInvoiceSearchModal';
 import AttachmentViewerModal from './AttachmentViewerModal';
 import { t } from '../i18n/i18n';
+import { localInvoiceOptions, tradingLocal, useLocalInvoicePreview, useTradingLocal } from '../offline/tradingData';
 import useFormPersist from '../hooks/useFormPersist';
 import { hasPermission } from '../utils/permissionHelper';
 import {
@@ -20,7 +21,14 @@ import {
   getBusinessTimeInputValue,
 } from '../utils/localDateTime';
 
+const DISCOUNTED_PURCHASE_RULE = 'trading-purchase-gross-discount-v2';
+
 const PurchaseReturnForm = ({ token }) => {
+  const local = useTradingLocal();
+  const ticket = useRef(null);
+  const saving = useRef(false);
+  const preview = useLocalInvoicePreview();
+  const [source, setSource] = useState(null);
   const getCurrentTime = () => getBusinessTimeInputValue();
 
   const { id } = useParams();
@@ -57,6 +65,7 @@ const PurchaseReturnForm = ({ token }) => {
   const [paymentType, setPaymentType] = useState('cash');
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [originalInvoiceId, setOriginalInvoiceId] = useState('');
+  const [linkedReturnNet, setLinkedReturnNet] = useState(null);
   const [isOpeningReturn, setIsOpeningReturn] = useState(false);
   const [openingReturnAmount, setOpeningReturnAmount] = useState(0);
   const [loadedReturnId, setLoadedReturnId] = useState('');
@@ -83,6 +92,8 @@ const PurchaseReturnForm = ({ token }) => {
   // 🔁 Populate (Edit Mode)
   const populateForm = useCallback(
     (data) => {
+      setOriginalInvoiceId(data.originalInvoiceId || '');
+      setLinkedReturnNet(data.accountingRuleVersion === DISCOUNTED_PURCHASE_RULE ? Number(data.totalAmount) : null);
       setBillNo(data.billNo || '');
       setSupplierName(data.supplierName || '');
       setSupplierPhone(data.supplierPhone || '');
@@ -180,6 +191,7 @@ const PurchaseReturnForm = ({ token }) => {
 
     const loadFormOptions = async () => {
       try {
+        if (local) { applyOptions(await localInvoiceOptions('supplier')); return; }
         const cachedOptions = purchaseInvoiceService.getCachedPurchaseInvoiceFormOptions?.();
 
         if (cachedOptions) {
@@ -202,13 +214,13 @@ const PurchaseReturnForm = ({ token }) => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [local]);
 
   useEffect(() => {
     let active = true;
 
     const loadPurchaseHistory = async () => {
-      if (!selectedProductId || !supplierId) {
+      if (local || !selectedProductId || !supplierId) {
         setItemHistory([]);
         setLoadingHistory(false);
         return;
@@ -265,7 +277,7 @@ const PurchaseReturnForm = ({ token }) => {
     return () => {
       active = false;
     };
-  }, [selectedProductId, supplierId, selectedSupplierType]);
+  }, [local, selectedProductId, supplierId, selectedSupplierType]);
 
   // 🔁 Auto select cash account when method changes
   useEffect(() => {
@@ -301,7 +313,7 @@ const PurchaseReturnForm = ({ token }) => {
 
   const totalAmount = isOpeningReturn
     ? Number(openingReturnAmount || 0)
-    : items.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0);
+    : linkedReturnNet ?? items.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0);
 
   const formState = {
     items,
@@ -317,6 +329,7 @@ const PurchaseReturnForm = ({ token }) => {
     accountId,
     paymentType,
     originalInvoiceId,
+    linkedReturnNet,
     isOpeningReturn,
     openingReturnAmount,
   };
@@ -344,6 +357,7 @@ const PurchaseReturnForm = ({ token }) => {
       accountId: '',
       paymentType: 'cash',
       originalInvoiceId: '',
+      linkedReturnNet: null,
       isOpeningReturn: false,
       openingReturnAmount: 0,
     };
@@ -375,6 +389,7 @@ const PurchaseReturnForm = ({ token }) => {
     setPaymentType(data.paymentType || 'cash');
 
     setOriginalInvoiceId(data.originalInvoiceId || '');
+    setLinkedReturnNet(data.originalInvoiceId && Number.isFinite(data.linkedReturnNet) ? data.linkedReturnNet : null);
 
     setIsOpeningReturn(data.isOpeningReturn === true);
 
@@ -478,6 +493,8 @@ const PurchaseReturnForm = ({ token }) => {
       setPaymentType('cash');
 
       setOriginalInvoiceId('');
+      setSource(null);
+      setLinkedReturnNet(null);
 
       setIsOpeningReturn(false);
       setOpeningReturnAmount(0);
@@ -535,6 +552,36 @@ const PurchaseReturnForm = ({ token }) => {
     if (!supplierName.trim()) return alert(t('alerts.selectSupplier'));
     if (!isOpeningReturn && filteredItems.length === 0) return alert(t('alerts.addProduct'));
     if (returnMethod === 'cash' && !accountId) return alert(t('alerts.selectAccount'));
+
+    if (local) {
+      if (saving.current) return;
+      if (id || !source || source._id !== originalInvoiceId || supplierId !== source.supplier ||
+          isOpeningReturn || attachments.length || returnMethod !== 'adjust' ||
+          filteredItems.some((item) => !source.items.some((original) => original.productId === item.productId &&
+            original.price === Number(item.price) && Number(item.quantity) <= original.quantity))) {
+        alert(t('purchase.offlineReturnScope'));
+        return;
+      }
+      saving.current = true;
+      try {
+        ticket.current ??= await tradingLocal('draft');
+        if (returnDate !== ticket.current.businessDate) throw new Error(t('purchase.offlineReturnDate'));
+        const result = await tradingLocal('save', 'purchase-return.create', ticket.current, {
+          originalId: source._id,
+          items: filteredItems.map(({ productId, quantity }) => ({ productId, quantity: Number(quantity) })),
+          notes,
+        });
+        ticket.current = null;
+        await handleRevert();
+        if (action === 'close') navigate('/dashboard');
+        else await preview.open(result.source.id).catch(() => alert(t('alerts.invoiceSaved')));
+      } catch (error) {
+        alert(error.message || t('purchase.offlineReturnScope'));
+      } finally {
+        saving.current = false;
+      }
+      return;
+    }
 
     // 🔥 Auto match supplier by name in edit mode
     let finalSupplierId = supplierId;
@@ -704,17 +751,32 @@ const PurchaseReturnForm = ({ token }) => {
   };
 
   // 🔍 When Purchase Invoice Selected
-  const handleInvoiceSelect = (invoice) => {
+  const handleInvoiceSelect = async (invoice) => {
     if (!invoice) return;
+    if (local) {
+      try {
+        invoice = await tradingLocal('returnSource', 'purchase.create', invoice._id);
+        setSource(invoice);
+        setReturnMethod('adjust');
+        setIsOpeningReturn(false);
+      } catch {
+        alert(t('purchase.offlineReturnScope'));
+        return;
+      }
+    }
 
     setShowSearchModal(false);
     setOriginalInvoiceId(invoice._id);
+    const discounted = invoice.accountingRuleVersion === DISCOUNTED_PURCHASE_RULE &&
+      Number(invoice.discountAmount) > 0;
+    setLinkedReturnNet(discounted ? Number(invoice.grandTotal) : null);
+    if (discounted) setIsOpeningReturn(false);
 
     setBillNo(`PR-${invoice.billNo}`);
     setSupplierName(invoice.supplierName);
     setSupplierPhone(invoice.supplierPhone);
-    setSupplierId(invoice.supplier?._id || invoice.supplier);
-    setSelectedSupplierType('supplier');
+    setSupplierId(invoice.partyId?._id || invoice.partyId || invoice.supplier?._id || invoice.supplier);
+    setSelectedSupplierType(invoice.partyId ? 'party' : 'supplier');
 
     setAttachments([]);
     setModalAttachment(null);
@@ -727,7 +789,7 @@ const PurchaseReturnForm = ({ token }) => {
       const matchedProduct = productList.find((p) => p._id === (i.productId?._id || i.productId));
 
       return {
-        productId: i.productId,
+        productId: i.productId?._id || i.productId,
         name: matchedProduct?.name || '',
         quantity: i.quantity,
         price: i.price,
@@ -742,6 +804,8 @@ const PurchaseReturnForm = ({ token }) => {
 
   return (
     <div className="p-4 bg-white rounded shadow-md">
+      {local && <p role="status" className="mb-2 text-sm">{t('purchase.offlineReturnScope')}</p>}
+      {preview.modal}
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold">
           {id ? `✏️ ${t('purchase.editReturn')}` : `🔁 ${t('purchase.newReturn')}`}
@@ -827,7 +891,7 @@ const PurchaseReturnForm = ({ token }) => {
           onChange={(e) => setReturnMethod(e.target.value)}
         >
           <option value="adjust">{t('purchase.adjustPayable')}</option>
-          <option value="cash">{t('purchase.cashReceived')}</option>
+          {!local && <option value="cash">{t('purchase.cashReceived')}</option>}
         </select>
 
         {returnMethod === 'cash' && (
@@ -1132,7 +1196,7 @@ const PurchaseReturnForm = ({ token }) => {
               ✕
             </button>
           )}
-          {((id && canEditPurchaseReturns) || (!id && canCreatePurchaseReturns)) && (
+          {((id && canEditPurchaseReturns && linkedReturnNet === null) || (!id && canCreatePurchaseReturns)) && (
             <>
               <button
                 type="button"
@@ -1164,6 +1228,7 @@ const PurchaseReturnForm = ({ token }) => {
       </div>
       {canViewPurchaseReturns && showSearchModal && (
         <PurchaseInvoiceSearchModal
+          retainedOnly={local}
           onSelect={handleInvoiceSelect}
           onClose={() => setShowSearchModal(false)}
         />

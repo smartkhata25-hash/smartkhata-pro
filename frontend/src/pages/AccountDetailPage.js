@@ -5,11 +5,13 @@ import AccountTransactionTable from '../components/AccountTransactionTable';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 import { attachAccountRunningBalances } from '../utils/accountRunningBalance';
+import { tradingLocal, useTradingLocal } from '../offline/tradingData';
 
 const AccountDetailPage = () => {
   const location = useLocation();
 
   const navigate = useNavigate();
+  const offlineWriter = useTradingLocal();
 
   const pathIsInstallments = location.pathname.startsWith('/installments/accounts');
   const canViewAccountTransactions = pathIsInstallments
@@ -131,9 +133,27 @@ const AccountDetailPage = () => {
     [calculateBalanceFromTxns, getSafeBalance, isInstallmentsScoped, isTravelScoped]
   );
 
+  // Offline (Windows writer, Trading): the verified balance when the offline copy was taken, then every entry saved
+  // on this computer. The engine refuses a ledger that does not end at the current balance.
+  const local = offlineWriter && moduleScope === 'trading' && (isCashView || isBankView);
+  const loadLocalAccount = useCallback(async (account) => {
+    const result = await tradingLocal('accountLedger', account._id, { from: '', through: '' });
+    const asOf = new Date(result.asOf).toISOString().slice(0, 10);
+    setTransactions([
+      { _id: 'verified-' + account._id, date: asOf, billNo: '', description: t('offline.verifiedBalance'), debit: 0, credit: 0,
+        runningBalance: result.openingBalance },
+      ...result.ledger.map((row) => ({ ...row, description: t('offline.savedOnComputer'), runningBalance: row.balance })),
+    ]);
+    setSelectedAccount({ ...account, balance: result.account.balance, actualBalance: result.account.balance });
+  }, []);
+
   const loadSingleAccount = useCallback(
     async (account) => {
       if (!canViewAccountTransactions) {
+        return;
+      }
+      if (local) {
+        await loadLocalAccount(account);
         return;
       }
 
@@ -163,7 +183,7 @@ const AccountDetailPage = () => {
 
       setSelectedAccount(buildAccountState(account, safeTxns));
     },
-    [buildAccountState, buildOperationalTransactions, canViewAccountTransactions, getTxnCacheKey, moduleScope]
+    [buildAccountState, buildOperationalTransactions, canViewAccountTransactions, getTxnCacheKey, moduleScope, local, loadLocalAccount]
   );
 
   useEffect(() => {
@@ -173,6 +193,19 @@ const AccountDetailPage = () => {
       }
 
       try {
+        if (local) {
+          const options = await tradingLocal('invoiceOptions');
+          const rows = options.balanceAccounts.filter(({ category }) => isCashView ? category === 'cash'
+            : bankAccountCategories.has(String(category || '').toLowerCase())).map((account) => ({ ...account, _id: account.id }));
+          if (!rows.length) {
+            alert(isCashView ? t('alerts.cashAccountNotFound') : t('alerts.noBankAccounts'));
+            return;
+          }
+          setAccounts(rows);
+          await loadLocalAccount(rows.find(({ _id }) => _id === requestedAccountId) || rows[0]);
+          return;
+        }
+
         /* ================= CASH ================= */
         if (isCashView && isTravelScoped) {
           const all = await getAccounts(true, { moduleScope });
@@ -397,12 +430,14 @@ const AccountDetailPage = () => {
         }
       } catch (err) {
         console.error(err);
-        alert(t('alerts.accountsLoadFailed'));
+        alert(local ? err.message : t('alerts.accountsLoadFailed'));
       }
     };
 
     loadData();
   }, [
+    local,
+    loadLocalAccount,
     pathname,
     isCashView,
     isBankView,

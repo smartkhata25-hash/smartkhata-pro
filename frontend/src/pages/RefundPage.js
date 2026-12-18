@@ -2,9 +2,11 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import RefundInvoiceForm from '../components/RefundInvoiceForm';
 import { t } from '../i18n/i18n';
+import { useTradingLocal } from '../offline/tradingData';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 export default function RefundPage() {
+  const local = useTradingLocal();
   const token = localStorage.getItem('token');
   const { id } = useParams();
 
@@ -19,7 +21,7 @@ export default function RefundPage() {
   // 🔹 Fetch sales history
   const fetchSalesHistory = useCallback(
     async (customerId, productId) => {
-      if (!customerId || !productId) {
+      if (local || !customerId || !productId) {
         setSalesHistory([]);
         return;
       }
@@ -50,7 +52,7 @@ export default function RefundPage() {
         setLoadingHistory(false);
       }
     },
-    [token]
+    [local, token]
   );
 
   // 🔁 Trigger fetch

@@ -3,6 +3,7 @@ import { fetchProductLedger } from '../services/productLedgerService';
 import { fetchProducts } from '../services/inventoryService';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../i18n/i18n';
+import { localInvoiceOptions, tradingLocal, useLocalInvoicePreview, useTradingLocal } from '../offline/tradingData';
 import { formatBusinessDateForDisplay } from '../utils/localDateTime';
 import { buildPrintQuery, downloadBackendPdf } from '../utils/backendPrintDocument';
 import { formatDocumentReference } from '../utils/referenceDisplay';
@@ -10,6 +11,9 @@ import { formatDocumentReference } from '../utils/referenceDisplay';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 const ProductLedger = ({ productId }) => {
+  const local = useTradingLocal();
+  const localPreview = useLocalInvoicePreview();
+  const [error, setError] = useState('');
   const [ledger, setLedger] = useState(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -28,26 +32,38 @@ const ProductLedger = ({ productId }) => {
   const navigate = useNavigate();
 
   const loadLedger = async () => {
-    const data = await fetchProductLedger(selectedProduct, startDate, endDate);
-    setLedger(data);
+    if (!selectedProduct) return;
+    setError('');
+    try {
+      const data = local ? await tradingLocal('productLedger', selectedProduct, { from: startDate, through: endDate }) :
+        await fetchProductLedger(selectedProduct, startDate, endDate);
+      setLedger(data);
+    } catch {
+      setLedger(null);
+      setError(t('inventory.offlineStockUnavailable'));
+    }
   };
   useEffect(() => {
     const loadProducts = async () => {
-      const data = await fetchProducts();
+      const data = local ? (await localInvoiceOptions()).products : await fetchProducts();
       setProducts(data);
     };
-    loadProducts();
-  }, []);
+    loadProducts().catch(() => { setProducts([]); });
+  }, [local]);
 
   useEffect(() => {
+    let active = true;
+    setLedger(null);
+    setError('');
     if (selectedProduct) {
-      const load = async () => {
-        const data = await fetchProductLedger(selectedProduct, startDate, endDate);
-        setLedger(data);
-      };
-      load();
+      const data = local ? tradingLocal('productLedger', selectedProduct, { from: startDate, through: endDate }) :
+        fetchProductLedger(selectedProduct, startDate, endDate);
+      data.then((value) => { if (active) setLedger(value); }).catch(() => {
+        if (active) setError(t('inventory.offlineStockUnavailable'));
+      });
     }
-  }, [selectedProduct, startDate, endDate]);
+    return () => { active = false; };
+  }, [local, selectedProduct, startDate, endDate]);
 
   const buildProductLedgerQuery = () =>
     buildPrintQuery({
@@ -58,7 +74,7 @@ const ProductLedger = ({ productId }) => {
     });
 
   const handlePDF = async () => {
-    if (!selectedProduct) return;
+    if (local || !selectedProduct) return;
 
     try {
       const selectedName = products.find((p) => p._id === selectedProduct)?.name || 'Product';
@@ -76,7 +92,7 @@ const ProductLedger = ({ productId }) => {
     return <p style={{ padding: '20px' }}>🔍 {t('inventory.selectProductMessage')}</p>;
   }
 
-  if (!ledger) return <p>{t('common.loading')}</p>;
+  if (!ledger) return <p role={error ? 'alert' : 'status'}>{error || t('common.loading')}</p>;
 
   const { openingStock, purchases = [], sales = [], refunds = [], purchaseReturns = [] } = ledger;
 
@@ -145,6 +161,10 @@ const ProductLedger = ({ productId }) => {
   }, openingStock);
 
   const handleRowClick = (entry) => {
+    if (local) {
+      if (entry.invoiceId) void localPreview.open(entry.invoiceId).catch((cause) => alert(cause.message));
+      return;
+    }
     if (entry.type === 'Adjust') {
       navigate('/stock-history');
       return;
@@ -165,6 +185,8 @@ const ProductLedger = ({ productId }) => {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {local && <p className="text-sm" role="status">{t('inventory.offlineStockScope')}</p>}
+      {localPreview.modal}
       {/* 🔥 PRO TOOLBAR */}
       <div
         style={{

@@ -2,21 +2,33 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const path = require("path");
+const mongoose = require("mongoose");
 const profitRoutes = require("./routes/profitRoutes");
 const employeeRoutes = require("./routes/employeeRoutes");
 
 const app = express();
 
 // Middleware
-app.use(cors());
+const allowedOrigins = process.env.SMARTKHATA_CORS_ORIGINS?.split(",").map((origin) => origin.trim()).filter(Boolean);
+app.use(cors(allowedOrigins?.length ? {
+  origin(origin, callback) {
+    callback(null, Boolean(origin && allowedOrigins.includes(origin)));
+  },
+} : undefined));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+
+app.get("/healthz", (_req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+});
 
 // Static folder
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // Routes
 app.use("/api/auth", require("./routes/authRoutes"));
+app.use("/api/offline-read", require("./routes/offlineReadRoutes"));
 app.use("/api/invite", require("./routes/inviteRoutes"));
 app.use("/api/users", require("./routes/userRoutes"));
 app.use("/api/accounts", require("./routes/accountRoutes"));

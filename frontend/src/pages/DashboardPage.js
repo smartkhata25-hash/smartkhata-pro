@@ -7,6 +7,7 @@ import PermissionGuard from '../components/PermissionGuard';
 import { hasPermission } from '../utils/permissionHelper';
 import { getAccounts, getCashSummary } from '../services/accountService';
 import { getTradingDashboardAccountBalances } from '../utils/tradingDashboardAccountBalances';
+import { localInvoiceOptions, useTradingLocal } from '../offline/tradingData';
 
 const getCardsSessionKey = () => {
   const userId = localStorage.getItem('userId') || 'default';
@@ -16,6 +17,7 @@ const getCardsSessionKey = () => {
 
 const DashboardPage = () => {
   const navigate = useNavigate();
+  const local = useTradingLocal();
 
   const { dashboardSummary, dashboardSummaryLoading, fetchDashboardSummary, refreshDashboard } =
     useOutletContext();
@@ -57,6 +59,15 @@ const DashboardPage = () => {
   const loadCurrentAccountBalances = useCallback(async ({ forceRefresh = false } = {}) => {
     try {
       setAccountBalancesLoading(true);
+      if (local) {
+        setCurrentAccountBalances({ totalCash: null, totalBank: null });
+        const { balanceAccounts } = await localInvoiceOptions();
+        const amount = (categories) => balanceAccounts.filter(({ category }) => categories.includes(category))
+          .reduce((sum, account) => sum + account.balance, 0);
+        const balances = { totalCash: amount(['cash']), totalBank: amount(['bank', 'online', 'cheque', 'wallet']) };
+        setCurrentAccountBalances(balances);
+        return balances;
+      }
       const [cashSummary, accounts] = await Promise.all([
         getCashSummary({ moduleScope: 'trading' }),
         getAccounts({ moduleScope: 'trading', forceRefresh }),
@@ -65,12 +76,13 @@ const DashboardPage = () => {
       setCurrentAccountBalances(balances);
       return balances;
     } catch (error) {
+      if (local) setCurrentAccountBalances({ totalCash: null, totalBank: null });
       console.error('Trading dashboard account balances fetch failed:', error);
       return null;
     } finally {
       setAccountBalancesLoading(false);
     }
-  }, []);
+  }, [local]);
 
   useEffect(() => {
     try {
@@ -131,7 +143,7 @@ const DashboardPage = () => {
 
   const loadSummary = useCallback(
     async ({ forceRefresh = false } = {}) => {
-      if (!canViewSummaryCards || !showCards) {
+      if (local || !canViewSummaryCards || !showCards) {
         return null;
       }
 
@@ -147,7 +159,7 @@ const DashboardPage = () => {
         params,
       });
     },
-    [canViewSummaryCards, showCards, buildSummaryParams, fetchDashboardSummary, refreshDashboard]
+    [local, canViewSummaryCards, showCards, buildSummaryParams, fetchDashboardSummary, refreshDashboard]
   );
 
   useEffect(() => {
@@ -278,35 +290,35 @@ font-medium h-[36px]"
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-6">
           <DashboardCard
             title={t('totalSales')}
-            value={summary.totalSales}
+            value={local ? null : summary.totalSales}
             accent="bg-blue-500"
             onClick={() => navigate('/sales-invoices')}
           />
 
           <DashboardCard
             title={t('totalExpenses')}
-            value={summary.totalExpenses}
+            value={local ? null : summary.totalExpenses}
             accent="bg-red-500"
             onClick={() => navigate('/expenses')}
           />
 
           <DashboardCard
             title={t('handCash')}
-            value={currentAccountBalances.totalCash ?? 0}
+            value={local ? currentAccountBalances.totalCash : currentAccountBalances.totalCash ?? 0}
             accent="bg-green-500"
             onClick={() => navigate('/accounts/cash')}
           />
 
           <DashboardCard
             title={t('bankAccounts')}
-            value={currentAccountBalances.totalBank ?? 0}
+            value={local ? currentAccountBalances.totalBank : currentAccountBalances.totalBank ?? 0}
             accent="bg-indigo-500"
             onClick={() => navigate('/accounts/bank')}
           />
 
           <DashboardCard
             title={t('netProfit')}
-            value={summary.netProfit}
+            value={local ? null : summary.netProfit}
             accent={Number(summary.netProfit || 0) >= 0 ? 'bg-green-500' : 'bg-red-500'}
             onClick={() => {
               setProfitData(summary);
@@ -416,7 +428,7 @@ const DashboardCard = ({ title, value, onClick, accent }) => {
         <h4 className="text-sm text-gray-500 font-medium">{title}</h4>
 
         <p className="mt-2 text-2xl font-bold text-gray-800">
-          {Number(value || 0).toFixed(0)}
+          {value == null || !Number.isFinite(Number(value)) ? '—' : Number(value).toFixed(0)}
         </p>
       </div>
     </div>

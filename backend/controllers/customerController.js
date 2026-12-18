@@ -2142,3 +2142,9 @@ module.exports = {
 
   getCustomerDetailedLedger,
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["addCustomer", "addTravelCustomer", "updateTravelCustomer", "deleteTravelCustomer", "restoreTravelCustomer",
+  "convertTravelCustomerToParty", "updateCustomer", "deleteCustomer", "restoreCustomer", "confirmMergeCustomers", "convertCustomerToParty"]) {
+  module.exports[operation] = withLegacyFinancialFence(module.exports[operation]);
+}

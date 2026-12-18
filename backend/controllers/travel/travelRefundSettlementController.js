@@ -116,3 +116,10 @@ exports.reverseVendorRefundReceipt = async (req, res) => {
     return sendError(res, error, "Vendor refund receipt reversal failed");
   }
 };
+
+const { withLegacyFinancialFence } = require("../../services/financialFence");
+for (const operation of [
+  "payCustomerRefund", "reverseCustomerRefundPayment", "receiveVendorRefund", "reverseVendorRefundReceipt",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

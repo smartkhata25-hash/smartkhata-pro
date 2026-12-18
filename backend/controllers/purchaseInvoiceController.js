@@ -1,4 +1,5 @@
 const PurchaseInvoice = require("../models/PurchaseInvoice");
+const PurchaseReturn = require("../models/PurchaseReturn");
 
 const JournalEntry = require("../models/JournalEntry");
 const Supplier = require("../models/Supplier");
@@ -20,7 +21,18 @@ const {
 } = require("../utils/moduleScope");
 
 const fs = require("fs");
-const { recalculateAccountBalance } = require("../utils/accountHelper");
+const { recalculateAccountBalances } = require("../utils/accountHelper");
+const { recordTradingReplicaChange } = require("../services/tradingReplicaJournal");
+const { createHash } = require("node:crypto");
+const { isPeriodLocked } = require("../utils/periodLockHelper");
+const { fenceCloudFinancialWrite } = require("../services/financialFence");
+const { PURCHASE_RULE, calculatePurchaseTotals, lockPurchaseInventory } = require("../utils/purchaseAccounting");
+const { sourceLines } = require("../services/tradingPostingRules");
+const {
+  describePurchaseFiles,
+  stagePurchaseFiles,
+  consumePurchaseFileStage,
+} = require("../services/purchaseAttachmentStaging");
 const {
   uploadFile,
   deleteFile,
@@ -155,6 +167,15 @@ const getTradingSupplierQuery = (userId, extra = {}) =>
     },
     MODULE_SCOPES.TRADING,
   );
+
+const purchaseJournalFilter = (userId, invoiceId) => ({
+  createdBy: userId,
+  $or: [{ referenceId: invoiceId }, { invoiceId }],
+  sourceType: { $in: ["purchase_invoice", "opening_purchase_invoice", "purchase_payment", "purchase_discount"] },
+  isDeleted: false,
+});
+
+const journalAccounts = (journals) => journals.flatMap(({ lines }) => lines.map(({ account }) => account));
 
 const getPurchaseFormVersions = async (userId) => {
   const [
@@ -436,298 +457,338 @@ const getPurchaseInvoiceFormOptions = asyncHandler(async (req, res) => {
 });
 
 // ✅ Create Purchase Invoice
-const addPurchaseInvoice = asyncHandler(async (req, res) => {
-  const {
-    billNo,
-    invoiceDate,
-    invoiceTime,
-    supplierName,
-    supplierPhone,
-    totalAmount,
-    discountPercent,
-    discountAmount,
-    grandTotal,
-    paidAmount,
-    paymentType,
-    accountId,
-    items,
-    partyId,
-    isOpening,
-  } = req.body;
+const purchaseError = (statusCode, code, message) =>
+  Object.assign(new Error(message), { statusCode, code });
 
-  // ✅ STATUS CALCULATION (ADD HERE)
-  let status = "Unpaid";
-  if (paidAmount >= grandTotal) status = "Paid";
-  else if (paidAmount > 0) status = "Partial";
+const canonicalPurchasePayload = (value) => {
+  if (Array.isArray(value)) return value.map(canonicalPurchasePayload);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [
+    key, canonicalPurchasePayload(value[key]),
+  ]));
+};
 
-  let parsedItems = typeof items === "string" ? JSON.parse(items) : items;
-  parsedItems =
-    isOpening === true || isOpening === "true"
-      ? []
-      : parsedItems.filter((i) => i.productId && i.quantity > 0 && i.price > 0);
+async function findPurchaseReceipt(filter, hash, session = null) {
+  if (!filter) return null;
+  const query = PurchaseInvoice.findOne(filter).select("createReceipt").read("primary");
+  if (session) query.session(session);
+  else query.readConcern("majority");
+  const invoice = await query.lean();
+  if (!invoice) return null;
+  if (hash && invoice.createReceipt?.hash !== hash) {
+    throw purchaseError(409, "PURCHASE_REQUEST_CONFLICT",
+      "This save was already used with different invoice data. Check the original purchase before submitting again.");
+  }
+  return invoice.createReceipt?.response || null;
+}
 
-  const userId = req.user?.id || req.userId;
+const getPurchaseCreateReceipt = asyncHandler(async (req, res) => {
+  const createRequestKey = String(req.get("Idempotency-Key") || "").trim();
+  if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(createRequestKey)) {
+    return res.status(400).json({ code: "PURCHASE_REQUEST_KEY", message: "Invalid purchase request key." });
+  }
+  const receipt = await findPurchaseReceipt({ userId: req.user.id, createRequestKey });
+  if (!receipt || (Number(receipt.data.paidAmount) > 0 && !canPayPurchaseBill(req))) {
+    return res.status(404).json({ code: "PURCHASE_RECEIPT_UNAVAILABLE", message: "No confirmed purchase receipt is available." });
+  }
+  return res.json(receipt);
+});
 
-  if (Number(paidAmount || 0) > 0 && !canPayPurchaseBill(req)) {
-    return res.status(403).json({
-      message: "You do not have permission to pay purchase bills",
-    });
+let purchaseRequestIndexVerifiedUntil = 0;
+async function requirePurchaseRequestIndex() {
+  if (Date.now() < purchaseRequestIndexVerifiedUntil) return;
+  const indexes = await PurchaseInvoice.listIndexes();
+  const index = indexes.find(({ name }) => name === "purchase_create_request_unique");
+  if (!index?.unique || index.key?.userId !== 1 || index.key?.createRequestKey !== 1 ||
+      Object.keys(index.key).length !== 2 ||
+      index.partialFilterExpression?.createRequestKey?.$type !== "string" ||
+      Object.keys(index.partialFilterExpression).length !== 1) {
+    throw new Error("Purchase create request index unavailable");
+  }
+  purchaseRequestIndexVerifiedUntil = Date.now() + 60_000;
+}
+
+async function postPurchase({ userId, input, date, attachments, requestKey, session }) {
+  const { billNo, invoiceTime, supplierName, supplierPhone, supplierId, partyId, isOpening,
+    items, totalAmount, discountPercent, discountAmount, grandTotal, paidAmount, paymentType,
+    accountId, description } = input;
+
+  // All purchases for this tenant write the same record before resolving suppliers
+  // and reading balances. A concurrent purchase must retry with a fresh snapshot.
+  const inventory = await lockPurchaseInventory(userId, session);
+  if (!inventory) throw purchaseError(400, "PURCHASE_ACCOUNT", "Inventory account not found");
+  if (await isPeriodLocked(userId, date, session)) {
+    throw purchaseError(403, "PURCHASE_PERIOD_LOCKED", "This accounting period is locked.");
   }
 
-  const attachments = await uploadPurchaseFiles(req.files, userId);
-
-  const attachmentPath = attachments[0]?.key || "";
-  const attachmentType = attachments[0]?.type || "";
+  const debitAccount = isOpening
+    ? await Account.findOne({
+      code: "OPENING_BALANCE", userId, moduleScope: { $nin: ["travel", "weaving", "installments"] },
+    }).session(session)
+    : inventory;
+  if (!debitAccount) {
+    throw purchaseError(400, "PURCHASE_ACCOUNT", "Opening Balance account not found");
+  }
 
   let supplier = null;
   let party = null;
-  let counterPartyAccountId = null;
-
   if (partyId) {
     party = await Party.findOne({
-      _id: partyId,
-      userId,
-      isDeleted: false,
-      isActive: true,
-    });
-
-    if (!party || !party.account) {
-      return res.status(400).json({ message: "Party account not linked" });
-    }
-
-    counterPartyAccountId = party.account;
+      _id: partyId, userId, isDeleted: false, isActive: true, role: { $in: ["supplier", "both"] },
+      moduleScope: { $ne: "travel" },
+    }).session(session);
   } else {
-    supplier = await Supplier.findOne({
-      name: {
-        $regex: new RegExp(`^${supplierName.trim()}$`, "i"),
-      },
-      userId,
-      isDeleted: false,
-    });
+    const escapedName = supplierName.trim().replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+    const match = supplierId
+      ? { _id: supplierId }
+      : { name: { $regex: new RegExp("^" + escapedName + "$", "i") } };
+    supplier = await Supplier.findOne(getTradingSupplierQuery(userId, {
+      ...match, isDeleted: false,
+    })).session(session);
 
-    if (!supplier) {
-      const account = await Account.create({
-        name: supplierName,
-        type: "Liability",
-        normalBalance: "credit",
-        category: "supplier",
-        userId,
-      });
-
-      supplier = await Supplier.create({
-        name: supplierName,
-        phone: supplierPhone,
-        account: account._id,
-        userId,
-      });
+    if (!supplier && !supplierId) {
+      const newAccountId = new mongoose.Types.ObjectId();
+      const account = await new Account({
+        _id: newAccountId, userId, name: supplierName, code: "PUR-SUP-" + newAccountId,
+        type: "Liability", normalBalance: "credit", category: "supplier",
+      }).save({ session });
+      supplier = await new Supplier({
+        name: supplierName, phone: supplierPhone, account: account._id, userId,
+      }).save({ session });
     }
-
-    if (!supplier.account) {
-      return res.status(400).json({ message: "Supplier account not linked" });
-    }
-
-    counterPartyAccountId = supplier.account;
   }
 
-  // 💾 Save invoice
-  const parsedInvoiceDate = parseBusinessDateTime(invoiceDate || new Date(), invoiceTime, {
-    defaultTime: "00:00",
-    label: "purchase invoice date",
-  });
-
-  const invoice = await PurchaseInvoice.create({
-    billNo,
-    invoiceDate: parsedInvoiceDate,
-
-    invoiceTime,
-    supplier: supplier?._id || null,
-    partyId: party?._id || null,
-    supplierName,
-    supplierPhone,
-    totalAmount,
-    discountPercent,
-    discountAmount,
-    grandTotal,
-    paidAmount,
-    paymentType,
-    status,
-    accountId: paidAmount > 0 ? accountId : null,
-    attachments,
-    attachment: attachmentPath,
-    attachmentType,
-    items: parsedItems,
-    isOpening: isOpening === true || isOpening === "true",
-    userId,
-  });
-
-  // 🔹 Inventory account nikalein
-  const inventoryAccount = await Account.findOne({
-    code: "INVENTORY",
-    userId,
-  });
-  if (!inventoryAccount) {
-    return res.status(400).json({
-      message: "Inventory account not found",
-    });
+  const counterPartyAccountId = (party || supplier)?.account;
+  if (!counterPartyAccountId || !await Account.exists({
+    _id: counterPartyAccountId, userId,
+  }).session(session)) {
+    throw purchaseError(400, "PURCHASE_COUNTERPARTY", "Supplier or party account not linked");
+  }
+  if (paidAmount > 0 && (!accountId || !await Account.exists({
+    _id: accountId, userId, type: "Asset", isActive: { $ne: false },
+    moduleScope: { $nin: ["travel", "weaving", "installments"] },
+    category: { $in: ["cash", "bank", "online", "cheque"] },
+  }).session(session))) {
+    throw purchaseError(400, "PURCHASE_PAYMENT_ACCOUNT", "Payment account not found");
   }
 
-  const openingBalanceAccount = await Account.findOne({
-    code: "OPENING_BALANCE",
-    userId,
-  });
+  const warnings = [];
+  const reference = String(billNo || "").trim();
+  if (!isOpening && reference && !/^opening$/i.test(reference)) {
+    const duplicate = await PurchaseInvoice.exists({
+      userId, ...(party ? { partyId: party._id } : { supplier: supplier._id }),
+      billNo: reference, isOpening: { $ne: true }, isDeleted: { $ne: true },
+    }).collation({ locale: "en", strength: 2 }).session(session);
+    if (duplicate) {
+      warnings.push({
+        code: "PURCHASE_SUPPLIER_REFERENCE_REPEATED",
+        message: "Purchase saved. This supplier or party already has a purchase with the same invoice reference.",
+      });
+    }
+  }
 
-  const lines =
-    isOpening === true || isOpening === "true"
-      ? [
-          {
-            account: openingBalanceAccount._id,
-            type: "debit",
-            amount: grandTotal,
-          },
-          {
-            account: counterPartyAccountId,
-            type: "credit",
-            amount: grandTotal,
-          },
-        ]
-      : [
-          {
-            account: inventoryAccount._id,
-            type: "debit",
-            amount: grandTotal,
-          },
-          {
-            account: counterPartyAccountId,
-            type: "credit",
-            amount: grandTotal,
-          },
-        ];
+  const attachment = attachments[0]?.key || "";
+  const attachmentType = attachments[0]?.type || "";
+  const status = paidAmount >= grandTotal ? "Paid" : paidAmount > 0 ? "Partial" : "Unpaid";
+  const links = { supplierId: supplier?._id || null, partyId: party?._id || null };
+  const invoice = await new PurchaseInvoice({
+    billNo, invoiceDate: date, invoiceTime, supplier: links.supplierId, partyId: links.partyId,
+    supplierName, supplierPhone, totalAmount, discountPercent, discountAmount, grandTotal,
+    paidAmount, paymentType, status, accountId, attachments, attachment, attachmentType,
+    items, isOpening, userId, createRequestKey: requestKey || undefined,
+    accountingRuleVersion: PURCHASE_RULE,
+  }).save({ session });
 
-  await JournalEntry.create({
-    date: parsedInvoiceDate,
+  const journals = [await new JournalEntry({
+    date, time: invoiceTime, billNo, description, createdBy: userId,
+    sourceType: isOpening ? "opening_purchase_invoice" : "purchase_invoice",
+    ...links, invoiceId: invoice._id, invoiceModel: "PurchaseInvoice", referenceId: invoice._id,
+    lines: sourceLines({ purchase: true, inventoryAccount: debitAccount._id, partyAccount: counterPartyAccountId, gross: totalAmount }),
+    attachmentUrl: attachment, attachmentType,
+  }).save({ session })];
 
-    time: invoiceTime || "",
-    billNo: billNo,
-    description: req.body.description || "",
-
-    createdBy: userId,
-    sourceType:
-      isOpening === true || isOpening === "true"
-        ? "opening_purchase_invoice"
-        : "purchase_invoice",
-
-    supplierId: supplier?._id || null,
-    partyId: party?._id || null,
-    invoiceId: invoice._id,
-    invoiceModel: "PurchaseInvoice",
-    referenceId: invoice._id,
-
-    lines,
-    attachmentUrl: attachmentPath,
-    attachmentType,
-  });
-
-  //CREATE DISCOUNT ENTRY
-
+  const posting = {
+    userId, referenceId: invoice._id, billNo: invoice.billNo,
+    entryDate: date, entryTime: invoiceTime, ...links, session,
+  };
   if (Number(discountAmount || 0) > 0) {
-    await createDiscountEntry({
-      userId,
-      referenceId: invoice._id,
-      billNo: invoice.billNo,
-
-      customerAccountId: counterPartyAccountId,
-
-      discountAmount: Number(discountAmount),
-
-      description: "Purchase Invoice Discount",
-
-      originModule: "purchase_invoice",
-
-      sourceType: "purchase_discount",
-
-      discountAccountCode: "PURCHASE_DISCOUNT",
-
+    journals.push(await createDiscountEntry({
+      ...posting, customerAccountId: counterPartyAccountId, discountAmount: Number(discountAmount),
+      description: "Purchase Invoice Discount", originModule: "purchase_invoice",
+      sourceType: "purchase_discount", discountAccountCode: "PURCHASE_DISCOUNT",
       discountAccountName: "purchase discount",
-
-      entryDate: parsedInvoiceDate,
-
-      entryTime: invoiceTime || "",
-
-      supplierId: supplier?._id || null,
-      partyId: party?._id || null,
-    });
+    }));
   }
-
-  if (paidAmount > 0 && accountId) {
-    await createPaymentEntry({
-      userId,
-      referenceId: invoice._id,
-      sourceType: "purchase_payment",
-      billNo: invoice.billNo,
-      accountId,
-      counterPartyAccountId,
-      amount: paidAmount,
-      paymentType,
-      description: `Payment against Purchase Invoice ${invoice.billNo}`,
-
-      entryDate: parsedInvoiceDate,
-
-      entryTime: invoiceTime || "",
-
-      supplierId: supplier?._id || null,
-      partyId: party?._id || null,
-    });
+  if (paidAmount > 0) {
+    journals.push(await createPaymentEntry({
+      ...posting, sourceType: "purchase_payment", accountId, counterPartyAccountId,
+      // The invoice supports "bank"; the shared journal uses "online" for this tender.
+      amount: paidAmount, paymentType: paymentType === "bank" ? "online" : paymentType,
+      description: "Payment against Purchase Invoice " + invoice.billNo,
+    }));
   }
-
-  if (!(isOpening === true || isOpening === "true")) {
+  if (!isOpening) {
     await applyPurchaseStockBatch({
-      items: parsedItems,
-      invoiceId: invoice._id,
-      billNo,
-      userId,
-      updated: false,
-      entryDate: parsedInvoiceDate,
+      items, invoiceId: invoice._id, billNo, userId, entryDate: date, session,
+    });
+  }
+  const accounts = journalAccounts(journals);
+  await recalculateAccountBalances(accounts, session);
+  await recordTradingReplicaChange(userId, { accounts, products: items.map(({ productId }) => productId),
+    purchases: [invoice._id], references: isOpening ? [] : [{ partyId: links.supplierId, reference: billNo }] }, session);
+
+  const data = invoice.toObject();
+  delete data.createRequestKey;
+  return {
+    invoice,
+    response: {
+      success: true, message: "Purchase invoice saved successfully.", data,
+      ...(warnings.length ? { warnings } : {}),
+    },
+  };
+}
+
+const addPurchaseInvoice = asyncHandler(async (req, res) => {
+  const userId = req.user?.id || req.userId;
+  const requestKey = String(req.get("Idempotency-Key") || "").trim();
+  if (requestKey && !/^[a-zA-Z0-9._:-]{1,128}$/.test(requestKey)) {
+    return res.status(400).json({ code: "PURCHASE_REQUEST_KEY", message: "Invalid purchase request key." });
+  }
+
+  const body = req.body || {};
+  const paidAmount = Number(body.paidAmount || 0);
+  if (paidAmount > 0 && !canPayPurchaseBill(req)) {
+    return res.status(403).json({ message: "You do not have permission to pay purchase bills" });
+  }
+
+  const isOpening = body.isOpening === true || body.isOpening === "true";
+  let input;
+  let date;
+  try {
+    const items = isOpening ? [] : (typeof body.items === "string" ? JSON.parse(body.items) : body.items);
+    if (!Array.isArray(items)) throw new Error("Purchase items must be a list.");
+    if (!isOpening && !items.some((item) => item?.productId && item.quantity > 0 && item.price > 0)) {
+      throw new Error("At least one purchase item is required.");
+    }
+    if (typeof body.supplierName !== "string" || !body.supplierName.trim()) {
+      throw new Error("Supplier name is required.");
+    }
+    if (!Number.isFinite(paidAmount) || paidAmount < 0 ||
+        body.grandTotal == null || !Number.isFinite(Number(body.grandTotal))) {
+      throw new Error("Invalid purchase or payment amount.");
+    }
+    date = parseBusinessDateTime(body.invoiceDate || new Date(), body.invoiceTime, {
+      defaultTime: "00:00", label: "purchase invoice date",
+    });
+    input = {
+      billNo: body.billNo, invoiceDate: body.invoiceDate || "", invoiceTime: body.invoiceTime || "",
+      supplierName: body.supplierName, supplierPhone: body.supplierPhone,
+      partyId: body.partyId || null, supplierId: body.partyId ? null : body.supplierId || null,
+      totalAmount: body.totalAmount, discountPercent: body.discountPercent,
+      discountAmount: body.discountAmount, grandTotal: Number(body.grandTotal), paidAmount,
+      paymentType: body.paymentType, accountId: paidAmount > 0 ? body.accountId : null,
+      description: body.description || "", isOpening, items,
+    };
+  } catch (error) {
+    return res.status(400).json({ code: "PURCHASE_INPUT", message: error.message });
+  }
+
+  const files = req.files || [];
+  if (files.length > 3) {
+    return res.status(400).json({ code: "PURCHASE_ATTACHMENTS", message: "Maximum 3 attachments allowed" });
+  }
+  const descriptors = describePurchaseFiles(files);
+  const hash = createHash("sha256")
+    .update(JSON.stringify(canonicalPurchasePayload({ input, files: descriptors }))).digest("hex");
+  const filter = requestKey ? { userId, createRequestKey: requestKey } : null;
+  input.items = input.items.filter((item) => item?.productId && item.quantity > 0 && item.price > 0);
+
+  let result;
+  let session;
+  let readyToCommit = false;
+  try {
+    const receipt = await findPurchaseReceipt(filter, hash);
+    if (receipt) return res.status(201).json(receipt);
+    const verifiedInput = { ...input, ...calculatePurchaseTotals(input) };
+    if (requestKey) await requirePurchaseRequestIndex();
+
+    const { stageId, attachments } = await stagePurchaseFiles(files, descriptors, userId);
+    session = await mongoose.startSession();
+    result = await session.withTransaction(async () => {
+      readyToCommit = false;
+      const receipt = await findPurchaseReceipt(filter, hash, session);
+      if (receipt) return { response: receipt };
+      await fenceCloudFinancialWrite(userId, "trading.purchase.create", session);
+      const posted = await postPurchase({ userId, input: verifiedInput, date, attachments, requestKey, session });
+      if (requestKey) {
+        posted.invoice.createReceipt = { hash, response: posted.response };
+        await posted.invoice.save({ session });
+      }
+      await consumePurchaseFileStage(stageId, userId, session);
+      readyToCommit = true;
+      return posted;
+    }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
+  } catch (error) {
+    let failure = error;
+    if (filter) {
+      try {
+        const receipt = await findPurchaseReceipt(filter, hash);
+        if (receipt) return res.status(201).json(receipt);
+      } catch (lookupError) {
+        failure = lookupError;
+      }
+    }
+    if (failure.statusCode) {
+      return res.status(failure.statusCode).json({
+        code: failure.code || "PURCHASE_VALIDATION", message: failure.message,
+      });
+    }
+    if (!readyToCommit && ["ValidationError", "CastError"].includes(failure.name)) {
+      return res.status(400).json({ code: "PURCHASE_INPUT", message: failure.message });
+    }
+    console.error("Purchase create unavailable:", failure.name, failure.code);
+    return res.status(503).json({
+      code: "PURCHASE_CREATE_UNRESOLVED",
+      retryable: Boolean(requestKey),
+      message: requestKey
+        ? "Purchase save could not be confirmed. Retry the same save without changing the invoice."
+        : "Purchase save could not be confirmed. Check the purchase list before submitting again.",
+    });
+  } finally {
+    if (session) await session.endSession().catch((error) => {
+      console.error("Purchase session cleanup failed:", error.name);
     });
   }
 
-  await recalculateAccountBalance(counterPartyAccountId);
-
-  if (accountId) {
-    await recalculateAccountBalance(accountId);
+  if (result.invoice) {
+    const data = result.response.data;
+    try {
+      await logActivity({
+        req, action: "create", module: "purchases", entityType: "PurchaseInvoice",
+        entityId: data._id, title: "Purchase Invoice " + data.billNo,
+        description: "Purchase Invoice created for " + data.supplierName, billNo: data.billNo,
+        after: {
+          supplierName: data.supplierName,
+          supplierPhone: data.supplierPhone,
+          invoiceDate: data.invoiceDate,
+          invoiceTime: data.invoiceTime,
+          totalAmount: data.totalAmount,
+          discountPercent: data.discountPercent,
+          discountAmount: data.discountAmount,
+          grandTotal: data.grandTotal,
+          paidAmount: data.paidAmount,
+          paymentType: data.paymentType,
+          status: data.status,
+          accountId: data.accountId,
+          itemCount: data.items.length,
+          isOpening: data.isOpening,
+        },
+      });
+    } catch (error) {
+      console.error("Purchase activity log failed after commit:", error.name);
+    }
   }
-
-  await logActivity({
-    req,
-    action: "create",
-    module: "purchases",
-    entityType: "PurchaseInvoice",
-    entityId: invoice._id,
-    title: `Purchase Invoice ${invoice.billNo}`,
-    description: `${invoice.supplierName} کی Purchase Invoice بنائی گئی`,
-    billNo: invoice.billNo,
-    after: {
-      supplierName: invoice.supplierName,
-      supplierPhone: invoice.supplierPhone,
-      invoiceDate: invoice.invoiceDate,
-      invoiceTime: invoice.invoiceTime,
-      totalAmount: invoice.totalAmount,
-      discountPercent: invoice.discountPercent,
-      discountAmount: invoice.discountAmount,
-      grandTotal: invoice.grandTotal,
-      paidAmount: invoice.paidAmount,
-      paymentType: invoice.paymentType,
-      status: invoice.status,
-      accountId: invoice.accountId,
-      itemCount: invoice.items?.length || 0,
-      isOpening: invoice.isOpening,
-    },
-  });
-
-  res.status(201).json({
-    success: true,
-    message: "Purchase invoice saved successfully.",
-    data: invoice,
-  });
+  return res.status(201).json(result.response);
 });
 
 // ✅ Get invoice
@@ -765,7 +826,7 @@ const updatePurchaseInvoice = asyncHandler(async (req, res) => {
   const session = await mongoose.startSession();
   try {
 
-  const invoice = await PurchaseInvoice.findOne({
+  let invoice = await PurchaseInvoice.findOne({
     _id: req.params.id,
     userId,
     isDeleted: false,
@@ -822,6 +883,8 @@ const updatePurchaseInvoice = asyncHandler(async (req, res) => {
   };
 
   const oldPaidAmount = Number(invoice.paidAmount || 0);
+  const corrected = invoice.accountingRuleVersion === PURCHASE_RULE;
+  const originalUpdatedAt = invoice.updatedAt;
 
   const {
     billNo,
@@ -867,21 +930,11 @@ const updatePurchaseInvoice = asyncHandler(async (req, res) => {
       ? []
       : parsedItems.filter((i) => i.productId && i.quantity > 0 && i.price > 0);
 
-  //SAVE OLD ACCOUNTS
-
-  const oldSupplier = invoice.supplier
-    ? await Supplier.findById(invoice.supplier)
-    : null;
-
-  const oldSupplierAccount = oldSupplier?.account || null;
-
-  const oldParty = invoice.partyId
-    ? await Party.findById(invoice.partyId)
-    : null;
-
-  const oldPartyAccount = oldParty?.account || null;
-
-  const oldPaymentAccount = invoice.accountId || null;
+  const verified = corrected ? calculatePurchaseTotals({
+    items: parsedItems, isOpening: isOpening === true || isOpening === "true",
+    totalAmount, grandTotal, discountPercent, discountAmount, paidAmount,
+  }) : null;
+  if (verified) parsedItems = verified.items;
 
   // Resolve the requested active counterparty before any destructive work.
   // This is intentionally before attachment, journal, and stock operations.
@@ -961,10 +1014,14 @@ const updatePurchaseInvoice = asyncHandler(async (req, res) => {
     keepAttachmentKeys.includes(att.key),
   );
 
-  const newAttachments = await uploadPurchaseFiles(req.files, userId);
+  const incomingFiles = req.files || [];
+  const staged = corrected
+    ? await stagePurchaseFiles(incomingFiles, describePurchaseFiles(incomingFiles), userId)
+    : { attachments: await uploadPurchaseFiles(incomingFiles, userId), stageId: null };
+  const newAttachments = staged.attachments;
 
   if (attachments.length + newAttachments.length > 3) {
-    for (const att of newAttachments) {
+    for (const att of corrected ? [] : newAttachments) {
       await deletePurchaseAttachment(att);
     }
 
@@ -981,242 +1038,209 @@ const updatePurchaseInvoice = asyncHandler(async (req, res) => {
   // Database replacement is atomic. External attachments are deleted only
   // after this transaction commits successfully.
   await session.withTransaction(async () => {
-  // REMOVE OLD STOCK
-  await deleteTransactionsByReference({
-    referenceId: invoice._id,
-    invoiceModel: "PurchaseInvoice",
-    userId,
-    session,
-  });
+    await fenceCloudFinancialWrite(userId, "trading.purchase.edit", session);
+    const inventoryAccount = await lockPurchaseInventory(userId, session);
+    invoice = await PurchaseInvoice.findOne({
+      _id: req.params.id, userId, isDeleted: false, updatedAt: originalUpdatedAt,
+    }).session(session);
+    if (!invoice) throw purchaseError(409, "PURCHASE_CHANGED", "Purchase changed. Reload before editing.");
+    if (corrected && await PurchaseReturn.exists({
+      originalInvoiceId: invoice._id, createdBy: userId, isDeleted: false,
+    }).session(session)) throw purchaseError(409, "PURCHASE_HAS_RETURNS", "Resolve linked returns before editing.");
+    if (corrected && (await isPeriodLocked(userId, invoice.invoiceDate, session) ||
+        await isPeriodLocked(userId, parsedInvoiceDate, session))) {
+      throw purchaseError(403, "PURCHASE_PERIOD_LOCKED", "This accounting period is locked.");
+    }
+    const oldFilter = purchaseJournalFilter(userId, invoice._id);
+    const oldJournals = await JournalEntry.find(oldFilter).select("lines.account").session(session).lean();
 
-  //SOFT DELETE OLD JOURNALS
-
-  await JournalEntry.updateMany(
-    {
-      $or: [{ referenceId: invoice._id }, { invoiceId: invoice._id }],
-      sourceType: {
-        $in: [
-          "purchase_invoice",
-          "opening_purchase_invoice",
-          "purchase_payment",
-          "purchase_discount",
-        ],
-      },
-      isDeleted: false,
-    },
-    {
-      $set: {
-        isDeleted: true,
-      },
-    },
-    { session },
-  );
-
-  // STATUS CALCULATION
-
-  let status = "Unpaid";
-
-  if (paidAmount >= grandTotal) {
-    status = "Paid";
-  } else if (paidAmount > 0) {
-    status = "Partial";
-  }
-
-  // UPDATE INVOICE
-
-  Object.assign(invoice, {
-    billNo,
-    invoiceDate: parsedInvoiceDate,
-    invoiceTime: resolvedInvoiceTime,
-    supplier: supplier?._id || null,
-    partyId: party?._id || null,
-    supplierName,
-    supplierPhone,
-    totalAmount,
-    discountPercent,
-    discountAmount,
-    grandTotal,
-    paidAmount,
-    paymentType,
-    status,
-    accountId: paidAmount > 0 ? accountId : null,
-    attachments,
-    attachment: attachmentPath,
-    attachmentType,
-    items: parsedItems,
-    isOpening: isOpening === true || isOpening === "true",
-  });
-
-  await invoice.save({ session });
-
-  //INVENTORY ACCOUNT
-
-  const inventoryAccount = await Account.findOne({
-    code: "INVENTORY",
-    userId,
-  }).session(session);
-
-  if (!inventoryAccount) {
-    throw new Error("Inventory account not found");
-  }
-
-  // CREATE JOURNAL ENTRY
-
-  const openingBalanceAccount = await Account.findOne({
-    code: "OPENING_BALANCE",
-    userId,
-  }).session(session);
-
-  const lines =
-    isOpening === true || isOpening === "true"
-      ? [
-          {
-            account: openingBalanceAccount._id,
-            type: "debit",
-            amount: grandTotal,
-          },
-          {
-            account: counterPartyAccountId,
-            type: "credit",
-            amount: grandTotal,
-          },
-        ]
-      : [
-          {
-            account: inventoryAccount._id,
-            type: "debit",
-            amount: grandTotal,
-          },
-          {
-            account: counterPartyAccountId,
-            type: "credit",
-            amount: grandTotal,
-          },
-        ];
-
-  await JournalEntry.create([{
-    date: parsedInvoiceDate,
-    time: resolvedInvoiceTime || "",
-    billNo,
-    description: req.body.description || "",
-    createdBy: userId,
-    sourceType:
-      isOpening === true || isOpening === "true"
-        ? "opening_purchase_invoice"
-        : "purchase_invoice",
-    supplierId: supplier?._id || null,
-    partyId: party?._id || null,
-    invoiceId: invoice._id,
-    invoiceModel: "PurchaseInvoice",
-    referenceId: invoice._id,
-    lines,
-    attachmentUrl: attachmentPath,
-    attachmentType,
-  }], { session });
-
-  //CREATE DISCOUNT ENTRY
-
-  if (Number(discountAmount || 0) > 0) {
-    await createDiscountEntry({
-      userId,
+    // REMOVE OLD STOCK
+    await deleteTransactionsByReference({
       referenceId: invoice._id,
-      billNo: invoice.billNo,
-
-      customerAccountId: counterPartyAccountId,
-
-      discountAmount: Number(discountAmount),
-
-      description: "Updated Purchase Invoice Discount",
-
-      originModule: "purchase_invoice",
-
-      sourceType: "purchase_discount",
-
-      discountAccountCode: "PURCHASE_DISCOUNT",
-
-      discountAccountName: "purchase discount",
-
-      entryDate: parsedInvoiceDate,
-
-      entryTime: resolvedInvoiceTime || "",
-
-      supplierId: supplier?._id || null,
-      partyId: party?._id || null,
+      invoiceModel: "PurchaseInvoice",
+      userId,
       session,
     });
-  }
 
-  // CREATE PAYMENT ENTRY
+    //SOFT DELETE OLD JOURNALS
 
-  if (paidAmount > 0 && accountId) {
-    await createPaymentEntry({
-      userId,
-      referenceId: invoice._id,
-      sourceType: "purchase_payment",
-      billNo: invoice.billNo,
-      accountId,
-      counterPartyAccountId,
-      amount: paidAmount,
-      paymentType,
-      description: `Payment against Purchase Invoice ${invoice.billNo}`,
-      entryDate: parsedInvoiceDate,
+    await JournalEntry.updateMany(oldFilter, { $set: { isDeleted: true } }, { session });
 
-      entryTime: resolvedInvoiceTime || "",
+    // STATUS CALCULATION
 
-      supplierId: supplier?._id || null,
-      partyId: party?._id || null,
-      session,
-    });
-  }
+    let status = "Unpaid";
 
-  if (!(isOpening === true || isOpening === "true")) {
-    await applyPurchaseStockBatch({
-      items: parsedItems,
-      invoiceId: invoice._id,
+    if (Number(verified?.paidAmount ?? paidAmount) >= Number(verified?.grandTotal ?? grandTotal)) {
+      status = "Paid";
+    } else if (paidAmount > 0) {
+      status = "Partial";
+    }
+
+    // UPDATE INVOICE
+
+    Object.assign(invoice, {
       billNo,
-      userId,
-      updated: true,
-      entryDate: parsedInvoiceDate,
-      session,
+      invoiceDate: parsedInvoiceDate,
+      invoiceTime: resolvedInvoiceTime,
+      supplier: supplier?._id || null,
+      partyId: party?._id || null,
+      supplierName,
+      supplierPhone,
+      totalAmount,
+      discountPercent,
+      discountAmount,
+      grandTotal,
+      paidAmount,
+      paymentType,
+      status,
+      accountId: paidAmount > 0 ? accountId : null,
+      attachments,
+      attachment: attachmentPath,
+      attachmentType,
+      items: parsedItems,
+      ...verified,
+      isOpening: isOpening === true || isOpening === "true",
     });
-  }
+
+    await invoice.save({ session });
+
+    //INVENTORY ACCOUNT
+
+    if (!inventoryAccount) {
+      throw new Error("Inventory account not found");
+    }
+
+    // CREATE JOURNAL ENTRY
+
+    const openingBalanceAccount = await Account.findOne({
+      code: "OPENING_BALANCE",
+      userId,
+    }).session(session);
+
+    const lines =
+      isOpening === true || isOpening === "true"
+        ? [
+            {
+              account: openingBalanceAccount._id,
+              type: "debit",
+              amount: corrected ? invoice.totalAmount : grandTotal,
+            },
+            {
+              account: counterPartyAccountId,
+              type: "credit",
+              amount: corrected ? invoice.totalAmount : grandTotal,
+            },
+          ]
+        : [
+            {
+              account: inventoryAccount._id,
+              type: "debit",
+              amount: corrected ? invoice.totalAmount : grandTotal,
+            },
+            {
+              account: counterPartyAccountId,
+              type: "credit",
+              amount: corrected ? invoice.totalAmount : grandTotal,
+            },
+          ];
+
+    const journals = await JournalEntry.create([{
+      date: parsedInvoiceDate,
+      time: resolvedInvoiceTime || "",
+      billNo,
+      description: req.body.description || "",
+      createdBy: userId,
+      sourceType:
+        isOpening === true || isOpening === "true"
+          ? "opening_purchase_invoice"
+          : "purchase_invoice",
+      supplierId: supplier?._id || null,
+      partyId: party?._id || null,
+      invoiceId: invoice._id,
+      invoiceModel: "PurchaseInvoice",
+      referenceId: invoice._id,
+      lines,
+      attachmentUrl: attachmentPath,
+      attachmentType,
+    }], { session });
+
+    //CREATE DISCOUNT ENTRY
+
+    if (invoice.discountAmount > 0) {
+      journals.push(await createDiscountEntry({
+        userId,
+        referenceId: invoice._id,
+        billNo: invoice.billNo,
+
+        customerAccountId: counterPartyAccountId,
+
+        discountAmount: invoice.discountAmount,
+
+        description: "Updated Purchase Invoice Discount",
+
+        originModule: "purchase_invoice",
+
+        sourceType: "purchase_discount",
+
+        discountAccountCode: "PURCHASE_DISCOUNT",
+
+        discountAccountName: "purchase discount",
+
+        entryDate: parsedInvoiceDate,
+
+        entryTime: resolvedInvoiceTime || "",
+
+        supplierId: supplier?._id || null,
+        partyId: party?._id || null,
+        session,
+      }));
+    }
+
+    // CREATE PAYMENT ENTRY
+
+    if (invoice.paidAmount > 0 && accountId) {
+      journals.push(await createPaymentEntry({
+        userId,
+        referenceId: invoice._id,
+        sourceType: "purchase_payment",
+        billNo: invoice.billNo,
+        accountId,
+        counterPartyAccountId,
+        amount: invoice.paidAmount,
+        paymentType: corrected && paymentType === "bank" ? "online" : paymentType,
+        description: `Payment against Purchase Invoice ${invoice.billNo}`,
+        entryDate: parsedInvoiceDate,
+
+        entryTime: resolvedInvoiceTime || "",
+
+        supplierId: supplier?._id || null,
+        partyId: party?._id || null,
+        session,
+      }));
+    }
+
+    if (!(isOpening === true || isOpening === "true")) {
+      await applyPurchaseStockBatch({
+        items: parsedItems,
+        invoiceId: invoice._id,
+        billNo,
+        userId,
+        updated: true,
+        entryDate: parsedInvoiceDate,
+        session,
+      });
+    }
+
+    const accounts = journalAccounts([...oldJournals, ...journals]);
+    await recalculateAccountBalances(accounts, session);
+    await recordTradingReplicaChange(userId, { accounts, purchases: [invoice._id],
+      products: [...invoice.items, ...parsedItems].map(({ productId }) => productId),
+      references: invoice.isOpening ? [] : [{ partyId: invoice.supplier, reference: invoice.billNo },
+        { partyId: supplier?._id, reference: billNo }] }, session);
+    await consumePurchaseFileStage(staged.stageId, userId, session);
   });
 
-  // Files are deliberately outside MongoDB, but are only removed after the
-  // accounting transaction has committed.
   await Promise.allSettled(removedAttachments.map(deletePurchaseAttachment));
-
-  await recalculateAccountBalance(counterPartyAccountId);
-
-  if (accountId) {
-    await recalculateAccountBalance(accountId);
-  }
-
-  // RECALCULATE OLD SUPPLIER ACCOUNT
-
-  if (
-    oldPartyAccount &&
-    oldPartyAccount.toString() !== counterPartyAccountId.toString()
-  ) {
-    await recalculateAccountBalance(oldPartyAccount);
-  }
-
-  if (
-    oldSupplierAccount &&
-    oldSupplierAccount.toString() !== counterPartyAccountId.toString()
-  ) {
-    await recalculateAccountBalance(oldSupplierAccount);
-  }
-
-  // RECALCULATE OLD PAYMENT ACCOUNT
-
-  if (
-    oldPaymentAccount &&
-    accountId &&
-    oldPaymentAccount.toString() !== accountId.toString()
-  ) {
-    await recalculateAccountBalance(oldPaymentAccount);
-  }
 
   await logActivity({
     req,
@@ -1294,60 +1318,42 @@ const deletePurchaseInvoice = asyncHandler(async (req, res) => {
     isOpening: invoice.isOpening,
   };
 
-  // ✅ Save old accounts
-  const supplier = invoice.supplier
-    ? await Supplier.findById(invoice.supplier)
-    : null;
-
-  const party = invoice.partyId ? await Party.findById(invoice.partyId) : null;
-
-  const supplierAccount = supplier?.account || party?.account || null;
-
-  const paymentAccount = invoice.accountId || null;
-
-  // ✅ STOCK ROLLBACK
-  await deleteTransactionsByReference({
-    referenceId: invoice._id,
-    invoiceModel: "PurchaseInvoice",
-    userId,
-  });
-
-  // ✅ 🔥 SOFT DELETE JOURNA
-
-  await JournalEntry.updateMany(
-    {
-      $or: [{ referenceId: invoice._id }, { invoiceId: invoice._id }],
-      sourceType: {
-        $in: [
-          "purchase_invoice",
-          "opening_purchase_invoice",
-          "purchase_payment",
-          "purchase_discount",
-        ],
-      },
-    },
-    { isDeleted: true },
-  );
-
-  const attachmentsToDelete = formatPurchaseAttachments(invoice);
-
-  for (const att of attachmentsToDelete) {
-    await deletePurchaseAttachment(att);
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await fenceCloudFinancialWrite(userId, "trading.purchase.delete", session);
+      await lockPurchaseInventory(userId, session);
+      const current = await PurchaseInvoice.findOne({
+        _id: invoice._id, userId, isDeleted: false, updatedAt: invoice.updatedAt,
+      }).session(session);
+      if (!current) throw purchaseError(409, "PURCHASE_CHANGED", "Purchase changed. Reload before deleting.");
+      if (current.accountingRuleVersion === PURCHASE_RULE) {
+        if (await PurchaseReturn.exists({
+          originalInvoiceId: current._id, createdBy: userId, isDeleted: false,
+        }).session(session)) throw purchaseError(409, "PURCHASE_HAS_RETURNS", "Resolve linked returns before deleting.");
+        if (await isPeriodLocked(userId, current.invoiceDate, session)) {
+          throw purchaseError(403, "PURCHASE_PERIOD_LOCKED", "This accounting period is locked.");
+        }
+      }
+      const filter = purchaseJournalFilter(userId, current._id);
+      const journals = await JournalEntry.find(filter).select("lines.account").session(session).lean();
+      await deleteTransactionsByReference({
+        referenceId: current._id, invoiceModel: "PurchaseInvoice", userId, session,
+      });
+      await JournalEntry.updateMany(filter, { $set: { isDeleted: true } }, { session });
+      current.isDeleted = true;
+      await current.save({ session });
+      const accounts = journalAccounts(journals);
+      await recalculateAccountBalances(accounts, session);
+      await recordTradingReplicaChange(userId, { accounts, purchases: [current._id],
+        products: current.items.map(({ productId }) => productId),
+        references: current.isOpening ? [] : [{ partyId: current.supplier, reference: current.billNo }] }, session);
+    });
+  } finally {
+    await session.endSession();
   }
 
-  // ✅ DELETE INVOICE
-  invoice.isDeleted = true;
-  await invoice.save();
-
-  // ✅ Recalculate supplier account
-  if (supplierAccount) {
-    await recalculateAccountBalance(supplierAccount);
-  }
-
-  // ✅ Recalculate payment account
-  if (paymentAccount) {
-    await recalculateAccountBalance(paymentAccount);
-  }
+  await Promise.allSettled(formatPurchaseAttachments(invoice).map(deletePurchaseAttachment));
 
   await logActivity({
     req,
@@ -1445,6 +1451,7 @@ const getAllPurchaseInvoices = asyncHandler(async (req, res) => {
             $options: "i",
           },
         },
+        { internalDocumentNumber: { $regex: safeSearch, $options: "i" } },
         {
           supplierName: {
             $regex: safeSearch,
@@ -1481,6 +1488,7 @@ const getAllPurchaseInvoices = asyncHandler(async (req, res) => {
       .select(
         [
           "billNo",
+          "internalDocumentNumber",
           "invoiceDate",
           "supplier",
           "partyId",
@@ -1583,7 +1591,7 @@ const searchPurchaseInvoices = asyncHandler(async (req, res) => {
   const conditions = [];
 
   const matcher =
-    /(billNo|supplierName|supplierPhone|startDate|endDate):(.+?)(?=\s+(?:billNo|supplierName|supplierPhone|startDate|endDate):|$)/g;
+    /(billNo|internalDocumentNumber|supplierName|supplierPhone|startDate|endDate):(.+?)(?=\s+(?:billNo|internalDocumentNumber|supplierName|supplierPhone|startDate|endDate):|$)/g;
 
   let match;
 
@@ -1593,9 +1601,9 @@ const searchPurchaseInvoices = asyncHandler(async (req, res) => {
 
     if (!value) continue;
 
-    if (key === "billNo") {
+    if (key === "billNo" || key === "internalDocumentNumber") {
       conditions.push({
-        billNo: {
+        [key]: {
           $regex: escapeRegex(value),
           $options: "i",
         },
@@ -1670,6 +1678,7 @@ const searchPurchaseInvoices = asyncHandler(async (req, res) => {
     .select(
       [
         "billNo",
+        "internalDocumentNumber",
         "invoiceDate",
         "invoiceTime",
         "supplier",
@@ -1688,6 +1697,7 @@ const searchPurchaseInvoices = asyncHandler(async (req, res) => {
         "attachment",
         "attachmentType",
         "isOpening",
+        "accountingRuleVersion",
         "createdAt",
       ].join(" "),
     )
@@ -1824,6 +1834,7 @@ const getItemPurchaseHistory = asyncHandler(async (req, res) => {
 });
 module.exports = {
   addPurchaseInvoice,
+  getPurchaseCreateReceipt,
   getAllPurchaseInvoices,
   getPurchaseInvoiceById,
   updatePurchaseInvoice,

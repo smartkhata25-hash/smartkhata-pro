@@ -764,3 +764,10 @@ exports.reverseReceivableLoanPayment = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "createReceivableLoanPayment", "reverseReceivableLoanPayment",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

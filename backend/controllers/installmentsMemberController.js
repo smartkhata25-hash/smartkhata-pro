@@ -498,3 +498,8 @@ exports.updateCommittee = async (req, res) => {
   }
 };
 
+const { withLegacyFinancialFence } = require('../services/financialFence');
+for (const operation of ['createMember', 'quickCreateMember', 'updateMember', 'updateOpeningBalance', 'archiveMember', 'restoreMember',
+  'createCommittee', 'updateCommittee']) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

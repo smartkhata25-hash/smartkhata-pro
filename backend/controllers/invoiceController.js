@@ -11,18 +11,24 @@ const {
   deleteFile,
   getFileUrl,
 } = require("../services/r2FileService");
-const { recalculateAccountBalance } = require("../utils/accountHelper");
-const { getCustomerBalanceFromJournal } = require("../utils/journalHelper");
+const { recalculateAccountBalances } = require("../utils/accountHelper");
+const { recordTradingReplicaChange } = require("../services/tradingReplicaJournal");
+const { getCustomerBalanceFromJournal } = require("../utils/balanceHelper");
 const {
   createPaymentEntry,
   createDiscountEntry,
 } = require("../utils/paymentService");
+const { nextTradingInvoiceCounter } = require("../services/tradingInvoiceCounter");
 const Counter = require("../models/Counter");
 const {
   createInventoryEntry,
   deleteTransactionsByReference,
 } = require("../utils/stockHelper");
 const { logActivity } = require("../utils/activityLogger");
+const { fenceCloudFinancialWrite } = require("../services/financialFence");
+const { isPeriodLocked } = require("../utils/periodLockHelper");
+const { SALE_RULE, saleLine, calculateSaleTotals, sourceLines } = require("../services/tradingPostingRules");
+const { roundMoney } = require("../utils/money");
 const {
   BUSINESS_TIME_ZONE,
   buildBusinessDateRange,
@@ -334,70 +340,49 @@ exports.createInvoice = async (req, res) => {
           });
         }
 
-        const quantity = Number(item.quantity || 0);
-        const salePrice = Number(item.price || 0);
-        const costPrice = Number(product.unitCost || 0);
-
-        const itemTotal = quantity * salePrice;
-        const profit = (salePrice - costPrice) * quantity;
-
-        const margin =
-          salePrice > 0
-            ? Number((((salePrice - costPrice) / salePrice) * 100).toFixed(2))
-            : 0;
-
-        snapshotItems.push({
-          ...item,
-          productId: product._id,
-          quantity,
-          price: salePrice,
-          total: itemTotal,
-          costPrice,
-          profit,
-          margin,
-        });
+        snapshotItems.push(saleLine(item, product));
       }
     }
 
     uploadedAttachments = await uploadInvoiceFiles(req.files, userId);
 
     await session.withTransaction(async () => {
-      /*
-       * REAL ATOMIC COUNTER
-       */
-      const counter = await Counter.findOneAndUpdate(
-        {
-          type: "sale_invoice",
-          userId,
-        },
-        {
-          $inc: {
-            seq: 1,
-          },
-          $setOnInsert: {
-            type: "sale_invoice",
-            userId,
-          },
-        },
-        {
-          new: true,
-          upsert: true,
-          session,
-          setDefaultsOnInsert: true,
-        },
-      );
-
-      if (!counter) {
-        throw new Error("Unable to generate invoice number.");
+      await fenceCloudFinancialWrite(userId, "trading.sale.create", session);
+      if (await isPeriodLocked(userId, parsedInvoiceDate, session)) {
+        throw Object.assign(new Error("This accounting period is locked."), { statusCode: 403, code: "PERIOD_LOCKED" });
       }
-
-      const billNo = counter.seq.toString();
+      if (!await Account.exists({ _id: counterPartyAccountId, userId }).session(session) ||
+          (numericPaidAmount > 0 && !await Account.exists({ _id: accountId, userId }).session(session))) {
+        throw Object.assign(new Error("A posting account is unavailable."), { statusCode: 409, code: "SALE_ACCOUNT_UNAVAILABLE" });
+      }
+      const productIds = snapshotItems.map(({ productId }) => productId);
+      let postingItems = snapshotItems;
+      if (productIds.length) {
+        const filter = { _id: { $in: productIds }, isDeleted: { $ne: true } };
+        await Product.updateMany({ ...filter, userId }, { $inc: { saleCreateRevision: 1 } }, { session, strict: false });
+        const currentProducts = await Product.find(filter).session(session).lean();
+        const current = new Map(currentProducts.map((row) => [String(row._id), row]));
+        postingItems = snapshotItems.map((item) => {
+          const product = current.get(item.productId);
+          const owner = product && (product.userId || product.createdBy || product.ownerId);
+          if (!product || (owner && String(owner) !== String(userId))) {
+            throw Object.assign(new Error("A product changed or is unavailable."), { statusCode: 409, code: "SALE_PRODUCT_UNAVAILABLE" });
+          }
+          return saleLine(item, product);
+        });
+      }
+      const totals = openingInvoice ? { net: numericTotalAmount, gross: numericSubTotal, discount: numericDiscountAmount, paid: numericPaidAmount, cogs: 0 } :
+        calculateSaleTotals(postingItems, { discountAmount: numericDiscountAmount, paidAmount: numericPaidAmount }, { allowAdvance: true });
+      if (!openingInvoice && (totals.net !== roundMoney(numericTotalAmount) || totals.gross !== roundMoney(numericSubTotal))) {
+        throw Object.assign(new Error("Sale totals do not match the items and discount."), { statusCode: 400, code: "SALE_TOTALS" });
+      }
+      const billNo = (await nextTradingInvoiceCounter(userId, "sale_invoice", session)).toString();
 
       let status = "Unpaid";
 
-      if (numericPaidAmount >= numericTotalAmount) {
+      if (totals.paid >= totals.net) {
         status = "Paid";
-      } else if (numericPaidAmount > 0) {
+      } else if (totals.paid > 0) {
         status = "Partial";
       }
 
@@ -496,18 +481,19 @@ exports.createInvoice = async (req, res) => {
       const invoice = new Invoice({
         billNo,
         customerName: customerName.trim(),
+        accountingRuleVersion: openingInvoice ? undefined : SALE_RULE,
         customerPhone,
         by,
         invoiceDate: parsedInvoiceDate,
         invoiceTime,
         dueDate,
 
-        items: snapshotItems,
+        items: postingItems,
 
-        totalAmount: numericTotalAmount,
-        subTotal: numericSubTotal,
-        discountAmount: numericDiscountAmount,
-        paidAmount: numericPaidAmount,
+        totalAmount: totals.net,
+        subTotal: totals.gross,
+        discountAmount: totals.discount,
+        paidAmount: totals.paid,
 
         status,
         notes,
@@ -536,7 +522,7 @@ exports.createInvoice = async (req, res) => {
        * STOCK
        */
       if (!openingInvoice) {
-        for (const item of snapshotItems) {
+        for (const item of postingItems) {
           await createInventoryEntry({
             productId: item.productId,
             type: "OUT",
@@ -555,16 +541,6 @@ exports.createInvoice = async (req, res) => {
 
       const invoiceDateTime = parsedInvoiceDate;
 
-      let totalCogs = 0;
-
-      if (!openingInvoice) {
-        totalCogs = snapshotItems.reduce(
-          (sum, item) =>
-            sum + Number(item.costPrice || 0) * Number(item.quantity || 0),
-          0,
-        );
-      }
-
       const journalLines = openingInvoice
         ? [
             {
@@ -578,28 +554,8 @@ exports.createInvoice = async (req, res) => {
               amount: numericTotalAmount,
             },
           ]
-        : [
-            {
-              account: new mongoose.Types.ObjectId(counterPartyAccountId),
-              type: "debit",
-              amount: numericSubTotal,
-            },
-            {
-              account: new mongoose.Types.ObjectId(incomeAccount._id),
-              type: "credit",
-              amount: numericSubTotal,
-            },
-            {
-              account: new mongoose.Types.ObjectId(finalCogsAccount._id),
-              type: "debit",
-              amount: totalCogs,
-            },
-            {
-              account: new mongoose.Types.ObjectId(finalInventoryAccount._id),
-              type: "credit",
-              amount: totalCogs,
-            },
-          ];
+        : sourceLines({ purchase: false, partyAccount: counterPartyAccountId, inventoryAccount: finalInventoryAccount._id,
+          salesAccount: incomeAccount._id, cogsAccount: finalCogsAccount._id, gross: totals.gross, cogs: totals.cogs });
 
       const journal = new JournalEntry({
         date: invoiceDateTime,
@@ -633,14 +589,15 @@ exports.createInvoice = async (req, res) => {
 
       savedInvoice.journalEntryId = journal._id;
       await savedInvoice.save({ session });
+      const posted = [journal];
 
-      if (!openingInvoice && numericDiscountAmount > 0) {
-        await createDiscountEntry({
+      if (!openingInvoice && totals.discount > 0) {
+        posted.push(await createDiscountEntry({
           userId,
           referenceId: savedInvoice._id,
           billNo: savedInvoice.billNo,
           customerAccountId: counterPartyAccountId,
-          discountAmount: numericDiscountAmount,
+          discountAmount: totals.discount,
           description: "Sale Invoice Discount",
           originModule: "sale_invoice",
           customerId: customer?._id || null,
@@ -649,11 +606,11 @@ exports.createInvoice = async (req, res) => {
           entryTime: invoiceTime || "",
 
           session,
-        });
+        }));
       }
 
-      if (!openingInvoice && numericPaidAmount > 0) {
-        await createPaymentEntry({
+      if (!openingInvoice && totals.paid > 0) {
+        posted.push(await createPaymentEntry({
           userId,
           referenceId: savedInvoice._id,
           sourceType: "receive_payment",
@@ -661,7 +618,7 @@ exports.createInvoice = async (req, res) => {
           billNo: savedInvoice.billNo,
           accountId,
           counterPartyAccountId,
-          amount: numericPaidAmount,
+          amount: totals.paid,
           paymentType,
           description: "Sale Invoice Payment",
           customerId: customer?._id || null,
@@ -670,70 +627,13 @@ exports.createInvoice = async (req, res) => {
           entryTime: invoiceTime || "",
 
           session,
-        });
+        }));
       }
+      const accounts = posted.flatMap((entry) => entry.lines.map((line) => line.account));
+      await recalculateAccountBalances(accounts, session);
+      await recordTradingReplicaChange(userId, { products: savedInvoice.items.map(({ productId }) => productId),
+        accounts, sales: [savedInvoice._id], saleCounter: true }, session);
     });
-
-    if (savedInvoice) {
-      const accountsToRecalculate = new Set();
-
-      if (counterPartyAccountId) {
-        accountsToRecalculate.add(counterPartyAccountId.toString());
-      }
-
-      if (accountId && numericPaidAmount > 0) {
-        accountsToRecalculate.add(accountId.toString());
-      }
-
-      const inventoryAccount = await Account.findOne({
-        code: "INVENTORY",
-        userId,
-      }).select("_id");
-
-      const cogsAccount = await Account.findOne({
-        code: "COGS",
-        userId,
-      }).select("_id");
-
-      const salesAccount = await Account.findOne({
-        name: "sales",
-        type: "Income",
-        userId,
-      }).select("_id");
-
-      const openingAccount = await Account.findOne({
-        code: "OPENING_BALANCE",
-        userId,
-      }).select("_id");
-
-      if (inventoryAccount?._id && !openingInvoice) {
-        accountsToRecalculate.add(inventoryAccount._id.toString());
-      }
-
-      if (cogsAccount?._id && !openingInvoice) {
-        accountsToRecalculate.add(cogsAccount._id.toString());
-      }
-
-      if (salesAccount?._id && !openingInvoice) {
-        accountsToRecalculate.add(salesAccount._id.toString());
-      }
-
-      if (openingAccount?._id && openingInvoice) {
-        accountsToRecalculate.add(openingAccount._id.toString());
-      }
-
-      for (const accId of accountsToRecalculate) {
-        try {
-          await recalculateAccountBalance(accId);
-        } catch (balanceError) {
-          console.error(
-            "Balance recalculation failed:",
-            accId,
-            balanceError.message,
-          );
-        }
-      }
-    }
 
     try {
       await logActivity({
@@ -778,6 +678,9 @@ exports.createInvoice = async (req, res) => {
       }
     }
 
+    if (["AUTHORITY_CONFLICT", "PERIOD_LOCKED", "SALE_ACCOUNT_UNAVAILABLE", "SALE_PRODUCT_UNAVAILABLE", "SALE_TOTALS", "FINANCIAL_INVARIANT"].includes(error.code)) {
+      return res.status(error.statusCode).json({ code: error.code, message: error.message });
+    }
     if (error?.code === 11000) {
       return res.status(400).json({
         message: "Bill number already exists.",
@@ -1057,6 +960,8 @@ exports.deleteInvoice = async (req, res) => {
     attachmentsToDelete = formatAttachments(invoice);
 
     await session.withTransaction(async () => {
+      await fenceCloudFinancialWrite(userId, "trading.sale.delete", session);
+      accountsToRecalculate.clear();
       const currentInvoice = await Invoice.findOne({
         _id: req.params.id,
         createdBy: userId,
@@ -1068,6 +973,7 @@ exports.deleteInvoice = async (req, res) => {
       }
 
       const journalEntries = await JournalEntry.find({
+        createdBy: userId,
         $or: [
           { referenceId: currentInvoice._id },
           { invoiceId: currentInvoice._id },
@@ -1098,6 +1004,7 @@ exports.deleteInvoice = async (req, res) => {
 
       await JournalEntry.updateMany(
         {
+          createdBy: userId,
           $or: [
             { referenceId: currentInvoice._id },
             { invoiceId: currentInvoice._id },
@@ -1115,6 +1022,9 @@ exports.deleteInvoice = async (req, res) => {
       currentInvoice.isDeleted = true;
 
       await currentInvoice.save({ session });
+      await recalculateAccountBalances([...accountsToRecalculate], session);
+      await recordTradingReplicaChange(userId, { products: currentInvoice.items.map(({ productId }) => productId),
+        accounts: [...accountsToRecalculate], sales: [currentInvoice._id] }, session);
 
       deletedInvoice = currentInvoice;
     });
@@ -1132,17 +1042,6 @@ exports.deleteInvoice = async (req, res) => {
       }
     }
 
-    for (const accId of accountsToRecalculate) {
-      try {
-        await recalculateAccountBalance(accId);
-      } catch (balanceError) {
-        console.error(
-          "Balance recalculation failed:",
-          accId,
-          balanceError.message,
-        );
-      }
-    }
 
     try {
       await logActivity({
@@ -1169,6 +1068,7 @@ exports.deleteInvoice = async (req, res) => {
       message: "Invoice and related journal deleted successfully",
     });
   } catch (error) {
+    if (error.code === "AUTHORITY_CONFLICT") return res.status(409).json({ code: error.code, message: error.message });
     console.error("Invoice Delete Error:", error);
 
     return res.status(500).json({
@@ -1186,7 +1086,7 @@ exports.updateInvoice = async (req, res) => {
   let newUploadedAttachments = [];
   let removedAttachments = [];
   let updatedInvoice = null;
-  let accountsToRecalculate = new Set();
+  const accountsToRecalculate = new Set();
 
   try {
     const rawUserId = req.user?.id || req.userId;
@@ -1538,6 +1438,8 @@ exports.updateInvoice = async (req, res) => {
     const finalAttachments = [...currentAttachments, ...newUploadedAttachments];
 
     await session.withTransaction(async () => {
+      await fenceCloudFinancialWrite(userId, "trading.sale.edit", session);
+      accountsToRecalculate.clear();
       const invoice = await Invoice.findOne({
         _id: req.params.id,
         createdBy: userId,
@@ -1548,7 +1450,9 @@ exports.updateInvoice = async (req, res) => {
         throw new Error("Invoice not found.");
       }
 
+      const oldReplicaProducts = invoice.items.map(({ productId }) => productId);
       const oldEntries = await JournalEntry.find({
+        createdBy: userId,
         $or: [{ referenceId: invoice._id }, { invoiceId: invoice._id }],
         isDeleted: { $ne: true },
       }).session(session);
@@ -1576,6 +1480,7 @@ exports.updateInvoice = async (req, res) => {
 
       await JournalEntry.updateMany(
         {
+          createdBy: userId,
           $or: [{ referenceId: invoice._id }, { invoiceId: invoice._id }],
           isDeleted: { $ne: true },
         },
@@ -1825,7 +1730,7 @@ exports.updateInvoice = async (req, res) => {
       }
 
       if (!openingInvoice && numericDiscountAmount > 0) {
-        await createDiscountEntry({
+        const discount = await createDiscountEntry({
           userId,
           referenceId: invoice._id,
           billNo: invoice.billNo,
@@ -1839,6 +1744,7 @@ exports.updateInvoice = async (req, res) => {
           entryTime: resolvedInvoiceTime || "",
           session,
         });
+        for (const entry of discount.lines) accountsToRecalculate.add(String(entry.account));
       }
 
       if (!openingInvoice && numericPaidAmount > 0) {
@@ -1864,6 +1770,9 @@ exports.updateInvoice = async (req, res) => {
         accountsToRecalculate.add(counterPartyAccountId.toString());
       }
 
+      await recalculateAccountBalances([...accountsToRecalculate], session);
+      await recordTradingReplicaChange(userId, { products: [...oldReplicaProducts, ...invoice.items.map(({ productId }) => productId)],
+        accounts: [...accountsToRecalculate], sales: [invoice._id] }, session);
       updatedInvoice = invoice;
     });
 
@@ -1877,17 +1786,6 @@ exports.updateInvoice = async (req, res) => {
       }
     }
 
-    for (const accId of accountsToRecalculate) {
-      try {
-        await recalculateAccountBalance(accId);
-      } catch (balanceError) {
-        console.error(
-          "Balance recalculation failed:",
-          accId,
-          balanceError.message,
-        );
-      }
-    }
 
     try {
       await logActivity({
@@ -1936,6 +1834,7 @@ exports.updateInvoice = async (req, res) => {
       }
     }
 
+    if (error.code === "AUTHORITY_CONFLICT") return res.status(409).json({ code: error.code, message: error.message });
     console.error("Invoice update error:", error);
 
     return res.status(500).json({
@@ -1952,7 +1851,6 @@ exports.recordPayment = async (req, res) => {
   const session = await mongoose.startSession();
 
   let updatedInvoice = null;
-  const accountsToRecalculate = new Set();
 
   try {
     const rawUserId = req.user?.id || req.userId;
@@ -1993,6 +1891,7 @@ exports.recordPayment = async (req, res) => {
     }
 
     await session.withTransaction(async () => {
+      await fenceCloudFinancialWrite(userId, "trading.sale.payment", session);
       const invoice = await Invoice.findOne({
         _id: req.params.id,
         createdBy: userId,
@@ -2060,23 +1959,12 @@ exports.recordPayment = async (req, res) => {
         session,
       });
 
-      accountsToRecalculate.add(accountId.toString());
-      accountsToRecalculate.add(counterPartyAccountId.toString());
+      await recalculateAccountBalances([accountId, counterPartyAccountId], session);
+      await recordTradingReplicaChange(userId, { accounts: [accountId, counterPartyAccountId], sales: [invoice._id] }, session);
 
       updatedInvoice = invoice;
     });
 
-    for (const accId of accountsToRecalculate) {
-      try {
-        await recalculateAccountBalance(accId);
-      } catch (balanceError) {
-        console.error(
-          "Balance recalculation failed:",
-          accId,
-          balanceError.message,
-        );
-      }
-    }
 
     try {
       await logActivity({
@@ -2104,6 +1992,7 @@ exports.recordPayment = async (req, res) => {
 
     return res.json(updatedInvoice);
   } catch (error) {
+    if (error.code === "AUTHORITY_CONFLICT") return res.status(409).json({ code: error.code, message: error.message });
     console.error("Payment update failed:", error);
 
     return res.status(500).json({

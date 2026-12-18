@@ -122,7 +122,7 @@ exports.restoreBackupController = async (req, res) => {
     const result = await restoreBackup(userId, fileName);
 
     if (!result.success) {
-      const statusCode = result.critical ? 500 : 422;
+      const statusCode = result.statusCode || (result.critical ? 500 : 422);
 
       return res.status(statusCode).json({
         success: false,
@@ -299,7 +299,7 @@ exports.restoreLocalBackupController = async (req, res) => {
     cleanupFile(filePath);
 
     if (!result.success) {
-      const statusCode = result.critical ? 500 : 422;
+      const statusCode = result.statusCode || (result.critical ? 500 : 422);
 
       return res.status(statusCode).json({
         success: false,

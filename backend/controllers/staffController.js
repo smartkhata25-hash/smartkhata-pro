@@ -47,6 +47,7 @@ const findOwnerStaff = async (ownerId, staffId) => {
     accountRole: "staff",
     businessOwnerId: ownerId,
     isDeleted: { $ne: true },
+    deletionPending: { $ne: true },
   });
 };
 

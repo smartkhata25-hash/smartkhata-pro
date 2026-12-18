@@ -2999,3 +2999,9 @@ exports.importSuppliers = async (req, res) => {
     res.status(500).json({ message: err.message });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createSupplier", "createTravelVendor", "updateSupplierTravelMetadata", "deleteTravelVendor", "restoreTravelVendor",
+  "convertTravelVendorToParty", "updateSupplier", "confirmMergeSupplier", "deleteSupplier", "restoreSupplier", "convertSupplierToParty", "importSuppliers"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

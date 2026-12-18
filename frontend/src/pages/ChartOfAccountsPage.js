@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   FaBalanceScale,
@@ -35,6 +35,7 @@ import { getBusinessDateInputValue } from '../utils/localDateTime';
 import { buildTravelRouteState } from '../utils/travelContext';
 import { buildWeavingRouteState } from '../utils/weavingContext';
 import { formatMoneyDisplay } from '../utils/money';
+import { InvoiceCorrectionNotice, submitEntryCorrection, tradingLocal, useEntryCorrection, useTradingLocal } from '../offline/tradingData';
 
 const MODULE_SCOPES = Object.freeze({
   TRADING: 'trading',
@@ -213,6 +214,12 @@ const ChartOfAccountsPage = () => {
   const navigate = useNavigate();
 
   const pageModuleScope = getPageScope(location);
+  const offline = useTradingLocal();
+  const local = offline && pageModuleScope === MODULE_SCOPES.TRADING;
+  const transferTicket = useRef(null);
+  const openingTicket = useRef(null);
+  // Offline conflict correction opens the saved transfer in this page's own transfer form.
+  const correction = useEntryCorrection(['transfer.create', 'opening.post', 'opening.account']);
   const isTravelScoped = pageModuleScope === MODULE_SCOPES.TRAVEL;
   const isWeavingScoped = pageModuleScope === MODULE_SCOPES.WEAVING;
   const isInstallmentsScoped = pageModuleScope === MODULE_SCOPES.INSTALLMENTS;
@@ -245,17 +252,23 @@ const ChartOfAccountsPage = () => {
     try {
       setLoading(true);
 
-      const data = await getAccounts(true, {
-        moduleScope: pageModuleScope,
-      });
+      let data;
+      if (local) {
+        // Offline: tender accounts for transfers, plus unused accounts that may still receive their first opening balance.
+        const options = await tradingLocal('invoiceOptions');
+        const rows = new Map(options.paymentAccounts.filter(({ currency }) => currency === 'PKR').map((account) => [account.id, account]));
+        for (const account of options.openingAccounts || []) rows.set(account.id, { ...rows.get(account.id), ...account });
+        data = [...rows.values()].map((account) => ({ ...account, _id: account.id }));
+      } else data = await getAccounts(true, { moduleScope: pageModuleScope });
 
       setAccounts(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error(t('alerts.accountsFetchError'), err);
+      if (local) { setAccounts([]); setError(err.message); }
+      else console.error(t('alerts.accountsFetchError'), err);
     } finally {
       setLoading(false);
     }
-  }, [pageModuleScope]);
+  }, [pageModuleScope, local]);
 
   useEffect(() => {
     setForm(buildEmptyForm(pageModuleScope));
@@ -276,7 +289,7 @@ const ChartOfAccountsPage = () => {
     const getters = { transfer: getAccountTransferById, adjustment: getAccountAdjustmentById, owner: getOwnerTransactionById };
     setManualEdit(null);
     setManualBusy(false);
-    if (!id || !getters[type] || !canEditAccounts) return undefined;
+    if (local || !id || !getters[type] || !canEditAccounts) return undefined;
     setShowTransferForm(false);
     setShowAdjustmentForm(false);
     setShowOwnerForm(false);
@@ -297,7 +310,24 @@ const ChartOfAccountsPage = () => {
       if (!cancelled) setError(err.response?.data?.message || err.message || t('accounts.manualLoadFailed'));
     }).finally(() => { if (!cancelled) setManualBusy(false); });
     return () => { cancelled = true; };
-  }, [location.search, pageModuleScope, canEditAccounts]);
+  }, [location.search, pageModuleScope, canEditAccounts, local]);
+
+  useEffect(() => {
+    if (!correction.draft) return;
+    const { payload, businessDate, type } = correction.draft;
+    if (type !== 'transfer.create') {
+      // Opening balance: the account's own edit form, with the corrected first opening amount.
+      const target = (correction.draft.catalogue.paymentAccounts || []).find(({ id }) => id === payload.accountId);
+      setForm((previous) => ({ ...previous, name: target?.name || '', type: target?.type || 'Asset', category: target?.category || '',
+        openingBalance: String(payload.amount) }));
+      setEditId(payload.accountId);
+      setShowForm(true);
+      return;
+    }
+    setTransferForm({ fromAccountId: payload.fromAccountId, toAccountId: payload.toAccountId, amount: payload.amount,
+      date: businessDate, note: payload.notes || '' });
+    setShowTransferForm(true);
+  }, [correction.draft]);
 
   const clearManualEdit = () => {
     setManualEdit(null);
@@ -327,7 +357,21 @@ const ChartOfAccountsPage = () => {
     const isEditing = manualEdit?.type === type;
     const create = { transfer: transferBetweenAccounts, adjustment: adjustAccountBalance, owner: createOwnerTransaction };
     const update = { transfer: updateAccountTransfer, adjustment: updateAccountAdjustment, owner: updateOwnerTransaction };
-    if (isEditing) await update[type](manualEdit.id, payload, options);
+    if (local && correction.id) {
+      if (type !== 'transfer' || values.date !== correction.draft?.businessDate) throw new Error(t('accounts.offlineTransferDate'));
+      await submitEntryCorrection(correction, { fromAccountId: values.fromAccountId, toAccountId: values.toAccountId,
+        amount: payload.amount, notes: values.note || '' });
+      navigate('/offline', { replace: true });
+      return;
+    } else if (local) {
+      if (type !== 'transfer' || isEditing) throw new Error(t('accounts.manualScopeMismatch'));
+      transferTicket.current ??= await tradingLocal('draft');
+      if (values.date !== transferTicket.current.businessDate) throw new Error(t('accounts.offlineTransferDate'));
+      await tradingLocal('save', 'transfer.create', transferTicket.current, {
+        fromAccountId: values.fromAccountId, toAccountId: values.toAccountId, amount: payload.amount, notes: values.note || '',
+      });
+      transferTicket.current = null;
+    } else if (isEditing) await update[type](manualEdit.id, payload, options);
     else await create[type](payload, options);
     await fetchAccounts();
     setShowTransferForm(false);
@@ -408,7 +452,23 @@ const ChartOfAccountsPage = () => {
     };
 
     try {
-      if (editId) {
+      if (local && correction.id && correction.draft?.type !== 'transfer.create') {
+        if (!(payload.openingBalance > 0)) throw new Error(t('accounts.offlineOpeningScope'));
+        await submitEntryCorrection(correction, { accountId: editId, amount: payload.openingBalance,
+          notes: correction.draft.payload.notes });
+        navigate('/offline', { replace: true });
+        return;
+      } else if (local) {
+        // Offline the existing form records only a first opening balance on an unused account (owner-confirmed rules).
+        const target = accounts.find(({ _id }) => _id === editId);
+        if (!target?.openingType || !(payload.openingBalance > 0)) throw new Error(t('accounts.offlineOpeningScope'));
+        openingTicket.current ??= await tradingLocal('draft');
+        await tradingLocal('save', target.openingType, openingTicket.current, {
+          accountId: target.id, amount: payload.openingBalance, notes: `${t('accounts.openingBalance')}: ${target.name}`,
+        });
+        openingTicket.current = null;
+        alert(t('alerts.accountUpdated'));
+      } else if (editId) {
         await updateAccount(editId, payload, {
           moduleScope: pageModuleScope,
         });
@@ -467,7 +527,7 @@ const ChartOfAccountsPage = () => {
 
   const handleTransferSubmit = async (e) => {
     e.preventDefault();
-    if (manualBusy) return;
+    if (manualBusy || (local && !canEditAccounts)) return;
     setError('');
 
     if (!transferForm.fromAccountId || !transferForm.toAccountId) {
@@ -555,8 +615,9 @@ const ChartOfAccountsPage = () => {
   const adjustmentAccounts = accounts.filter(isManualAdjustmentAccount);
   const showOpeningBalanceField = BALANCE_SHEET_ACCOUNT_TYPES.includes(form.type);
   const canModifyAccount = (account) =>
-    account?.isSystem !== true &&
+    !local && account?.isSystem !== true &&
     !((isWeavingScoped || isInstallmentsScoped) && normalizeScope(account?.moduleScope) === MODULE_SCOPES.SHARED);
+  const canEditAccount = (account) => canModifyAccount(account) || Boolean(local && canEditAccounts && account?.openingType);
   const scopeOptions = isInstallmentsScoped
     ? [{ value: MODULE_SCOPES.INSTALLMENTS, label: t('moduleScope.installments') }]
     : isWeavingScoped
@@ -686,7 +747,7 @@ const ChartOfAccountsPage = () => {
 
           {/* ACTION ICONS */}
           <div className="flex flex-shrink-0 items-center gap-1.5 sm:gap-2">
-            <button
+            <button hidden={local}
               type="button"
               title={showForm ? t('close') : t('accounts.addAccount')}
               aria-label={showForm ? t('close') : t('accounts.addAccount')}
@@ -708,6 +769,7 @@ const ChartOfAccountsPage = () => {
             <button
               type="button"
               disabled={manualBusy}
+              hidden={local && !canEditAccounts}
               title={t('accounts.transferBetweenAccounts')}
               aria-label={t('accounts.transferBetweenAccounts')}
               onClick={() => {
@@ -725,6 +787,7 @@ const ChartOfAccountsPage = () => {
             <button
               type="button"
               disabled={manualBusy}
+              hidden={local}
               title={t('accounts.balanceAdjustment')}
               aria-label={t('accounts.balanceAdjustment')}
               onClick={() => {
@@ -739,7 +802,7 @@ const ChartOfAccountsPage = () => {
               <FaBalanceScale aria-hidden="true" />
             </button>
 
-            {canEditAccounts && <button type="button" disabled={manualBusy}
+            {!local && canEditAccounts && <button type="button" disabled={manualBusy}
               title={t('accounts.ownerTransaction')} aria-label={t('accounts.ownerTransaction')}
               onClick={() => { clearManualEdit(); setOwnerForm(buildEmptyOwnerForm()); setShowOwnerForm((previous) => !previous); setShowTransferForm(false); setShowAdjustmentForm(false); }}
               className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-white/20 bg-white/10 px-2 text-sm text-white transition hover:bg-white/20 sm:h-9">
@@ -748,6 +811,7 @@ const ChartOfAccountsPage = () => {
 
             <button
               type="button"
+              hidden={local}
               title={t('accounts.cashAccounts')}
               aria-label={t('accounts.cashAccounts')}
               onClick={openCash}
@@ -758,6 +822,7 @@ const ChartOfAccountsPage = () => {
 
             <button
               type="button"
+              hidden={local}
               title={t('accounts.bankAccounts')}
               aria-label={t('accounts.bankAccounts')}
               onClick={openBank}
@@ -768,6 +833,8 @@ const ChartOfAccountsPage = () => {
           </div>
         </div>
 
+        {local && <p role="status" className="mt-2 text-sm">{t('accounts.offlineTransferScope')} {t('accounts.offlineOpeningScope')}</p>}
+        <InvoiceCorrectionNotice correction={correction} />
         {/* COMPACT COUNTERS */}
         <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
           {[
@@ -1393,7 +1460,7 @@ const ChartOfAccountsPage = () => {
                           <div className="flex justify-end gap-2">
                             <button
                               type="button"
-                              disabled={!canModifyAccount(account)}
+                              disabled={!canEditAccount(account)}
                               onClick={() => handleEdit(account)}
                               className="inline-flex h-9 items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40"
                             >
@@ -1495,7 +1562,7 @@ const ChartOfAccountsPage = () => {
                       </div>
                     </div>
 
-                    {canModifyAccount(account) && (
+                    {canEditAccount(account) && (
                       <div className="mt-2 flex justify-end gap-1.5">
                         <button
                           type="button"
@@ -1507,7 +1574,7 @@ const ChartOfAccountsPage = () => {
                           <FaEdit aria-hidden="true" />
                         </button>
 
-                        <button
+                        {canModifyAccount(account) && <button
                           type="button"
                           onClick={() => setDeleteTarget(account)}
                           aria-label={t('delete')}
@@ -1515,7 +1582,7 @@ const ChartOfAccountsPage = () => {
                           className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-rose-200 bg-rose-50 text-xs text-rose-700 transition active:bg-rose-100"
                         >
                           <FaTrash aria-hidden="true" />
-                        </button>
+                        </button>}
                       </div>
                     )}
                   </article>

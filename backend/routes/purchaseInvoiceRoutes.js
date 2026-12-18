@@ -3,6 +3,7 @@ const router = express.Router();
 
 const {
   addPurchaseInvoice,
+  getPurchaseCreateReceipt,
   getAllPurchaseInvoices,
   getPurchaseInvoiceById,
   updatePurchaseInvoice,
@@ -24,6 +25,8 @@ router.post(
   upload.array("attachments", 3),
   addPurchaseInvoice,
 );
+
+router.get("/create-receipt", protect, requirePermission("purchases.create"), getPurchaseCreateReceipt);
 
 // Item Purchase History
 router.get(
@@ -80,5 +83,10 @@ router.delete(
   requirePermission("purchases.delete"),
   deletePurchaseInvoice,
 );
+
+router.use((error, _req, res, next) => {
+  if (error.code !== "AUTHORITY_CONFLICT") return next(error);
+  return res.status(error.statusCode).json({ code: error.code, message: error.message });
+});
 
 module.exports = router;

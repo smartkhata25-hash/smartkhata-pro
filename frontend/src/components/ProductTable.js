@@ -13,7 +13,7 @@ import {
 
 const API = process.env.REACT_APP_API_BASE_URL;
 
-const ProductTable = ({ products, onDelete, onEdit, onAddClick, onLowStockClick, onBulkClick, onDeletedItemsClick }) => {
+const ProductTable = ({ products, localInventory = false, onDelete, onEdit, onAddClick, onLowStockClick, onBulkClick, onDeletedItemsClick }) => {
   const [filters, setFilters] = useState({
     search: '',
     categoryId: '',
@@ -35,10 +35,10 @@ const ProductTable = ({ products, onDelete, onEdit, onAddClick, onLowStockClick,
   const navigate = useNavigate();
   const canViewProducts = hasPermission('products.view');
   const canCreateProducts = hasPermission('products.create');
-  const canEditProducts = hasPermission('products.edit');
-  const canDeleteProducts = hasPermission('products.delete');
+  const canEditProducts = !localInventory && hasPermission('products.edit');
+  const canDeleteProducts = !localInventory && hasPermission('products.delete');
   const canViewProductCost = hasPermission('products.view_cost');
-  const canBulkCreateProducts = hasPermission('products.bulk_create');
+  const canBulkCreateProducts = !localInventory && hasPermission('products.bulk_create');
   const searchRef = useRef();
 
   useEffect(() => {
@@ -248,7 +248,8 @@ const ProductTable = ({ products, onDelete, onEdit, onAddClick, onLowStockClick,
         )}
         {canDeleteProducts && (
           <button
-            onClick={onDeletedItemsClick}
+            hidden={localInventory}
+          onClick={onDeletedItemsClick}
             style={{ background: 'linear-gradient(135deg,#475569,#1e293b)', color: '#fff', padding: isMobile ? '5px 6px' : '7px 14px', fontSize: isMobile ? 12 : 14, borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: isMobile ? 700 : 600 }}
           >
             {isMobile ? 'Deleted' : 'Deleted Items'}
@@ -340,6 +341,7 @@ const ProductTable = ({ products, onDelete, onEdit, onAddClick, onLowStockClick,
 
         {/* 🖨 Print */}
         <button
+          hidden={localInventory}
           onClick={handlePrint}
           style={{
             background: 'linear-gradient(135deg,#6b7280,#374151)',

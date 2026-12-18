@@ -4,10 +4,11 @@ import {
   fetchInvoiceFormOptions,
   getCachedInvoiceFormOptions,
 } from '../services/invoiceFormOptionsService';
-import { t } from '../i18n/i18n';
+import { getCurrentLanguage, t } from '../i18n/i18n';
+import { useTradingLocal, tradingLocal } from '../offline/tradingData';
 import { formatBusinessDateForDisplay } from '../utils/localDateTime';
 
-const InvoiceSearchModal = ({ onSelect, onClose }) => {
+const InvoiceSearchModal = ({ onSelect, onClose, retainedOnly = false }) => {
   const [query, setQuery] = useState({
     billNo: '',
     customerName: '',
@@ -16,12 +17,15 @@ const InvoiceSearchModal = ({ onSelect, onClose }) => {
     endDate: '',
   });
 
+  const local = useTradingLocal();
   const [results, setResults] = useState([]);
+  const [next, setNext] = useState(null);
   const [allCustomers, setAllCustomers] = useState([]);
   const [customerSuggestions, setCustomerSuggestions] = useState([]);
   const [selectedCustomerIndex, setSelectedCustomerIndex] = useState(-1);
 
   useEffect(() => {
+    if (local) return undefined;
     let mounted = true;
 
     const loadCustomers = async () => {
@@ -47,7 +51,7 @@ const InvoiceSearchModal = ({ onSelect, onClose }) => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [local]);
 
   const handleChange = (e) => {
     setQuery({ ...query, [e.target.name]: e.target.value });
@@ -97,6 +101,13 @@ const InvoiceSearchModal = ({ onSelect, onClose }) => {
     }
   };
 
+  const searchLocal = async (filter, page) => {
+    const result = await tradingLocal('searchInvoices', 'sale.create', filter, page);
+    setNext(result.more ? { filter, page: page + 1 } : null);
+    const candidates = result.rows.filter((row) => !retainedOnly || row.retained).map((row) => ({ ...row, _id: row.id, invoiceDate: row.date, customerName: row.partyName }));
+    setResults((previous) => page ? [...previous, ...candidates] : candidates);
+  };
+
   const handleSearch = async () => {
     try {
       const searchString = Object.entries(query)
@@ -109,6 +120,11 @@ const InvoiceSearchModal = ({ onSelect, onClose }) => {
         return;
       }
 
+      if (local) {
+        await searchLocal({ number: query.billNo, party: query.customerName, phone: query.customerPhone,
+          from: query.startDate, through: query.endDate }, 0);
+        return;
+      }
       const data = await searchInvoices(searchString, 50);
 
       setResults(Array.isArray(data) ? data : []);
@@ -228,20 +244,27 @@ const InvoiceSearchModal = ({ onSelect, onClose }) => {
           </button>
         </div>
 
+        {local && <p className="text-sm">{getCurrentLanguage() === 'ur'
+          ? 'نتائج صرف اس کمپیوٹر پر موجود ریکارڈ تک محدود ہیں۔'
+          : 'Results cover the invoices retained on this computer.'}</p>}
         {results.length > 0 && (
           <ul className="max-h-64 overflow-y-auto border rounded">
             {results.map((inv) => (
               <li
                 key={inv._id}
-                onClick={() => onSelect(inv)}
+                onClick={() => { if (!local || (retainedOnly ? inv.retained : inv.printable)) onSelect(inv); }}
                 className="p-2 hover:bg-blue-100 cursor-pointer border-b"
               >
-                {inv.billNo} - {inv.customerName} (
+                {inv.billNo} - {inv.customerName} {local && inv.amount != null ? ' · ' + inv.amount : ''}
+                {local && inv.status === 'queued' ? (getCurrentLanguage() === 'ur' ? ' · زیرِ التوا' : ' · Pending') : ''}
+                {local && inv.status === 'rejected' ? (getCurrentLanguage() === 'ur' ? ' · مسترد' : ' · Rejected') : ''} (
                 {inv.invoiceDate ? formatBusinessDateForDisplay(inv.invoiceDate, { fallback: '' }) : ''})
               </li>
             ))}
           </ul>
         )}
+        {local && next && <button type="button" className="btn" onClick={() => searchLocal(next.filter, next.page)
+          .catch(() => alert(t('alerts.searchFailed')))}>{getCurrentLanguage() === 'ur' ? 'مزید نتائج' : 'More results'}</button>}
       </div>
     </div>
   );

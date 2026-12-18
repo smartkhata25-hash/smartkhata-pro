@@ -7,6 +7,7 @@ const { getEffectivePermissions, getPermissionModules } = require("../utils/perm
 const { MODULE_SCOPES } = require("../utils/moduleScope");
 const createBaseAccountsForUser = require("../utils/createBaseAccounts");
 const createDefaultExpenseTitlesForUser = require("../utils/createDefaultExpenseTitles");
+const { withConnectedFinancialExclusion } = require("../services/financialFence");
 
 const ownerOnlyCheck = (req, res) => {
   if (req.user?.accountRole !== "owner") {
@@ -74,12 +75,14 @@ const savePersonalInfo = async (req, res) => {
     await user.save();
 
     if (user.enabledModules?.weaving === true) {
-      await createBaseAccountsForUser(ownerId, {
-        includeWeaving: true,
-      });
-      await createDefaultExpenseTitlesForUser(ownerId, {
-        moduleScope: MODULE_SCOPES.WEAVING,
-      });
+      try {
+        await withConnectedFinancialExclusion(ownerId, async () => {
+          await createBaseAccountsForUser(ownerId, { includeWeaving: true });
+          await createDefaultExpenseTitlesForUser(ownerId, { moduleScope: MODULE_SCOPES.WEAVING });
+        });
+      } catch (error) {
+        if (error.code !== "AUTHORITY_CONFLICT") throw error;
+      }
     }
 
     const printSetting = await getOrCreatePrintSetting(ownerId);

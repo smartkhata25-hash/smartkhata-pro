@@ -8,6 +8,7 @@ const {
 } = require("./backupService");
 const { getCloudBackupList } = require("./cloudListService");
 const { isRunning } = require("./backupProgressService");
+const { isDeviceBlocked } = require("./tenantActivity");
 
 const TIMEZONE = "Asia/Karachi";
 
@@ -16,8 +17,10 @@ const MAX_BACKUP_ATTEMPTS = 2;
 const CHANGE_DETECTION_SAFETY_WINDOW_MS = 5 * 60 * 1000;
 
 let schedulerStarted = false;
+let schedulerStopping = false;
 let backupAllUsersRunning = false;
 let retryTimer = null;
+let activeRetry;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,21 +115,26 @@ async function hasBackupRelevantChangesSinceLastBackup(userId, latestBackupAt) {
   return hasBackupRelevantChangesSince(userId, since);
 }
 
+function eligibleOwnerFilter() {
+  return {
+    isDeleted: { $ne: true },
+    deletionPending: { $ne: true },
+    adminBlocked: { $ne: true },
+    $or: [{ accountRole: "owner" }, { accountRole: null }, { accountRole: "" }],
+  };
+}
+
 async function getBusinessOwners() {
   return User.find(
-    {
-      isDeleted: { $ne: true },
-      $or: [
-        { accountRole: "owner" },
-        { accountRole: { $exists: false } },
-        { accountRole: null },
-      ],
-    },
+    eligibleOwnerFilter(),
     "_id",
   ).lean();
 }
 
 async function createUserBackup(userId) {
+  if (!(await User.exists({ ...eligibleOwnerFilter(), _id: userId })) || await isDeviceBlocked(userId)) {
+    return { success: true, skipped: true, unavailable: true };
+  }
   if (isRunning(userId)) {
     return {
       success: false,
@@ -208,7 +216,7 @@ async function createUserBackup(userId) {
 }
 
 function scheduleFailedBackupRetry(userIds = []) {
-  if (retryTimer) {
+  if (retryTimer || schedulerStopping) {
     return;
   }
 
@@ -226,10 +234,11 @@ function scheduleFailedBackupRetry(userIds = []) {
         `🔄 Running automatic backup retry for ${uniqueUserIds.length} user(s)...`,
       );
 
-      await backupAllUsers({
+      activeRetry = backupAllUsers({
         reason: "retry",
         userIds: uniqueUserIds,
       });
+      await activeRetry;
     } catch (error) {
       console.error("❌ Automatic backup retry failed:", error.message);
     }
@@ -297,6 +306,8 @@ async function backupAllUsers({ reason = "scheduled", userIds = null } = {}) {
             console.log(
               `Backup skipped - no data changes since last backup for ${userId}`,
             );
+          } else if (result.unavailable) {
+            console.log(`Backup skipped for unavailable account ${userId}`);
           } else {
             console.log(`✅ Backup already exists today for ${userId}`);
           }
@@ -376,18 +387,22 @@ function startAutoBackup() {
   }
 
   schedulerStarted = true;
+  schedulerStopping = false;
+  let activeBackup;
 
   console.log("📦 Auto Backup Scheduler Started - Asia/Karachi");
 
-  cron.schedule(
+  const task = cron.schedule(
     "0 14 * * *",
     async () => {
+      if (schedulerStopping) return;
       try {
         console.log("⏳ Running daily 2 PM automatic backup...");
 
-        await backupAllUsers({
+        activeBackup = backupAllUsers({
           reason: "daily_2pm",
         });
+        await activeBackup;
       } catch (error) {
         console.error("❌ Scheduled backup failed:", error.message);
       }
@@ -396,6 +411,15 @@ function startAutoBackup() {
       timezone: TIMEZONE,
     },
   );
+  return async () => {
+    schedulerStopping = true;
+    task.stop();
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    await Promise.all([activeBackup, activeRetry]);
+    schedulerStarted = false;
+    activeRetry = null;
+  };
 }
 
 async function runStartupBackupCheck() {
@@ -419,4 +443,5 @@ module.exports = {
   startAutoBackup,
   runStartupBackupCheck,
   backupAllUsers,
+  eligibleOwnerFilter,
 };

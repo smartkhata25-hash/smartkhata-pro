@@ -255,3 +255,10 @@ exports.dashboard = async (req, res) => {
 };
 
 exports.document = async (req, res) => exports.detail(req, res);
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "receive", "correctCollection", "paySupplier", "payout", "reverse",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

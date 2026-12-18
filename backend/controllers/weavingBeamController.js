@@ -11,3 +11,8 @@ exports.createManualJob = async (req, res) => { try { const row = await service.
 exports.voidJob = async (req, res) => { try { const row = await service.voidJob({ userId: uid(req), actorId: req.actorId || uid(req), jobId: req.params.id, reason: req.body.reason }); return res.json({ data: row }); } catch (error) { return fail(res, error, "Failed to void Knotting Job"); } };
 
 exports.completeBeam = async (req, res) => { try { return res.json({ data: await service.completeBeam({ userId: uid(req), beamId: req.params.id }) }); } catch (error) { return fail(res, error, "Failed to complete Beam"); } };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["sync", "createJob", "createManualJob", "voidJob", "completeBeam"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

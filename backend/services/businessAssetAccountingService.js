@@ -10,6 +10,7 @@ const {
   getScopedBusinessValueOrigin,
 } = require("../utils/businessValueModuleScope");
 const { applyModuleScopeFilter } = require("../utils/moduleScope");
+const { money, buildPurchaseLines, buildSaleLines } = require("../utils/businessAssetPurchase");
 
 const MODULE_CAPABILITIES = Object.freeze({
   trading: { enabled: true, counterparties: ["supplier", "party", "customer"] },
@@ -24,8 +25,6 @@ const ACCOUNT_CONFIG = Object.freeze({
   loss: { name: "Loss on Asset Disposal", code: "ASSET_DISPOSAL_LOSS", type: "Expense", category: "other_expense", normalBalance: "debit" },
   legacyEquity: { name: "Legacy Asset Capital", code: "LEGACY_ASSET_CAPITAL", type: "Equity", category: "capital", normalBalance: "credit" },
 });
-
-const money = (value) => Number(Number(value || 0).toFixed(2));
 
 const calculateAssetSalePosition = ({ availableQuantity, saleQuantity }) => {
   const available = Number(availableQuantity);
@@ -78,22 +77,6 @@ const getCounterpartyAccount = async ({ userId, moduleScope, counterpartyType, c
   }
   if (!record?.account) throw Object.assign(new Error("Valid counterparty account is required."), { statusCode: 400 });
   return { record, accountId: record.account };
-};
-
-const buildPurchaseLines = ({ assetAccountId, settlementAccountId, totalAmount }) => [
-  { account: assetAccountId, type: "debit", amount: money(totalAmount) },
-  { account: settlementAccountId, type: "credit", amount: money(totalAmount) },
-];
-
-const buildSaleLines = ({ assetAccountId, legacyEquityAccountId, proceedsAccountId, gainAccountId, lossAccountId, saleAmount, carryingValue }) => {
-  const gainLoss = money(saleAmount - carryingValue);
-  const lines = [
-    { account: proceedsAccountId, type: "debit", amount: money(saleAmount) },
-    { account: assetAccountId || legacyEquityAccountId, type: "credit", amount: money(carryingValue) },
-  ];
-  if (gainLoss > 0) lines.push({ account: gainAccountId, type: "credit", amount: gainLoss });
-  if (gainLoss < 0) lines.push({ account: lossAccountId, type: "debit", amount: Math.abs(gainLoss) });
-  return { lines: lines.filter((line) => line.amount > 0), gainLoss };
 };
 
 const createAssetJournal = async ({ userId, moduleScope, transactionType, assetId, transactionId, date, notes, lines, counterpartyType, counterpartyId, session }) => {

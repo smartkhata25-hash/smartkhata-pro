@@ -587,6 +587,21 @@ const processImport = async (
    📥 APIs
 ========================================================= */
 
+const { withConnectedFinancialExclusion } = require("../services/financialFence");
+
+function commitImport(res, rows, userId, entity, jobId) {
+  return withConnectedFinancialExclusion(userId, async () => {
+    importProgress[jobId] = 0;
+    res.json({ jobId });
+    try {
+      await processImport(rows, userId, entity, false, jobId);
+      console.log("Import finished:", jobId);
+    } catch (error) {
+      console.error("Import failed:", error.message);
+    }
+  });
+}
+
 exports.importCustomers = async (req, res) => {
   try {
     const userId = req.user?.id || req.userId;
@@ -627,19 +642,10 @@ exports.importCustomers = async (req, res) => {
       return res.json({ ...result, jobId });
     }
 
-    importProgress[jobId] = 0;
-
-    processImport(rows, userId, "customer", false, jobId)
-      .then(() => {
-        console.log("✅ Import finished:", jobId);
-      })
-      .catch((err) => {
-        console.error("❌ Import error:", err.message);
-      });
-
-    res.json({ jobId });
+    return await commitImport(res, rows, userId, "customer", jobId);
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
+      ...(error.statusCode ? { code: error.code } : {}),
       message: "Import failed",
       error: error.message,
     });
@@ -686,19 +692,10 @@ exports.importSuppliers = async (req, res) => {
       return res.json({ ...result, jobId });
     }
 
-    importProgress[jobId] = 0;
-
-    processImport(rows, userId, "supplier", false, jobId)
-      .then(() => {
-        console.log("✅ Import finished:", jobId);
-      })
-      .catch((err) => {
-        console.error("❌ Import error:", err.message);
-      });
-
-    res.json({ jobId });
+    return await commitImport(res, rows, userId, "supplier", jobId);
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
+      ...(error.statusCode ? { code: error.code } : {}),
       message: "Import failed",
       error: error.message,
     });
@@ -746,19 +743,10 @@ exports.importProducts = async (req, res) => {
       return res.json({ ...result, jobId });
     }
 
-    importProgress[jobId] = 0;
-
-    processImport(rows, userId, "product", false, jobId)
-      .then(() => {
-        console.log("✅ Import finished:", jobId);
-      })
-      .catch((err) => {
-        console.error("❌ Import error:", err.message);
-      });
-
-    res.json({ jobId });
+    return await commitImport(res, rows, userId, "product", jobId);
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
+      ...(error.statusCode ? { code: error.code } : {}),
       message: "Import failed",
       error: error.message,
     });

@@ -1,3 +1,5 @@
+import { InvoiceCorrectionNotice, localInvoiceOptions, saveLocalSettlement, settlementFormValues, submitSettlementCorrection,
+  useEntryCorrection, useTradingLocal } from '../offline/tradingData';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import AttachmentViewerModal from './AttachmentViewerModal';
 import { fetchSupplierLedger } from '../services/supplierService';
@@ -17,6 +19,8 @@ import {
   getBusinessTimeInputValue,
 } from '../utils/localDateTime';
 const PayBillForm = () => {
+  const local = useTradingLocal();
+  const offlineTicket = useRef(null);
   const [suppliers, setSuppliers] = useState([]);
   const [parties, setParties] = useState([]);
   const [selectedSupplierType, setSelectedSupplierType] = useState('supplier');
@@ -32,6 +36,7 @@ const PayBillForm = () => {
   const [modalAttachment, setModalAttachment] = useState(null);
 
   const fileInputRef = useRef(null);
+  const createRequestKey = useRef(null);
   const printRef = useRef();
 
   const [formData, setFormData] = useState({
@@ -49,6 +54,23 @@ const PayBillForm = () => {
   ]);
 
   const navigate = useNavigate();
+
+  // Offline conflict correction opens the saved bill payment in this same form.
+  const correction = useEntryCorrection('pay-bill.create');
+  useEffect(() => {
+    if (!correction.draft) return;
+    const values = settlementFormValues(correction.draft);
+    const { options } = correction.draft;
+    // The saved counterparty may be a supplier or a Trading Party; keep its original type.
+    const party = (options.parties || []).some(({ _id }) => _id === values.partyId);
+    setSelectedSupplierType(party ? 'party' : 'supplier');
+    setSuppliers(options.suppliers);
+    setParties(options.parties || []);
+    setAccounts(options.paymentAccounts);
+    setFormData((previous) => ({ ...previous, supplier: party ? '' : values.partyId, partyId: party ? values.partyId : '', date: values.date,
+      discountAmount: values.discountAmount, description: values.description }));
+    setPaymentEntries(values.entries);
+  }, [correction.draft]);
 
   const { id: paramId } = useParams();
   const [searchParams] = useSearchParams();
@@ -68,6 +90,7 @@ const PayBillForm = () => {
     try {
       setLedgerLoading(true);
 
+      if (local) { setSupplierLedger([]); return; }
       if (type === 'party') {
         const res = await getPartyLedger(recordId);
 
@@ -88,7 +111,7 @@ const PayBillForm = () => {
     } finally {
       setLedgerLoading(false);
     }
-  }, []);
+  }, [local]);
 
   useEffect(() => {
     if (id && (!canViewPayBills || !canEditPayBills)) {
@@ -254,7 +277,7 @@ const PayBillForm = () => {
       }
     };
 
-    const cachedOptions = purchaseInvoiceService.getCachedPurchaseInvoiceFormOptions();
+    const cachedOptions = local ? null : purchaseInvoiceService.getCachedPurchaseInvoiceFormOptions();
 
     if (cachedOptions) {
       applyOptions(cachedOptions);
@@ -262,7 +285,7 @@ const PayBillForm = () => {
 
     const loadFormOptions = async () => {
       try {
-        const options = await purchaseInvoiceService.fetchPurchaseInvoiceFormOptions();
+        const options = await (local ? localInvoiceOptions('supplier') : purchaseInvoiceService.fetchPurchaseInvoiceFormOptions());
 
         applyOptions(options);
       } catch (error) {
@@ -275,7 +298,7 @@ const PayBillForm = () => {
     return () => {
       cancelled = true;
     };
-  }, [id, canViewPayBills, canEditPayBills, canCreatePayBills]);
+  }, [id, canViewPayBills, canEditPayBills, canCreatePayBills, local]);
 
   useEffect(() => {
     const selectedId = selectedSupplierType === 'party' ? formData.partyId : formData.supplier;
@@ -331,6 +354,7 @@ const PayBillForm = () => {
   };
 
   const resetForm = () => {
+    createRequestKey.current = null;
     clear();
 
     setFormData({
@@ -540,6 +564,13 @@ const PayBillForm = () => {
     delay: 500,
     shouldSave: shouldSavePayBillDraft,
   });
+  // A new offline settlement is dated on today's Pakistan business date: a restored draft must not carry an older
+  // date into the offline writer (this runs after the draft restore effect declared above). Existing records (id) and offline corrections keep their own date; online is unchanged.
+  useEffect(() => {
+    if (!local || id || correction.id) return;
+    const today = getBusinessDateInputValue();
+    setFormData((previous) => (previous.date === today ? previous : { ...previous, date: today, time: getBusinessTimeInputValue() }));
+  }, [local, id, correction.id]);
 
   const handleSubmit = async (e, type = 'close') => {
     e.preventDefault();
@@ -592,10 +623,21 @@ const PayBillForm = () => {
     try {
       setLoading(true);
 
-      if (id) {
+      if (local && correction.id) {
+        await submitSettlementCorrection(correction, data, true);
+        clear();
+        navigate('/offline', { replace: true });
+        return;
+      } else if (local) {
+        if (id || createRequestKey.current) throw new Error('Verify the online settlement before re-entering it.');
+        await saveLocalSettlement(offlineTicket, data, true, false);
+        clear();
+      } else if (id) {
         await updatePayBill(id, data);
       } else {
-        await createPayBill(data);
+        createRequestKey.current ||= Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
+        await createPayBill(data, createRequestKey.current);
+        createRequestKey.current = null;
 
         clear();
       }
@@ -702,6 +744,7 @@ const PayBillForm = () => {
         <h2 className="text-xl font-bold md:col-span-2 mb-2">
           {id ? t('payment.edit') : t('payment.new')}
         </h2>
+        <InvoiceCorrectionNotice correction={correction} />
         <div>
           <label>{t('supplier.supplier')}:</label>
           <Select

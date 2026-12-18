@@ -1,4 +1,6 @@
 const Notification = require("../models/Notification");
+const User = require("../models/User");
+const { AccountUnavailable, trackRequest } = require("../services/tenantActivity");
 
 /* ================= SEND NOTIFICATION (ADMIN) ================= */
 
@@ -10,6 +12,14 @@ const sendNotification = async (req, res) => {
       return res.status(400).json({ msg: "Message is required" });
     }
 
+    if (req.user.role !== "admin" || req.user.accountRole !== "owner") {
+      return res.status(403).json({ msg: "Access denied" });
+    }
+    if (userId) {
+      const target = await User.findById(userId).select("_id businessOwnerId").lean();
+      if (!target) return res.status(404).json({ msg: "User not found" });
+      await trackRequest(res, [target._id, target.businessOwnerId || target._id], { allowBlocked: true });
+    }
     const notification = await Notification.create({
       message,
       userId: userId || null,
@@ -21,6 +31,7 @@ const sendNotification = async (req, res) => {
       notification,
     });
   } catch (err) {
+    if (err instanceof AccountUnavailable) return res.status(409).json({ msg: err.message });
     console.error("Send Notification Error:", err);
     res.status(500).json({ msg: "Server error" });
   }

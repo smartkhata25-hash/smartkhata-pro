@@ -17,6 +17,8 @@ import { hasPermission } from '../utils/permissionHelper';
 import { getBusinessDateInputValue, getBusinessTimeInputValue } from '../utils/localDateTime';
 import { hasKnownExactExpenseTitle } from '../utils/expenseTitleUi';
 import InstallmentsDialog from './installments/InstallmentsDialog';
+import { InvoiceCorrectionNotice, localInvoiceOptions, submitEntryCorrection, tradingLocal, useEntryCorrection,
+  useTradingLocal } from '../offline/tradingData';
 
 const ExpenseForm = () => {
   const [requestKey, setRequestKey] = useState(() => window.crypto?.randomUUID?.() || `expense-${Date.now()}`);
@@ -56,6 +58,21 @@ const ExpenseForm = () => {
 
   const navigate = useNavigate();
   const location = useLocation();
+  const offlineWriter = useTradingLocal();
+  const local = offlineWriter && location.pathname === '/add-expense';
+  const offlineTicket = useRef(null);
+  const onlineUncertain = useRef(false);
+  // Offline conflict correction opens the saved expense in this same form.
+  const correction = useEntryCorrection('expense.post');
+  useEffect(() => {
+    if (!correction.draft) return;
+    const { payload, businessDate, options } = correction.draft;
+    const category = options.expenseCategories.find(({ _id }) => _id === payload.categoryId);
+    setAccounts([...options.paymentAccounts, ...options.expenseCategories]);
+    setFormData((previous) => ({ ...previous, title: category?.name || '', category: payload.categoryId, date: businessDate,
+      description: payload.notes || '', attachment: null }));
+    setCreditEntries(payload.entries.map(({ accountId, amount, tender }) => ({ account: accountId, amount, paymentType: tender })));
+  }, [correction.draft]);
   const outletContext = useOutletContext() || {};
   const { id } = useParams();
   const [searchParams] = useSearchParams();
@@ -126,6 +143,14 @@ const ExpenseForm = () => {
       }
 
       try {
+        if (local) {
+          const { paymentAccounts, expenseCategories } = await localInvoiceOptions();
+          if (cancelled) return;
+          setAccounts([...paymentAccounts, ...expenseCategories]);
+          setAllTitles(expenseCategories.map((category) => ({ ...category, categoryId: category._id })));
+          setTitles([]);
+          return;
+        }
         const [aData, titleData, existing] = await Promise.all([
           getAccounts(true, { moduleScope: requestedModuleScope }),
 
@@ -189,6 +214,7 @@ const ExpenseForm = () => {
     canViewExpenses,
     canCreateExpenses,
     canEditExpenses,
+    local,
     navigate,
     isInstallmentsExpenseView,
     requestedModuleScope,
@@ -236,6 +262,11 @@ const ExpenseForm = () => {
       return;
     }
 
+    if (local) {
+      setTitles(allTitles.filter(({ name }) => name.toLowerCase().includes(query.toLowerCase())).slice(0, 50));
+      setIsSearchingTitles(false);
+      return;
+    }
     setTitles([]);
     setIsSearchingTitles(true);
 
@@ -365,11 +396,32 @@ const ExpenseForm = () => {
 
     try {
       setLoading(true);
-      if (id) {
+      if (local) {
+        if (id || onlineUncertain.current || formData.attachment) throw new Error('Editing, attachments and unresolved online saves are unavailable offline.');
+        const category = accounts.find(({ _id, type }) => _id === formData.category && type === 'Expense');
+        if (!category || formData.title !== category.name) throw new Error('Select the matching existing expense account by its name.');
+        const entries = creditEntries.map(({ account, amount, paymentType }) => ({
+          accountId: account, amount: Number(amount), tender: String(paymentType).toLowerCase(),
+        }));
+        const payload = { categoryId: category._id, notes: formData.description, entries };
+        if (correction.id) {
+          if (formData.date !== correction.draft?.businessDate) throw new Error('Keep the original business date.');
+          await submitEntryCorrection(correction, payload);
+          navigate('/offline', { replace: true });
+          return;
+        }
+        offlineTicket.current ??= await tradingLocal('draft');
+        if (formData.date !== offlineTicket.current.businessDate) throw new Error('Use today’s business date.');
+        await tradingLocal('save', 'expense.post', offlineTicket.current, payload);
+        offlineTicket.current = null;
+        notify(t('expense.saved'));
+      } else if (id) {
         await updateExpense(id, data, scopedExpenseOptions);
         notify(t('expense.updated'));
       } else {
+        onlineUncertain.current = true;
         await createExpense(data, scopedExpenseOptions);
+        onlineUncertain.current = false;
         notify(t('expense.saved'));
         setRequestKey(window.crypto?.randomUUID?.() || `expense-${Date.now()}`);
       }
@@ -443,6 +495,7 @@ const ExpenseForm = () => {
             ? t(requestedModuleScope === 'travel' ? 'travel.expenses.editTitle' : 'expense.edit')
             : t(requestedModuleScope === 'travel' ? 'travel.expenses.addTitle' : 'expense.new')}
         </h2>
+        <div className="md:col-span-2"><InvoiceCorrectionNotice correction={correction} /></div>
 
         <div className="relative" ref={dropdownRef}>
           <label className="font-semibold text-gray-700">{t('title')}:</label>
@@ -494,7 +547,7 @@ const ExpenseForm = () => {
                 </div>
               ))}
 
-              {canManageExpenseTitles &&
+              {!local && canManageExpenseTitles &&
                 search.trim() &&
                 !isSearchingTitles &&
                 !hasExactTitleMatch && (

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 
-const SupplierForm = ({ onSubmit, initialData = {}, onCancel }) => {
+const SupplierForm = ({ onSubmit, initialData = {}, onCancel, localProfileOnly = false }) => {
   const isEditMode = Boolean(initialData?._id);
 
   const canCreateSuppliers = hasPermission('suppliers.create');
@@ -247,7 +247,7 @@ const SupplierForm = ({ onSubmit, initialData = {}, onCancel }) => {
             <option value="other">{t('supplier.other')}</option>
           </select>
 
-          {!isEditMode && (
+          {!isEditMode && (localProfileOnly ? <p className="text-sm">{t('offline.partyProfileScope')}</p> : <>
             <div className="supplier-opening-row">
               <select
                 name="openingType"
@@ -271,7 +271,7 @@ const SupplierForm = ({ onSubmit, initialData = {}, onCancel }) => {
                 style={input}
               />
             </div>
-          )}
+          </>)}
 
           <input
             type="email"

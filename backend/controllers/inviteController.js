@@ -1,6 +1,8 @@
 const crypto = require("crypto");
 
 const InviteCode = require("../models/InviteCode");
+const User = require("../models/User");
+const { AccountUnavailable, trackRequest } = require("../services/tenantActivity");
 const sendInviteEmail = require("../utils/sendInviteEmail");
 
 // 🔑 Generate Invite Code
@@ -34,6 +36,8 @@ const generateCode = async (req, res) => {
     }
 
     // 🔢 Secure random 6 digit code
+    const user = await User.findOne({ email: cleanEmail }).select("_id businessOwnerId").lean();
+    if (user) await trackRequest(res, [user._id, user.businessOwnerId || user._id], { allowBlocked: true });
     const code = crypto.randomInt(100000, 1000000).toString();
 
     // 🧹 Remove previous unused invite codes
@@ -72,6 +76,7 @@ const generateCode = async (req, res) => {
       code: invite.code,
     });
   } catch (error) {
+    if (error instanceof AccountUnavailable) return res.status(409).json({ msg: error.message });
     console.error("Generate Code Error:", error);
 
     return res.status(500).json({

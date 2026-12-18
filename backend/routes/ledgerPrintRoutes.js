@@ -3,6 +3,7 @@ const router = express.Router();
 
 // 🔐 Auth Middleware
 const { protect } = require("../middleware/authMiddleware");
+const { requirePartyLedgerAccess } = require("../middleware/partyLedgerAccess");
 
 // 📄 Customer Ledger Controllers
 const {
@@ -65,10 +66,10 @@ router.get(
 ========================================================= */
 
 // 🔹 HTML Preview
-router.get("/party-ledger/:partyId/html", protect, getPartyLedgerHtml);
+router.get("/party-ledger/:partyId/html", protect, requirePartyLedgerAccess, getPartyLedgerHtml);
 
 // 🔹 PDF Download
-router.get("/party-ledger/:partyId/pdf", protect, generatePartyLedgerPdf);
+router.get("/party-ledger/:partyId/pdf", protect, requirePartyLedgerAccess, generatePartyLedgerPdf);
 
 /* =========================================================
    PARTY DETAILED LEDGER PRINT ROUTES
@@ -78,6 +79,7 @@ router.get("/party-ledger/:partyId/pdf", protect, generatePartyLedgerPdf);
 router.get(
   "/party-detail-ledger/:partyId/html",
   protect,
+  requirePartyLedgerAccess,
   getPartyDetailLedgerHtml,
 );
 
@@ -85,6 +87,7 @@ router.get(
 router.get(
   "/party-detail-ledger/:partyId/pdf",
   protect,
+  requirePartyLedgerAccess,
   generatePartyDetailLedgerPdf,
 );
 

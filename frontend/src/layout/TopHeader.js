@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
 import { navigationService } from '../utils/navigationService';
 import MegaMenu from './MegaMenu';
+import { buildPrintQuery, downloadBackendPdf } from '../utils/backendPrintDocument';
 
 import menuConfig from './menuConfig';
 import { filterMenuConfigByModules } from '../utils/moduleNavigation';
@@ -23,6 +24,8 @@ import { t } from '../i18n/i18n';
 import axios from 'axios';
 import { FaBars, FaBell, FaCalculator, FaChevronDown, FaEllipsisV, FaSyncAlt, FaUserCircle } from 'react-icons/fa';
 import UniversalCalculator from '../components/shared/UniversalCalculator';
+import { OfflineMenuLink } from '../offline/OfflineReadPage';
+import { clearOfflineRead } from '../offline/client';
 import './TradingMobile.css';
 
 const travelTopMenuConfig = [
@@ -441,6 +444,9 @@ const TopHeader = ({
 
   const [isInstalled, setIsInstalled] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState('');
+  const [invoiceNotice, setInvoiceNotice] = useState(null);
+  const [noticeError, setNoticeError] = useState('');
+  const [noticeDownloading, setNoticeDownloading] = useState(false);
   const [showMessagePopup, setShowMessagePopup] = useState(false);
 
   const token = localStorage.getItem('token');
@@ -550,6 +556,7 @@ const TopHeader = ({
 
           if (latestMsg && latestMsg !== savedMsg) {
             setNotificationMsg(latestMsg);
+            setInvoiceNotice(notifications[0].tradingInvoice || null);
             setShowMessagePopup(true);
           }
         }
@@ -1031,6 +1038,13 @@ const TopHeader = ({
                 {t('whatsappSettings.menu')}
               </div>
 
+              <OfflineMenuLink
+                onOpen={() => {
+                  navigate('/offline');
+                  setShowUserMenu(false);
+                }}
+              />
+
               {isOwner && (
                 <>
                   <div className="border-t my-1"></div>
@@ -1071,7 +1085,8 @@ const TopHeader = ({
               </button>
 
               <div
-                onClick={() => {
+                onClick={async () => {
+                  await clearOfflineRead();
                   clearInstallmentsMasterCache();
                   localStorage.removeItem('token');
                   localStorage.removeItem('userId');
@@ -1097,7 +1112,32 @@ const TopHeader = ({
       {showMessagePopup && (
         <div className="fixed top-5 right-5 z-50 max-w-[300px]">
           <div className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-3 rounded-xl shadow-xl flex items-start gap-3 backdrop-blur-sm border border-white/20">
-            <div className="flex-1 text-sm leading-relaxed">{notificationMsg}</div>
+            <div className="flex-1 text-sm leading-relaxed">
+              {notificationMsg}
+              {invoiceNotice && /^[a-f0-9]{24}$/.test(invoiceNotice.documentId || '') &&
+                ['sale', 'purchase', 'receipt', 'payment'].includes(invoiceNotice.kind) && <div className="mt-2 flex flex-wrap gap-2">
+                  {hasPermission({ sale: 'sales.view', purchase: 'purchases.view', receipt: 'receive_payments.view',
+                    payment: 'pay_bills.view' }[invoiceNotice.kind]) &&
+                    <button className="rounded bg-white/20 px-2 py-1" type="button" onClick={() => {
+                      const { kind, documentId } = invoiceNotice;
+                      setShowMessagePopup(false);
+                      navigate({ sale: '/create-sale?invoiceId=', purchase: '/purchase-invoice/', receipt: '/receive-payments/edit/',
+                        payment: '/pay-bills/edit/' }[kind] + documentId);
+                    }}>{t('view')}</button>}
+                  {['sale', 'purchase'].includes(invoiceNotice.kind) && hasPermission(invoiceNotice.kind === 'sale' ? 'sales.print' : 'purchases.view') &&
+                    <button className="rounded bg-white/20 px-2 py-1" type="button" disabled={noticeDownloading} onClick={async () => {
+                      setNoticeDownloading(true);
+                      setNoticeError('');
+                      try {
+                        const { kind, documentId, finalNumber } = invoiceNotice;
+                        await downloadBackendPdf({ url: baseUrl + '/api/print/' + kind + '-pdf/' + documentId + '?' + buildPrintQuery(),
+                          fileName: 'Invoice-' + finalNumber + '.pdf' });
+                      } catch { setNoticeError(t('alerts.pdfFailed')); }
+                      finally { setNoticeDownloading(false); }
+                    }}>PDF</button>}
+                </div>}
+              {noticeError && <p role="alert">{noticeError}</p>}
+            </div>
 
             <button
               onClick={() => {

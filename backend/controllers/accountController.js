@@ -1149,6 +1149,12 @@ exports.updateAccount = async (req, res) => {
           )
         : account.moduleScope || MODULE_SCOPES.TRADING;
 
+    if ((hasOwn(req.body, "openingBalance") || nextType !== account.type || nextModuleScope !== (account.moduleScope || MODULE_SCOPES.TRADING)) &&
+        await JournalEntry.exists({ createdBy: userId, referenceId: account._id, originModule: TRADING_ACCOUNT_OPENING_ORIGIN,
+          offlinePostingRule: { $exists: true } })) {
+      return res.status(409).json({ message: "The recorded offline opening balance requires a supported correction." });
+    }
+
     assertScopeEnabled(req, nextModuleScope);
 
     if (
@@ -2501,3 +2507,9 @@ exports.getAccountsSummary = async (req, res) => {
     sendControllerError(res, err, "Accounts summary error");
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createAccount", "updateAccount", "deleteAccount", "transferBetweenAccounts", "updateAccountTransfer", "adjustAccountBalance",
+  "updateAccountAdjustment", "createOwnerTransaction", "updateOwnerTransaction"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

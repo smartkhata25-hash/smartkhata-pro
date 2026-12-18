@@ -21,6 +21,8 @@ import { isWeavingContext } from '../utils/weavingContext';
 import { isInstallmentsContext } from '../utils/installmentsContext';
 import { clearInstallmentsMasterCache } from '../utils/installmentsMasterCache';
 import { t } from '../i18n/i18n';
+import { endOfflineSession } from '../offline/client';
+import { OfflineFallback } from '../offline/tradingData';
 
 const EMPTY_DASHBOARD_SUMMARY = {
   totalSales: 0,
@@ -444,8 +446,9 @@ const MainLayout = () => {
    */
   useEffect(() => {
     fetch(`${process.env.REACT_APP_API_BASE_URL}/api/auth/check-device`)
-      .then((res) => {
+      .then(async (res) => {
         if (!res.ok) {
+          if (res.status === 401 || res.status === 403) await endOfflineSession();
           clearInstallmentsMasterCache();
           localStorage.removeItem('token');
 
@@ -585,6 +588,7 @@ const MainLayout = () => {
     };
   }, [isRightPanelOpen, isMobile]);
 
+  const offlineFallback = React.useContext(OfflineFallback);
   const outletContext = {
     dashboardSummary,
     dashboardSummaryLoading,
@@ -771,7 +775,7 @@ const MainLayout = () => {
         {/* ================= MAIN CONTENT ================= */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <div className="min-w-0 flex-1 overflow-y-auto">
-            <Outlet context={outletContext} />
+            {offlineFallback ?? <Outlet context={outletContext} />}
           </div>
         </div>
 

@@ -28,21 +28,7 @@ router.delete(
   "/:id",
   authMiddleware,
   requirePermission(PERMISSIONS.INVENTORY.DELETE_TRANSACTION),
-  async (req, res) => {
-    try {
-      const InventoryTransaction = require("../models/InventoryTransaction");
-
-      await InventoryTransaction.findByIdAndDelete(req.params.id);
-
-      res.json({
-        message: "Transaction deleted successfully",
-      });
-    } catch (err) {
-      res.status(500).json({
-        error: "Failed to delete transaction",
-      });
-    }
-  },
+  controller.deleteTransaction,
 );
 
 // 🔧 Inventory Adjust (Manual Stock Adjust)

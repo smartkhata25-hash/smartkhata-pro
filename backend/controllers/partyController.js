@@ -1660,3 +1660,8 @@ exports.confirmMergeParties = async (req, res) => {
   }
 };
 
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createParty", "updateParty", "deleteParty", "restoreParty", "confirmMergeParties"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}
+

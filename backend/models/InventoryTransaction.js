@@ -38,6 +38,7 @@ const inventoryTransactionSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+    offlineNumber: { type: String },
 
     invoiceId: {
       type: mongoose.Schema.Types.ObjectId,

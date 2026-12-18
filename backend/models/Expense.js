@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const expenseSchema = new mongoose.Schema(
   {
+    billNo: { type: String, immutable: true },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

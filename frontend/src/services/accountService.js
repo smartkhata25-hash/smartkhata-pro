@@ -144,6 +144,9 @@ export const getAccounts = async (forceRefreshOrOptions = false, maybeOptions = 
   }
 
   const res = await axios.get(API_URL, authHeaders(params));
+  if (options.requireValidResponse && !Array.isArray(res.data)) {
+    throw new Error('Account list response is unavailable.');
+  }
   const data = Array.isArray(res.data) ? res.data : [];
 
   setCachedAccounts(data, options);

@@ -34,19 +34,10 @@ const {
 
 const toObjectId = (id) => new mongoose.Types.ObjectId(id);
 
-const getLedgerModuleScope = (query = {}) =>
-  normalizeModuleScope(
-    getRequestedModuleScope(query, MODULE_SCOPES.TRADING),
-    MODULE_SCOPES.TRADING,
-  );
-
-const applyPartyLedgerJournalScope = (match, moduleScope) => {
-  if (moduleScope === MODULE_SCOPES.TRAVEL) {
-    Object.assign(match, getTravelPartyEffectiveJournalFilter());
-  }
-
-  return match;
-};
+const {
+  requirePartyLedgerScope: getLedgerModuleScope,
+  applyPartyLedgerJournalScope,
+} = require("../utils/partyLedgerScope");
 
 const getStartOfDay = (value) => {
   if (!value) return null;
@@ -145,7 +136,7 @@ const fetchPartyDetailedLedgerData = async ({
   moduleScope = MODULE_SCOPES.TRADING,
 }) => {
   if (!mongoose.Types.ObjectId.isValid(partyId)) {
-    throw new Error("Invalid party ID");
+    throw Object.assign(new Error("Invalid party ID"), { status: 400 });
   }
 
   if (!mongoose.Types.ObjectId.isValid(userId)) {
@@ -160,16 +151,13 @@ const fetchPartyDetailedLedgerData = async ({
     userId: userObjectId,
     isDeleted: false,
   };
-  const party = await Party.findOne(
-    moduleScope === MODULE_SCOPES.TRAVEL
-      ? applyModuleScopeFilter(partyQuery, moduleScope)
-      : partyQuery,
-  )
+  // The requested scope always applies (as in the summary ledger), so a Trading view never resolves a Travel-only Party.
+  const party = await Party.findOne(applyModuleScopeFilter(partyQuery, moduleScope))
     .populate("account")
     .lean();
 
   if (!party || !party.account) {
-    throw new Error("Party not found");
+    throw Object.assign(new Error("Party not found"), { status: 404 });
   }
 
   const account =
@@ -628,6 +616,7 @@ const getPartyDetailLedgerHtml = async (req, res) => {
   } catch (error) {
     console.error("❌ Party Detail Ledger HTML Error:", error.message);
 
+    if (error.status) return res.status(error.status).send(error.message);
     return res.status(500).send("Failed to generate party detail ledger HTML");
   }
 };
@@ -679,6 +668,7 @@ const generatePartyDetailLedgerPdf = async (req, res) => {
   } catch (error) {
     console.error("❌ Party Detail Ledger PDF Error:", error.message);
 
+    if (error.status) return res.status(error.status).json({ message: error.message });
     return res.status(500).json({
       message: "Party detail ledger PDF generation failed",
     });
@@ -705,6 +695,7 @@ const getPartyDetailedLedgerJson = async (req, res) => {
   } catch (error) {
     console.error("❌ Party Detail Ledger JSON Error:", error.message);
 
+    if (error.status) return res.status(error.status).json({ message: error.message });
     return res.status(500).json({
       message: "Party detail ledger fetch failed",
     });

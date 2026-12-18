@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 
 const purchaseItemSchema = new mongoose.Schema({
+  postedProduct: { name: String, unit: String, description: String },
   productId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Product",
@@ -20,6 +21,8 @@ const purchaseInvoiceSchema = new mongoose.Schema(
       type: String,
       required: false,
     },
+    internalDocumentNumber: { type: String, trim: true, immutable: true },
+    offlineNumberAllocation: { type: String, immutable: true },
     invoiceDate: {
       type: Date,
       required: true,
@@ -144,6 +147,9 @@ const purchaseInvoiceSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    createRequestKey: { type: String, select: false },
+    createReceipt: { type: mongoose.Schema.Types.Mixed, select: false },
+    accountingRuleVersion: { type: String },
   },
 
   { timestamps: true },
@@ -171,6 +177,15 @@ purchaseInvoiceSchema.index({
   isDeleted: 1,
   createdAt: -1,
 });
+
+purchaseInvoiceSchema.index(
+  { userId: 1, createRequestKey: 1 },
+  {
+    name: "purchase_create_request_unique",
+    unique: true,
+    partialFilterExpression: { createRequestKey: { $type: "string" } },
+  },
+);
 
 module.exports =
   mongoose.models.PurchaseInvoice ||

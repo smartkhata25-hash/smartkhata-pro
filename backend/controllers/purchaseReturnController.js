@@ -14,7 +14,15 @@ const {
 } = require("../utils/stockHelper");
 
 const { createPaymentEntry } = require("../utils/paymentService");
-const { recalculateAccountBalance } = require("../utils/accountHelper");
+const { recalculateAccountBalance, recalculateAccountBalances } = require("../utils/accountHelper");
+const { PURCHASE_RULE, lockPurchaseInventory } = require("../utils/purchaseAccounting");
+const { roundMoney } = require("../utils/money");
+const { isPeriodLocked } = require("../utils/periodLockHelper");
+const { fenceCloudFinancialWrite, rejectUnfencedWhenReserved } = require("../services/financialFence");
+const { recordTradingReplicaChange } = require("../services/tradingReplicaJournal");
+const {
+  describePurchaseFiles, stagePurchaseFiles, consumePurchaseFileStage,
+} = require("../services/purchaseAttachmentStaging");
 
 const {
   uploadFile,
@@ -29,6 +37,35 @@ const {
 } = require("../utils/businessDate");
 
 const getUserId = (req) => req.user?.id || req.userId;
+
+async function reverseDiscountedReturn(purchaseReturn, userId) {
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await fenceCloudFinancialWrite(userId, "trading.purchase-return.corrected-delete", session);
+      await lockPurchaseInventory(userId, session);
+      const row = await PurchaseReturn.findOne({
+        _id: purchaseReturn._id, createdBy: userId, isDeleted: false, accountingRuleVersion: PURCHASE_RULE,
+      }).session(session);
+      if (!row) throw Object.assign(new Error("Purchase return is no longer active."), { statusCode: 409 });
+      if (await isPeriodLocked(userId, row.returnDate, session)) {
+        throw Object.assign(new Error("This accounting period is locked."), { statusCode: 403 });
+      }
+      const filter = { ...getLinkedJournalFilter(row._id, userId), isDeleted: false };
+      const journals = await JournalEntry.find(filter).select("lines.account").session(session).lean();
+      await JournalEntry.updateMany(filter, { $set: { isDeleted: true } }, { session });
+      await deleteTransactionsByReference({ referenceId: row._id, invoiceModel: "PurchaseReturn", userId, session });
+      row.isDeleted = true;
+      await row.save({ session });
+      const accounts = journals.flatMap(({ lines }) => lines.map(({ account }) => account));
+      await recalculateAccountBalances(accounts, session);
+      await recordTradingReplicaChange(userId, { accounts, purchases: [row.originalInvoiceId],
+        products: row.items.map(({ productId }) => productId) }, session);
+    });
+  } finally {
+    await session.endSession();
+  }
+}
 
 const getAccountId = (value) => {
   if (!value) return null;
@@ -294,7 +331,7 @@ const getRequiredAccounts = async ({ userId, accountingOpeningMode }) => {
   };
 };
 
-const getOwnedOriginalInvoice = async (originalInvoiceId, userId) => {
+const getOwnedOriginalInvoice = async (originalInvoiceId, userId, session = null) => {
   if (!originalInvoiceId) {
     return null;
   }
@@ -308,9 +345,38 @@ const getOwnedOriginalInvoice = async (originalInvoiceId, userId) => {
     userId,
     isDeleted: false,
   })
-    .select("items")
+    .select("items supplier partyId grandTotal totalAmount discountAmount accountingRuleVersion")
+    .session(session)
     .lean();
 };
+
+const isDiscountedPurchase = (invoice) =>
+  invoice?.accountingRuleVersion === PURCHASE_RULE && invoice.discountAmount > 0;
+
+function checkDiscountedReturn(invoice, { items, totalAmount, paidAmount, supplier, party, accountingOpeningMode }) {
+  const conflict = (message) => Object.assign(new Error(message), { statusCode: 409 });
+  const counterpartyMatches = invoice.partyId
+    ? String(invoice.partyId) === String(party?._id)
+    : String(invoice.supplier) === String(supplier?._id) && !party;
+  if (!counterpartyMatches || accountingOpeningMode) throw conflict("Return must use the source purchase counterparty.");
+  const quantities = (lines) => {
+    const result = new Map();
+    for (const line of lines) {
+      const key = getProductId(line.productId);
+      result.set(key, (result.get(key) || 0) + Number(line.quantity));
+    }
+    return result;
+  };
+  const original = quantities(invoice.items);
+  const returned = quantities(items);
+  if (original.size !== returned.size || [...original].some(([id, qty]) =>
+    !returned.has(id) || Math.abs(qty - returned.get(id)) > Number.EPSILON * Math.max(1, qty) * items.length)) {
+    throw conflict("Partial return of a discounted invoice requires an approved discount allocation.");
+  }
+  if (roundMoney(totalAmount) !== invoice.grandTotal || roundMoney(paidAmount) > invoice.grandTotal) {
+    throw conflict(`Full return credit must equal the original invoice net amount (${invoice.grandTotal}).`);
+  }
+}
 
 const validateReturnQuantities = async ({
   originalInvoice,
@@ -381,6 +447,8 @@ const createReturnInventoryEntries = async ({
   userId,
   notePrefix,
   entryDate = null,
+  useItemRates = false,
+  session = null,
 }) => {
   const rateMap = new Map();
 
@@ -388,9 +456,8 @@ const createReturnInventoryEntries = async ({
     rateMap.set(getProductId(item.productId), Number(item.price || 0));
   }
 
-  await Promise.all(
-    items.map((item) =>
-      createInventoryEntry({
+  for (const item of items) {
+      await createInventoryEntry({
         productId: item.productId,
         type: "OUT",
         quantity: Number(item.quantity),
@@ -398,11 +465,11 @@ const createReturnInventoryEntries = async ({
         invoiceId: purchaseReturnId,
         invoiceModel: "PurchaseReturn",
         userId,
-        rate: Number(rateMap.get(getProductId(item.productId)) || 0),
+        rate: useItemRates ? Number(item.price) : Number(rateMap.get(getProductId(item.productId)) || 0),
         date: entryDate,
-      }),
-    ),
-  );
+        session,
+      });
+  }
 };
 
 const getLinkedJournalFilter = (purchaseReturnId, userId) => ({
@@ -553,6 +620,8 @@ exports.createPurchaseReturn = async (req, res) => {
   let uploadedAttachments = [];
   let createdPurchaseReturnId = null;
   let affectedAccounts = [];
+  let correctedReturn = false;
+  let attachmentStageId = null;
 
   try {
     const {
@@ -664,7 +733,7 @@ exports.createPurchaseReturn = async (req, res) => {
         });
       }
 
-      if (!explicitOpeningMode) {
+      if (!explicitOpeningMode && !isDiscountedPurchase(originalInvoice)) {
         const quantityError = await validateReturnQuantities({
           originalInvoice,
           originalInvoiceId,
@@ -680,7 +749,16 @@ exports.createPurchaseReturn = async (req, res) => {
       }
     }
 
-    uploadedAttachments = await uploadPurchaseReturnFiles(req.files, userId);
+    correctedReturn = isDiscountedPurchase(originalInvoice);
+    if (correctedReturn) {
+      checkDiscountedReturn(originalInvoice, { items, totalAmount, paidAmount, supplier, party, accountingOpeningMode });
+      const files = req.files || [];
+      const staged = await stagePurchaseFiles(files, describePurchaseFiles(files), userId, "purchase-returns");
+      attachmentStageId = staged.stageId;
+      uploadedAttachments = staged.attachments;
+    } else {
+      uploadedAttachments = await uploadPurchaseReturnFiles(req.files, userId);
+    }
 
     const attachmentUrl = uploadedAttachments[0]?.key || "";
 
@@ -692,139 +770,211 @@ exports.createPurchaseReturn = async (req, res) => {
       resolvedReturnTime,
     );
 
-    const purchaseReturn = new PurchaseReturn({
-      billNo,
-      returnDate: returnDateTime,
-      returnTime: resolvedReturnTime,
+    const persist = async (session = null) => {
+      let source = originalInvoice;
+      let discountAccount;
+      if (session) {
+        const lockedInventory = await lockPurchaseInventory(userId, session);
+        source = await getOwnedOriginalInvoice(originalInvoiceId, userId, session);
+        if (!isDiscountedPurchase(source) || !lockedInventory) {
+          throw Object.assign(new Error("Source purchase changed or inventory account is unavailable."), { statusCode: 409 });
+        }
+        checkDiscountedReturn(source, {
+          items, totalAmount, paidAmount, supplier, party, accountingOpeningMode,
+        });
+        if (await PurchaseReturn.exists({ originalInvoiceId, createdBy: userId, isDeleted: false }).session(session)) {
+          throw Object.assign(new Error("Resolve existing returns before reversing this discounted purchase."), { statusCode: 409 });
+        }
+        if (await isPeriodLocked(userId, returnDateTime, session)) {
+          throw Object.assign(new Error("This accounting period is locked."), { statusCode: 403 });
+        }
+        const discountJournal = await JournalEntry.findOne({
+          createdBy: userId, sourceType: "purchase_discount", referenceId: source._id, isDeleted: false,
+        }).session(session).lean();
+        const discountCredit = discountJournal?.lines.find((line) => line.type === "credit");
+        discountAccount = discountCredit?.amount === source.discountAmount
+          ? await Account.exists({ userId, _id: discountCredit.account }).session(session)
+          : null;
+        if (!discountAccount) throw Object.assign(new Error("Purchase discount account not found."), { statusCode: 409 });
+        accounts.inventoryAccount = lockedInventory;
+        if (paidAmount > 0 && !await Account.exists({
+          _id: accountId, userId, type: "Asset",
+          category: { $in: ["cash", "bank", "online", "cheque"] },
+        }).session(session)) throw Object.assign(new Error("Return payment account not found."), { statusCode: 400 });
+      }
+      const purchaseReturn = new PurchaseReturn({
+        billNo,
+        returnDate: returnDateTime,
+        returnTime: resolvedReturnTime,
 
-      supplierId: supplier?._id || null,
-      partyId: party?._id || null,
-
-      supplierName: supplier?.name || party?.name || "",
-
-      supplierPhone,
-
-      originalInvoiceId: originalInvoiceId || null,
-
-      totalAmount,
-      paidAmount,
-      paymentType,
-
-      accountId: paidAmount > 0 && paymentType && accountId ? accountId : null,
-
-      notes,
-      items,
-
-      createdBy: userId,
-
-      isOpening: accountingOpeningMode,
-
-      attachments: uploadedAttachments,
-      attachmentUrl,
-      attachmentType,
-    });
-
-    await purchaseReturn.save();
-
-    createdPurchaseReturnId = purchaseReturn._id;
-
-    affectedAccounts = [
-      counterPartyAccountId,
-
-      accountingOpeningMode
-        ? accounts.openingBalanceAccount?._id
-        : accounts.inventoryAccount?._id,
-
-      paidAmount > 0 ? accountId : null,
-    ];
-
-    const lines = accountingOpeningMode
-      ? [
-          {
-            account: counterPartyAccountId,
-            type: "debit",
-            amount: totalAmount,
-          },
-          {
-            account: accounts.openingBalanceAccount._id,
-            type: "credit",
-            amount: totalAmount,
-          },
-        ]
-      : [
-          {
-            account: counterPartyAccountId,
-            type: "debit",
-            amount: totalAmount,
-          },
-          {
-            account: accounts.inventoryAccount._id,
-            type: "credit",
-            amount: totalAmount,
-          },
-        ];
-
-    const journal = new JournalEntry({
-      date: returnDateTime,
-
-      time: resolvedReturnTime || "",
-
-      description: `Purchase Return - ${
-        supplier?.name || party?.name || ""
-      } (Bill# ${billNo})`,
-
-      sourceType: accountingOpeningMode
-        ? "opening_purchase_return"
-        : "purchase_return",
-
-      referenceId: purchaseReturn._id,
-      invoiceId: purchaseReturn._id,
-
-      billNo,
-      createdBy: userId,
-
-      supplierId: supplier?._id || null,
-      partyId: party?._id || null,
-
-      attachmentUrl,
-      attachmentType,
-
-      lines,
-    });
-
-    await journal.save();
-
-    if (paidAmount > 0) {
-      await createPaymentEntry({
-        userId,
-        referenceId: purchaseReturn._id,
-        sourceType: "purchase_return_payment",
-        billNo: purchaseReturn.billNo,
-        accountId,
-        counterPartyAccountId,
-        amount: paidAmount,
-        paymentType,
-        description: `Purchase Return Payment - ${purchaseReturn.billNo}`,
         supplierId: supplier?._id || null,
         partyId: party?._id || null,
-        entryDate: returnDateTime,
-        entryTime: resolvedReturnTime || "",
-      });
-    }
 
-    if (!accountingOpeningMode) {
-      await createReturnInventoryEntries({
+        supplierName: supplier?.name || party?.name || "",
+
+        supplierPhone,
+
+        originalInvoiceId: originalInvoiceId || null,
+        accountingRuleVersion: session ? PURCHASE_RULE : undefined,
+
+        totalAmount: session ? source.grandTotal : totalAmount,
+        paidAmount: session ? roundMoney(paidAmount) : paidAmount,
+        paymentType,
+
+        accountId: paidAmount > 0 && paymentType && accountId ? accountId : null,
+
+        notes,
         items,
-        originalInvoice,
-        purchaseReturnId: purchaseReturn._id,
-        billNo,
-        userId,
-        notePrefix: "Purchase Return",
-        entryDate: returnDateTime,
-      });
-    }
 
-    await recalculateUniqueAccounts(affectedAccounts);
+        createdBy: userId,
+
+        isOpening: accountingOpeningMode,
+
+        attachments: uploadedAttachments,
+        attachmentUrl,
+        attachmentType,
+      });
+
+      await purchaseReturn.save({ session });
+
+      if (!session) createdPurchaseReturnId = purchaseReturn._id;
+
+      affectedAccounts = [
+        counterPartyAccountId,
+
+        accountingOpeningMode
+          ? accounts.openingBalanceAccount?._id
+          : accounts.inventoryAccount?._id,
+
+        paidAmount > 0 ? accountId : null,
+      ];
+
+      const lines = accountingOpeningMode
+        ? [
+            {
+              account: counterPartyAccountId,
+              type: "debit",
+              amount: purchaseReturn.totalAmount,
+            },
+            {
+              account: accounts.openingBalanceAccount._id,
+              type: "credit",
+              amount: purchaseReturn.totalAmount,
+            },
+          ]
+        : [
+            {
+              account: counterPartyAccountId,
+              type: "debit",
+              amount: purchaseReturn.totalAmount,
+            },
+            {
+              account: accounts.inventoryAccount._id,
+              type: "credit",
+              amount: purchaseReturn.totalAmount,
+            },
+          ];
+
+      const journal = new JournalEntry({
+        date: returnDateTime,
+
+        time: resolvedReturnTime || "",
+
+        description: `Purchase Return - ${
+          supplier?.name || party?.name || ""
+        } (Bill# ${billNo})`,
+
+        sourceType: accountingOpeningMode
+          ? "opening_purchase_return"
+          : "purchase_return",
+
+        referenceId: purchaseReturn._id,
+        invoiceId: purchaseReturn._id,
+
+        billNo,
+        createdBy: userId,
+
+        supplierId: supplier?._id || null,
+        partyId: party?._id || null,
+
+        attachmentUrl,
+        attachmentType,
+
+        lines,
+      });
+
+      await journal.save({ session });
+
+      if (session) {
+        await new JournalEntry({
+          date: returnDateTime, time: resolvedReturnTime, billNo,
+          description: "Reverse invoice discount on full purchase return", sourceType: "purchase_return",
+          referenceId: purchaseReturn._id, invoiceId: purchaseReturn._id, invoiceModel: "PurchaseReturn",
+          createdBy: userId, supplierId: supplier?._id || null, partyId: party?._id || null,
+          lines: [
+            { account: discountAccount._id, type: "debit", amount: source.discountAmount },
+            { account: accounts.inventoryAccount._id, type: "credit", amount: source.discountAmount },
+          ],
+        }).save({ session });
+        affectedAccounts.push(discountAccount._id);
+      }
+
+      if (paidAmount > 0) {
+        await createPaymentEntry({
+          userId,
+          referenceId: purchaseReturn._id,
+          sourceType: "purchase_return_payment",
+          billNo: purchaseReturn.billNo,
+          accountId,
+          counterPartyAccountId,
+          amount: purchaseReturn.paidAmount,
+          paymentType: session && paymentType === "bank" ? "online" : paymentType,
+          session,
+          description: `Purchase Return Payment - ${purchaseReturn.billNo}`,
+          supplierId: supplier?._id || null,
+          partyId: party?._id || null,
+          entryDate: returnDateTime,
+          entryTime: resolvedReturnTime || "",
+        });
+      }
+
+      if (!accountingOpeningMode) {
+        await createReturnInventoryEntries({
+          items: session ? source.items : items,
+          originalInvoice: source,
+          useItemRates: Boolean(session), session,
+          purchaseReturnId: purchaseReturn._id,
+          billNo,
+          userId,
+          notePrefix: "Purchase Return",
+          entryDate: returnDateTime,
+        });
+      }
+
+      if (session) {
+        await recalculateAccountBalances(affectedAccounts, session);
+        await recordTradingReplicaChange(userId, { accounts: affectedAccounts, purchases: [originalInvoiceId],
+          products: purchaseReturn.items.map(({ productId }) => productId) }, session);
+        await consumePurchaseFileStage(attachmentStageId, userId, session);
+      } else await recalculateUniqueAccounts(affectedAccounts);
+      return purchaseReturn;
+    };
+
+    let purchaseReturn;
+    if (correctedReturn) {
+      const session = await mongoose.startSession();
+      try {
+        purchaseReturn = await session.withTransaction(async () => {
+          await fenceCloudFinancialWrite(userId, "trading.purchase-return.corrected-create", session);
+          return persist(session);
+        });
+      } finally {
+        await session.endSession();
+      }
+    } else {
+      await rejectUnfencedWhenReserved(userId);
+      purchaseReturn = await persist();
+    }
 
     await logActivity({
       req,
@@ -865,7 +1015,7 @@ exports.createPurchaseReturn = async (req, res) => {
       purchaseReturn,
     });
   } catch (err) {
-    await rollbackCreatedPurchaseReturn({
+    if (!correctedReturn) await rollbackCreatedPurchaseReturn({
       purchaseReturnId: createdPurchaseReturnId,
 
       userId,
@@ -875,8 +1025,8 @@ exports.createPurchaseReturn = async (req, res) => {
       affectedAccounts,
     });
 
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code && { code: err.code }) });
     console.error("❌ Create Purchase Return Error:", err);
-
     return res.status(500).json({
       error: "Server Error",
       detail: err.message,
@@ -1126,6 +1276,7 @@ exports.updatePurchaseReturn = async (req, res) => {
   let changesStarted = false;
 
   try {
+    await rejectUnfencedWhenReserved(userId);
     const { id } = req.params;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -1197,6 +1348,9 @@ exports.updatePurchaseReturn = async (req, res) => {
     }
 
     const historicalSupplier = pr.supplierId ? await Supplier.findOne({ _id: pr.supplierId, userId }) : null;
+    if (pr.accountingRuleVersion === PURCHASE_RULE) {
+      return res.status(409).json({ error: "Reverse and reissue this discounted purchase return instead of editing it." });
+    }
     const historicalParty = pr.partyId ? await Party.findOne({ _id: pr.partyId, userId }) : null;
     if (historicalSupplier?.isDeleted === true || historicalSupplier?.hiddenReason === "converted" || historicalParty?.isActive === false || historicalParty?.hiddenReason === "converted") {
       return res.status(409).json({ code: "CONVERTED_HISTORICAL_RECORD", error: "This historical purchase return belongs to a converted entity and is read-only. It can still be viewed, printed, or exported." });
@@ -1639,6 +1793,7 @@ exports.updatePurchaseReturn = async (req, res) => {
 
     await deletePurchaseReturnAttachments(newAttachments);
 
+    if (err.code === "AUTHORITY_CONFLICT") return res.status(err.statusCode).json({ code: err.code, error: err.message });
     console.error("❌ Update Purchase Return Error:", err);
 
     return res.status(500).json({
@@ -1678,7 +1833,18 @@ exports.deletePurchaseReturn = async (req, res) => {
         error: "Purchase Return not found or already deleted",
       });
     }
+    if (pr.accountingRuleVersion === PURCHASE_RULE) {
+      await reverseDiscountedReturn(pr, userId);
+      await deletePurchaseReturnAttachments(formatPurchaseReturnAttachments(pr));
+      await logActivity({
+        req, action: "delete", module: "purchase_returns", entityType: "PurchaseReturn",
+        entityId: pr._id, title: "Purchase Return " + pr.billNo, billNo: pr.billNo,
+        after: { isDeleted: true },
+      });
+      return res.json({ message: "Purchase return deleted successfully" });
+    }
 
+    await rejectUnfencedWhenReserved(userId);
     purchaseReturnSnapshot = pr.toObject({
       depopulate: true,
     });
@@ -1803,6 +1969,7 @@ exports.deletePurchaseReturn = async (req, res) => {
       }
     }
 
+    if (err.code === "AUTHORITY_CONFLICT") return res.status(err.statusCode).json({ code: err.code, error: err.message });
     console.error("❌ Delete Purchase Return Error:", err);
 
     return res.status(500).json({
@@ -1811,3 +1978,8 @@ exports.deletePurchaseReturn = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createPurchaseReturn", "updatePurchaseReturn", "deletePurchaseReturn"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

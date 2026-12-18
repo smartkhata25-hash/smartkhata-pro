@@ -351,5 +351,7 @@ test("Party detailed ledger keeps Travel and Trading journal scopes isolated", (
 
   assert.ok(travel.originModule.$in.includes("travel_invoice"));
   assert.equal(trading.originModule, undefined);
-  assert.equal(trading.$and, undefined);
+  // Trading must exclude Travel-origin journals of a shared Party (same rule as the standard Party ledger).
+  assert.ok(trading.$and[0].$or.some((rule) => rule.originModule?.$nin?.includes("travel_invoice")));
+  assert.throws(() => getLedgerModuleScope({ moduleScope: "all" }), { status: 400 });
 });

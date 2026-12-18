@@ -41,7 +41,7 @@ exports.getProductStock = async (productId, userId) => {
 };
 
 // 2️⃣ GET MULTIPLE PRODUCTS STOCK
-exports.getMultipleProductsStock = async (productIds = [], userId) => {
+exports.getMultipleProductsStock = async (productIds = [], userId, { session = null } = {}) => {
   if (!mongoose.Types.ObjectId.isValid(userId)) {
     throw new Error("Invalid userId");
   }
@@ -54,7 +54,7 @@ exports.getMultipleProductsStock = async (productIds = [], userId) => {
     return {};
   }
 
-  const summary = await InventoryTransaction.aggregate([
+  const aggregation = InventoryTransaction.aggregate([
     {
       $match: {
         productId: { $in: objectIds },
@@ -77,6 +77,7 @@ exports.getMultipleProductsStock = async (productIds = [], userId) => {
       },
     },
   ]);
+  const summary = await (session ? aggregation.session(session) : aggregation);
 
   const stockMap = {};
 

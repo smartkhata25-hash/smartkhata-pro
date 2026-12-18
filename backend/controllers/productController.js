@@ -724,3 +724,8 @@ exports.updateStock = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["bulkCreateProducts", "createProduct", "updateProduct", "deleteProduct", "restoreProduct", "updateStock"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

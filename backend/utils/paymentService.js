@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const JournalEntry = require("../models/JournalEntry");
 const { recalculateAccountBalance } = require("./accountHelper");
 const Account = require("../models/Account");
+const { discountLines, settlementLines } = require("../services/tradingPostingRules");
 const {
   getCurrentBusinessTimeInput,
   parseBusinessDateTime,
@@ -28,27 +29,10 @@ const buildPaymentLines = ({
   amount,
   paymentType,
 }) => {
-  const paymentAccount = new mongoose.Types.ObjectId(accountId);
-  const counterpartyAccount = new mongoose.Types.ObjectId(counterPartyAccountId);
-  const line = (account, type) => ({
-    account,
-    type,
-    amount,
-    paymentType: paymentType || "cash",
-  });
-
-  switch (sourceType) {
-    case "receive_payment":
-      return [line(paymentAccount, "debit"), line(counterpartyAccount, "credit")];
-    case "pay_bill":
-    case "purchase_payment":
-    case "refund_payment":
-      return [line(counterpartyAccount, "debit"), line(paymentAccount, "credit")];
-    case "purchase_return_payment":
-      return [line(paymentAccount, "debit"), line(counterpartyAccount, "credit")];
-    default:
-      throw new Error(`Unsupported payment sourceType: ${sourceType}`);
-  }
+  const outgoing = ["pay_bill", "purchase_payment", "refund_payment"].includes(sourceType);
+  if (!outgoing && !["receive_payment", "purchase_return_payment"].includes(sourceType)) throw new Error(`Unsupported payment sourceType: ${sourceType}`);
+  return settlementLines({ outgoing, partyAccount: counterPartyAccountId, paymentAccount: accountId, amount })
+    .map((entry) => ({ ...entry, account: new mongoose.Types.ObjectId(entry.account), paymentType: paymentType || "cash" }));
 };
 
 const createPaymentEntry = async ({
@@ -209,35 +193,8 @@ const createDiscountEntry = async ({
     }
   }
 
-  let lines = [];
-
-  if (sourceType === "purchase_discount") {
-    lines = [
-      {
-        account: new mongoose.Types.ObjectId(customerAccountId),
-        type: "debit",
-        amount: discountAmount,
-      },
-      {
-        account: new mongoose.Types.ObjectId(salesDiscountAccount._id),
-        type: "credit",
-        amount: discountAmount,
-      },
-    ];
-  } else {
-    lines = [
-      {
-        account: new mongoose.Types.ObjectId(salesDiscountAccount._id),
-        type: "debit",
-        amount: discountAmount,
-      },
-      {
-        account: new mongoose.Types.ObjectId(customerAccountId),
-        type: "credit",
-        amount: discountAmount,
-      },
-    ];
-  }
+  const lines = discountLines({ purchase: sourceType === "purchase_discount", partyAccount: customerAccountId,
+    discountAccount: salesDiscountAccount._id, amount: discountAmount });
 
   const journal = new JournalEntry({
     date: parseBusinessDateTime(entryDate || new Date(), entryTime, {

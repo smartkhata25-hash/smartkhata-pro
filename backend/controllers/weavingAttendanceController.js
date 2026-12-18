@@ -1380,3 +1380,8 @@ exports.getAttendanceDashboardSummary = async (req, res) => {
     return sendError(res, error, "Failed to load attendance summary");
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["startWorkPeriod", "saveAttendanceSession"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

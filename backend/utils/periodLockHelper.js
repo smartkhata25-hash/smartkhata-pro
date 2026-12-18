@@ -1,7 +1,7 @@
 const PeriodLock = require("../models/PeriodLock");
 const { getBusinessDateKey } = require("./businessDate");
 
-const isPeriodLocked = async (userId, date) => {
+const isPeriodLocked = async (userId, date, session = null) => {
   let dateKey = "";
 
   try {
@@ -13,13 +13,12 @@ const isPeriodLocked = async (userId, date) => {
   const [year, monthNumber] = dateKey.split("-").map(Number);
   const month = monthNumber - 1;
 
-  const lock = await PeriodLock.findOne({
+  const query = PeriodLock.findOne({
     userId,
     year,
     month,
   });
-
-  return !!lock;
+  return Boolean(await (session ? query.session(session) : query));
 };
 
 module.exports = { isPeriodLocked };

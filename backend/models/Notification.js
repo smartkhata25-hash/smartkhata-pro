@@ -21,6 +21,12 @@ const notificationSchema = new mongoose.Schema(
       default: "info",
     },
 
+    tradingInvoice: {
+      documentId: mongoose.Schema.Types.ObjectId,
+      kind: { type: String, enum: ["sale", "purchase", "receipt", "payment"] },
+      expectedNumber: String,
+      finalNumber: String,
+    },
     seenBy: [
       {
         type: mongoose.Schema.Types.ObjectId,

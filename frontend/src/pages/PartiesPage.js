@@ -23,6 +23,7 @@ import useTradingLedgerDelete from '../hooks/useTradingLedgerDelete';
 import { isValidPhone, sendWhatsAppReminder } from '../utils/whatsapp';
 import { fetchWhatsAppTemplate } from '../services/whatsAppTemplateService';
 import { useTravelModal } from '../components/travel/master/TravelMasterUI';
+import { localInvoiceOptions, saveLocalParty, tradingLocal, useTradingLocal } from '../offline/tradingData';
 
 const PARTY_PAGE_DEFAULTS = {
   searchTerm: '',
@@ -41,12 +42,16 @@ const PartiesPage = () => {
   const navigate = useNavigate();
   const { showError } = useTravelModal();
 
+  // Offline: profiles are added and edited through the signed local writer; deleting, merging and restoring stay online.
+  const local = useTradingLocal();
+  const localPartyTicket = useRef(null);
+  const savingParty = useRef(false);
   const canViewParties = hasPermission('parties.view');
   const canCreateParties = hasPermission('parties.create');
   const canEditParties = hasPermission('parties.edit');
-  const canDeleteParties = hasPermission('parties.delete');
-  const canRestoreParties = hasPermission('parties.restore');
-  const canMergeParties = hasPermission('parties.merge');
+  const canDeleteParties = !local && hasPermission('parties.delete');
+  const canRestoreParties = !local && hasPermission('parties.restore');
+  const canMergeParties = !local && hasPermission('parties.merge');
   const canViewPartyLedger = hasPermission('parties.view_ledger');
   const ledgerRestoreRef = useRef(false);
   const [parties, setParties] = useState([]);
@@ -143,22 +148,30 @@ const PartiesPage = () => {
     }
 
     try {
-      const data = await fetchParties({
-        status: activeTab === 'hidden' ? 'hidden' : 'active',
-      });
+      // The verified offline copy holds active Trading parties only; hidden parties need an online session.
+      const data = local
+        ? activeTab === 'hidden' ? [] : (await localInvoiceOptions()).allParties
+        : await fetchParties({
+          status: activeTab === 'hidden' ? 'hidden' : 'active',
+        });
 
       setParties(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Party load failed:', err);
       setParties([]);
-      alert(t('alerts.partyListLoadFailed'));
+      alert(local ? err?.message || t('alerts.partyListLoadFailed') : t('alerts.partyListLoadFailed'));
     }
-  }, [canViewParties, activeTab]);
+  }, [local, canViewParties, activeTab]);
   useEffect(() => {
     loadParties();
   }, [loadParties]);
 
   useEffect(() => {
+    if (local && activeTab === 'hidden') setActiveTab('active');
+  }, [local, activeTab, setActiveTab]);
+
+  useEffect(() => {
+    if (local) return;
     const token = localStorage.getItem('token');
     axios
       .get(`${process.env.REACT_APP_API_BASE_URL}/api/users/profile`, {
@@ -170,7 +183,7 @@ const PartiesPage = () => {
     fetchWhatsAppTemplate('trading')
       .then(setWhatsAppTemplate)
       .catch(() => setWhatsAppTemplate(null));
-  }, []);
+  }, [local]);
 
   useEffect(() => {
     const resize = () => setIsMobile(window.innerWidth <= 768);
@@ -193,7 +206,10 @@ const PartiesPage = () => {
       setLedgerLoading(true);
 
       try {
-        const data = await getPartyLedger(partyId, startDate || '', endDate || '');
+        // Offline: verified balance when the copy was taken, then the entries saved on this computer.
+        const data = local
+          ? await tradingLocal('partyLedger', 'party', partyId, { from: startDate || '', through: endDate || '' })
+          : await getPartyLedger(partyId, startDate || '', endDate || '');
 
         setLedgerData(data || null);
       } catch (err) {
@@ -201,12 +217,12 @@ const PartiesPage = () => {
 
         setLedgerData(null);
 
-        alert(t('alerts.partyLedgerLoadFailed'));
+        alert(local ? err?.message || t('alerts.partyLedgerLoadFailed') : t('alerts.partyLedgerLoadFailed'));
       } finally {
         setLedgerLoading(false);
       }
     },
-    [ledgerStartDate, ledgerEndDate, canViewPartyLedger]
+    [local, ledgerStartDate, ledgerEndDate, canViewPartyLedger]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -441,6 +457,23 @@ const PartiesPage = () => {
       return;
     }
 
+    if (local) {
+      if (savingParty.current) return;
+      savingParty.current = true;
+      try {
+        await saveLocalParty(localPartyTicket, 'party', formData, editingParty);
+        setShowForm(false);
+        setEditingParty(null);
+        await loadParties();
+        if (selectedPartyId) await loadPartyLedger(selectedPartyId);
+      } catch (error) {
+        alert(error.message || t('offline.partyProfileScope'));
+      } finally {
+        savingParty.current = false;
+      }
+      return;
+    }
+
     try {
       if (editingParty?._id) {
         await updateParty(editingParty._id, formData);
@@ -476,7 +509,9 @@ const PartiesPage = () => {
 
       return searchOk && roleOk;
     })
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    .sort((a, b) => (a.createdAt && b.createdAt
+      ? new Date(b.createdAt) - new Date(a.createdAt)
+      : String(a.name || '').localeCompare(String(b.name || ''))));
 
   const mergeTargetOptions = parties.filter(
     (party) =>
@@ -508,6 +543,7 @@ const PartiesPage = () => {
       {showForm && (
         <PartyForm
           initialData={editingParty}
+          localProfileOnly={local}
           onSubmit={handleFormSubmit}
           onCancel={() => {
             setShowForm(false);
@@ -571,7 +607,10 @@ const PartiesPage = () => {
 
             <button
               onClick={() => setActiveTab('hidden')}
+              disabled={local}
+              title={local ? t('offline.partyOnlineActions') : undefined}
               style={{
+                opacity: local ? 0.5 : 1,
                 height: 30,
                 padding: '0 10px',
                 borderRadius: 6,
@@ -638,6 +677,13 @@ const PartiesPage = () => {
               marginBottom: 10,
             }}
           />
+
+          {local && (
+            <div style={{ marginBottom: 10, padding: '6px 8px', borderRadius: 6, background: '#fffbeb',
+              border: '1px solid #fde68a', color: '#92400e', fontSize: 11, lineHeight: 1.4 }}>
+              {t('offline.partyOnlineActions')}
+            </div>
+          )}
 
           <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
             {canCreateParties &&
@@ -906,14 +952,21 @@ const PartiesPage = () => {
               />
 
               <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+                {local && ledgerData.coverageFrom && (
+                  <div style={{ fontSize: 11, color: '#92400e', padding: '4px 2px' }}>
+                    {t('offline.ledgerCoverage').replace('{date}', ledgerData.coverageFrom)}
+                  </div>
+                )}
                 <LedgerTable
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}
                   openingBalance={ledgerData.openingBalance || 0}
-                  onDeleteEntry={ledgerDelete.deleteEntry}
+                  onDeleteEntry={local ? undefined : ledgerDelete.deleteEntry}
                   canDeleteEntry={ledgerDelete.canDeleteEntry}
                   deletingEntryId={ledgerDelete.deletingEntryId}
-                  onEdit={(entry) => {
+                  // Offline rows are pending local entries: they are corrected only through the Offline review
+                  // workflow, never edited from the ledger.
+                  onEdit={local ? undefined : (entry) => {
                     const type = entry.sourceType?.toLowerCase();
 
                     if (type === 'sale_invoice' && entry.invoiceId) {

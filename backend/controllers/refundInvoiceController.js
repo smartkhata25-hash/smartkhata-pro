@@ -1338,3 +1338,8 @@ exports.deleteRefundInvoice = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createRefundInvoice", "updateRefundInvoice", "deleteRefundInvoice"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

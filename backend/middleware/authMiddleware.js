@@ -2,6 +2,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const { normalizeModuleConfig } = require("../utils/moduleConfig");
 const { getEffectivePermissions } = require("../utils/permissionList");
+const { AccountUnavailable, trackRequest } = require("../services/tenantActivity");
 
 const protect = async (req, res, next) => {
   try {
@@ -70,6 +71,10 @@ const protect = async (req, res, next) => {
 
     // اصل Logged-in User
     req.actorId = user._id;
+    req.onlineAuthentication = {
+      installationId: decoded.onlineInstallation,
+      at: decoded.onlineAuthenticatedAt,
+    };
 
     req.user = {
       id: businessOwnerId,
@@ -92,8 +97,12 @@ const protect = async (req, res, next) => {
     // پرانے Controllers کے لیے Business Owner ID
     req.userId = businessOwnerId;
 
+    await trackRequest(res, [user._id, businessOwnerId]);
     return next();
   } catch (error) {
+    if (error instanceof AccountUnavailable) {
+      return res.status(403).json({ message: error.message });
+    }
     console.error("Auth error:", error.message);
 
     return res.status(401).json({

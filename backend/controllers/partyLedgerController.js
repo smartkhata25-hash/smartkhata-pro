@@ -19,33 +19,10 @@ const {
   startOfBusinessDay,
 } = require("../utils/businessDate");
 
-const getLedgerModuleScope = (query = {}) =>
-  normalizeModuleScope(
-    getRequestedModuleScope(query, MODULE_SCOPES.TRADING),
-    MODULE_SCOPES.TRADING,
-  );
-
-const applyPartyLedgerJournalScope = (match, moduleScope) => {
-  if (moduleScope === MODULE_SCOPES.TRAVEL) {
-    Object.assign(match, getTravelPartyEffectiveJournalFilter());
-
-    return match;
-  }
-
-  match.$and = [
-    ...(match.$and || []),
-    {
-      $or: [
-        { originModule: { $exists: false } },
-        { originModule: null },
-        { originModule: "" },
-        { originModule: { $nin: TRAVEL_PARTY_BALANCE_ORIGINS } },
-      ],
-    },
-  ];
-
-  return match;
-};
+const {
+  requirePartyLedgerScope: getLedgerModuleScope,
+  applyPartyLedgerJournalScope,
+} = require("../utils/partyLedgerScope");
 
 const getPartyLedger = async (req, res) => {
   try {
@@ -209,6 +186,7 @@ const getPartyLedger = async (req, res) => {
     });
   } catch (err) {
     console.error("❌ Party Ledger Error:", err);
+    if (err.status) return res.status(err.status).json({ message: err.message });
     return res.status(500).json({
       message: "Party ledger fetch failed",
       error: err.message,
@@ -342,6 +320,7 @@ const getPartyBalance = async (req, res) => {
   } catch (err) {
     console.error("Party balance fetch error:", err);
 
+    if (err.status) return res.status(err.status).json({ message: err.message });
     return res.status(500).json({
       message: "Failed to fetch party balance",
       error: err.message,

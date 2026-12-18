@@ -7,6 +7,7 @@ const {
 
 const SupplierSchema = new mongoose.Schema(
   {
+    tradingPostingVersion: { type: Number },
     /* Basic Info */
     name: { type: String, required: true, trim: true },
     phone: { type: String, trim: true },

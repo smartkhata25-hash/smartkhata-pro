@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const businessAssetSchema = new mongoose.Schema(
   {
+    tradingPostingVersion: { type: Number },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

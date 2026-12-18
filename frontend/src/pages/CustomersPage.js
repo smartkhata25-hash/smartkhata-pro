@@ -1,3 +1,4 @@
+import { localInvoiceOptions, saveLocalParty, tradingLocal, useTradingLocal } from '../offline/tradingData';
 // 📁 src/pages/CustomersPage.js
 import axios from 'axios';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
@@ -144,13 +145,16 @@ const CustomersPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const token = localStorage.getItem('token');
+  const local = useTradingLocal();
+  const localPartyTicket = useRef(null);
+  const savingParty = useRef(false);
   const canViewCustomers = hasPermission('customers.view');
   const canCreateCustomers = hasPermission('customers.create');
   const canEditCustomers = hasPermission('customers.edit');
-  const canDeleteCustomers = hasPermission('customers.delete');
+  const canDeleteCustomers = !local && hasPermission('customers.delete');
   const canRestoreCustomers = hasPermission('customers.restore');
   const canMergeCustomers = hasPermission('customers.merge');
-  const canConvertCustomers = hasPermission('customers.convert');
+  const canConvertCustomers = !local && hasPermission('customers.convert');
   const canViewCustomerLedger = hasPermission('customers.view_ledger');
   const ledgerRestoreRef = useRef(false);
 
@@ -165,21 +169,20 @@ const CustomersPage = () => {
     }
 
     try {
-      const data = await fetchCustomers(token, {
-        status: 'all',
-      });
+      const data = local ? (await localInvoiceOptions()).customers : await fetchCustomers(token, { status: 'all' });
 
       setCustomers(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error(t('alerts.customersLoadFailed'), error);
     }
-  }, [token, canViewCustomers, isPageMemoryReady]);
+  }, [local, token, canViewCustomers, isPageMemoryReady]);
 
   useEffect(() => {
     loadCustomers();
   }, [loadCustomers]);
 
   useEffect(() => {
+    if (local) return;
     const fetchBusinessInfo = async () => {
       try {
         const res = await axios.get(`${process.env.REACT_APP_API_BASE_URL}/api/users/profile`, {
@@ -195,15 +198,16 @@ const CustomersPage = () => {
     };
 
     fetchBusinessInfo();
-  }, [token]);
+  }, [local, token]);
 
   useEffect(() => {
+    if (local) return;
     fetchWhatsAppTemplate('trading')
       .then(setWhatsAppTemplate)
       .catch(() => {
         setWhatsAppTemplate(null);
       });
-  }, []);
+  }, [local]);
 
   // 📱 HANDLE RESPONSIVE
   useEffect(() => {
@@ -250,7 +254,8 @@ const CustomersPage = () => {
           return;
         }
 
-        const data = await getLedgerByCustomerId(customer._id, startDate || '', endDate || '');
+        const data = local ? await tradingLocal('partyLedger', 'customer', customer._id, { from: startDate || '', through: endDate || '' }) :
+          await getLedgerByCustomerId(customer._id, startDate || '', endDate || '');
 
         setLedgerData(data || null);
       } catch (error) {
@@ -261,7 +266,7 @@ const CustomersPage = () => {
         setLedgerLoading(false);
       }
     },
-    [customers, ledgerStartDate, ledgerEndDate, canViewCustomerLedger]
+    [local, customers, ledgerStartDate, ledgerEndDate, canViewCustomerLedger]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
@@ -464,6 +469,21 @@ const CustomersPage = () => {
       return;
     }
 
+    if (local) {
+      if (savingParty.current) return;
+      savingParty.current = true;
+      try {
+        await saveLocalParty(localPartyTicket, 'customer', formData, editingCustomer);
+        setShowForm(false);
+        setEditingCustomer(null);
+        await loadCustomers();
+      } catch (error) {
+        alert(error.message || t('offline.partyProfileScope'));
+      } finally {
+        savingParty.current = false;
+      }
+      return;
+    }
     try {
       const finalData = {
         ...formData,
@@ -637,6 +657,7 @@ const CustomersPage = () => {
       {/* ================= ADD / EDIT CUSTOMER FORM ================= */}
       {showForm && (
         <CustomerForm
+          localProfileOnly={local}
           initialData={editingCustomer}
           onSubmit={handleFormSubmit}
           onCancel={() => {
@@ -1177,7 +1198,7 @@ const CustomersPage = () => {
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}
                   openingBalance={ledgerData.openingBalance || 0}
-                  onDeleteEntry={ledgerDelete.deleteEntry}
+                  onDeleteEntry={local ? undefined : ledgerDelete.deleteEntry}
                   canDeleteEntry={ledgerDelete.canDeleteEntry}
                   deletingEntryId={ledgerDelete.deletingEntryId}
                   onEdit={(entry) => {

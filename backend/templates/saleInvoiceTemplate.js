@@ -1,7 +1,8 @@
 const { t } = require("../i18n/i18n");
 const { formatMoney } = require("../utils/money");
+const escapeReference = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 
-const generateSaleInvoiceHTML = (data) => {
+const generateSaleInvoiceHTML = (data, { localResources = "", thermalPageSize } = {}) => {
   const lang = data?.lang || "ur";
   if (!data) {
   }
@@ -143,7 +144,7 @@ const generateSaleInvoiceHTML = (data) => {
       : page?.pageWidth === "wide"
         ? "A4 landscape"
         : page?.pageWidth === "thermal"
-          ? "80mm auto"
+          ? thermalPageSize ?? "auto"
           : "A4";
 
   const pageMaxWidth =
@@ -166,14 +167,19 @@ const generateSaleInvoiceHTML = (data) => {
 <head>
 <meta charset="UTF-8" />
 <title>${documentTitle || "Invoice"}</title>
+${localResources}
 
 <style>
 @page {
   size: ${pageSize};
-  margin-top: 4mm;
+  margin-top: ${page?.isPdf && page?.pageWidth !== "thermal" ? "12mm" : "4mm"};
   margin-right: 6mm;
   margin-bottom: 6mm;
   margin-left: 6mm;
+}
+
+@page :first {
+  margin-top: 4mm;
 }
 
 body {
@@ -232,6 +238,27 @@ body {
   margin: 2px 0;
 }
 
+.local-document-number {
+  display: inline-block;
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+${thermalPageSize && page?.pageWidth === "thermal" ? `
+.header-logo {
+  display: block;
+  position: static;
+  margin: 0 auto;
+  object-position: center;
+}
+
+.info-section {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+` : ""}
+
 /* ================= TABLE ================= */
 
 table {
@@ -254,6 +281,11 @@ th, td {
 
 th {
   font-size: ${tableHeaderSize}px;
+}
+
+tbody tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 td.left {
@@ -304,6 +336,8 @@ ${
   margin-left: ${lang === "ur" ? "0" : "auto"};
   margin-right: ${lang === "ur" ? "auto" : "0"};
   font-weight: 700;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .totals-row {
@@ -314,6 +348,8 @@ ${
   gap: 10px;
   border-bottom: 2px solid black;
   padding: 2px 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .totals-row span:first-child {
@@ -356,6 +392,8 @@ ${
 }
 
 ${page?.isQuotation ? `<h1 style="text-align:center;font-size:22px;margin:8px 0 14px;letter-spacing:1px;">${documentTitle}</h1>` : ""}
+${documentInfo?.heading ? `<h1 style="text-align:center;font-size:20px;margin:8px 0;">${escapeReference(documentInfo.heading)}</h1>` : ""}
+${documentInfo?.localStatus ? `<p><strong>${documentInfo.localStatus}</strong></p>` : ""}
 
 <div class="info-section">
   <div class="info-left">
@@ -365,7 +403,10 @@ ${page?.isQuotation ? `<h1 style="text-align:center;font-size:22px;margin:8px 0 
   </div>
 
   <div class="info-right">
-    <div><strong>${t("billNo", lang)}:</strong> ${documentInfo?.billNo || "-"}</div>
+    <div><strong>${t("billNo", lang)}:</strong> ${documentInfo?.localStatus
+      ? `<span class="local-document-number">${documentInfo.billNo || "-"}</span>` : documentInfo?.billNo || "-"}</div>
+    ${documentInfo?.supplierReference ? `<div><strong>${lang === "ur" ? "سپلائر حوالہ" : "Supplier reference"}:</strong> ${escapeReference(documentInfo.supplierReference)}</div>` : ""}
+    ${documentInfo?.originalNumber ? `<div><strong>${lang === "ur" ? "اصل بل" : "Original invoice"}:</strong> ${escapeReference(documentInfo.originalNumber)}</div>` : ""}
     <div><strong>${t("date", lang)}:</strong> ${documentInfo?.date || ""} ${documentInfo?.time || ""}</div>
     ${documentInfo?.type ? `<div><strong>${t("common.type", lang)}:</strong> ${documentInfo.type}</div>` : ""}
   </div>
@@ -418,6 +459,7 @@ ${
 }
 </tbody>
 </table>
+${documentInfo?.notes ? `<p>${escapeReference(documentInfo.notes)}</p>` : ""}
 
 <div class="totals">
   <div class="totals-row">
@@ -446,6 +488,7 @@ ${
   }
 
   ${totals?.paidAmount !== null && totals?.paidAmount !== undefined ? `<div class="totals-row"><span>${t("paid", lang)}:</span><span>${formatMoney(paid)}</span></div>` : ""}
+  ${documentInfo?.localStatus && totals?.balance != null ? `<div class="totals-row"><span>${lang === "ur" ? "بقایا" : "Outstanding"}:</span><span>${formatMoney(totals.balance)}</span></div>` : ""}
 
  ${
    columns?.showCustomerTotalBalance !== false &&

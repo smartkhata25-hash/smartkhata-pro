@@ -548,3 +548,10 @@ exports.restoreLiability = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "createLiability", "updateLiability", "deleteLiability", "restoreLiability",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

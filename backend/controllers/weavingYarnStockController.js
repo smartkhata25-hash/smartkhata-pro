@@ -22,3 +22,8 @@ exports.reverseConsumption = async (req, res) => {
     return res.json({ data: result });
   } catch (error) { return fail(res, error, "Failed to reverse Weft Yarn Consumption"); }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["consumeWeft", "reverseConsumption"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

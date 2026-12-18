@@ -1,7 +1,8 @@
 const { formatBusinessDate } = require("../utils/businessDate");
-const { getFileUrl } = require("./r2FileService");
 
 const formatDate = (date) => formatBusinessDate(date) || "";
+const printText = (value) => value === undefined ? undefined : String(value ?? "").replace(/[&<>"']/g,
+  (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
 
 const safeNumber = (num) => {
   return Number(num || 0);
@@ -61,7 +62,7 @@ const buildInvoice = (data, docConfig, title) => {
           showLogo: headerSetting.showLogo || false,
           logoUrl:
             headerSetting.showLogo && (headerSetting.logoUrl || headerSetting.logoKey)
-              ? headerSetting.logoUrl || getFileUrl(headerSetting.logoKey)
+              ? headerSetting.logoUrl || require("./r2FileService").getFileUrl(headerSetting.logoKey)
               : "",
           headerSize: layout?.headerSize || "normal",
         }
@@ -118,9 +119,9 @@ const buildInvoice = (data, docConfig, title) => {
     /* ================= ITEMS ================= */
     items: (data.items || []).map((item) => ({
       productId: item.productId,
-      name: item.name || item.productId?.name || "",
-      description: item.description || item.productId?.description || "",
-      uom: item.uom || item.unit || item.productId?.uom || item.productId?.unit || "",
+      name: printText(item.postedProduct?.name) ?? (item.name || item.productId?.name || ""),
+      description: printText(item.postedProduct?.description) ?? (item.description || item.productId?.description || ""),
+      uom: printText(item.postedProduct?.unit) ?? (item.uom || item.unit || item.productId?.uom || item.productId?.unit || ""),
       quantity: safeNumber(item.quantity),
       price: safeNumber(item.price),
       total: safeNumber(item.total),
@@ -235,8 +236,19 @@ const buildPurchaseInvoicePrint = (invoice, printSetting) => {
 const { formatReferencesForDisplay } = require("../utils/referenceDisplay");
 
 module.exports = {
-  buildSaleInvoicePrint: (...args) => formatReferencesForDisplay(buildSaleInvoicePrint(...args)),
+  buildSaleInvoicePrint: (invoice, settings) => {
+    const result = formatReferencesForDisplay(buildSaleInvoicePrint(invoice, settings));
+    if (invoice.offlineNumberAllocation) result.documentInfo.billNo = invoice.billNo;
+    return result;
+  },
   buildQuotationPrint: (...args) => formatReferencesForDisplay(buildQuotationPrint(...args)),
   buildSaleReturnPrint: (...args) => formatReferencesForDisplay(buildSaleReturnPrint(...args)),
-  buildPurchaseInvoicePrint: (...args) => formatReferencesForDisplay(buildPurchaseInvoicePrint(...args)),
+  buildPurchaseInvoicePrint: (invoice, settings) => {
+    const result = formatReferencesForDisplay(buildPurchaseInvoicePrint(invoice, settings));
+    if (invoice.internalDocumentNumber) {
+      result.documentInfo.supplierReference = invoice.billNo || "";
+      result.documentInfo.billNo = invoice.internalDocumentNumber;
+    }
+    return result;
+  },
 };

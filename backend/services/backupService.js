@@ -8,6 +8,7 @@ const unzipper = require("unzipper");
 
 const { uploadToCloud } = require("./cloudBackupService");
 const { BACKUP_DIR, getTempDir } = require("../config/backupPaths");
+const { beginActivity, isDeviceBlocked, AccountUnavailable } = require("./tenantActivity");
 
 const {
   initProgress,
@@ -639,6 +640,8 @@ function deleteOldSafetyBackups(userId, limit = 2) {
 
 async function createBackup(userId, options = {}) {
   let tempDir = null;
+  let release;
+  let progressStarted = false;
 
   const trackProgress = options.trackProgress !== false;
 
@@ -650,8 +653,11 @@ async function createBackup(userId, options = {}) {
       throw new Error("Invalid user ID");
     }
 
+    release = await beginActivity(userId);
+    if (await isDeviceBlocked(userId)) throw new AccountUnavailable();
     if (trackProgress) {
       initProgress(userId, "backup");
+      progressStarted = true;
       updateProgress(userId, 5, "Preparing backup...");
     }
 
@@ -739,7 +745,7 @@ async function createBackup(userId, options = {}) {
   } catch (error) {
     console.error("❌ Backup failed:", error);
 
-    if (trackProgress) {
+    if (progressStarted) {
       failProgress(userId, error.message || "Backup failed");
     }
 
@@ -755,6 +761,7 @@ async function createBackup(userId, options = {}) {
     } catch (error) {
       console.error("❌ Backup temp cleanup failed:", error.message);
     }
+    if (release) await release();
   }
 }
 

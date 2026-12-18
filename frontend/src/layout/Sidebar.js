@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { TradingMode } from '../offline/tradingData';
+import { worksOffline } from '../offline/tradingExecution';
 import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 
 import { t } from '../i18n/i18n';
@@ -297,9 +299,13 @@ const SidebarItem = ({
   setIsSidebarOpen,
   variant = 'default',
   activeOverride = false,
-}) => (
+}) => {
+  // While this computer works offline, pages without local data stay reachable but are visibly marked online-only.
+  const onlineOnly = useContext(TradingMode) && !worksOffline(String(to).split('?')[0]);
+  return (
   <NavLink
     to={to}
+    title={onlineOnly ? t('common.needsInternet') : undefined}
     onClick={() => {
       if (window.innerWidth <= 768) {
         setIsSidebarOpen(false);
@@ -307,7 +313,7 @@ const SidebarItem = ({
     }}
     className={({ isActive }) =>
       `group flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-semibold
-      transition-all duration-200 ${
+      transition-all duration-200 ${onlineOnly ? 'opacity-50 ' : ''}${
         isActive || activeOverride
           ? variant === 'installments'
             ? 'bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow-md shadow-indigo-950/20'
@@ -329,8 +335,10 @@ const SidebarItem = ({
     {Icon && <Icon aria-hidden="true" className="w-4 flex-shrink-0 text-[13px]" />}
 
     <span className="min-w-0 truncate">{label}</span>
+    {onlineOnly && <span className="ms-auto text-[10px] font-medium opacity-80">{t('common.onlineOnly')}</span>}
   </NavLink>
-);
+  );
+};
 
 const DisabledSidebarItem = ({ item }) => {
   const Icon = item.icon;

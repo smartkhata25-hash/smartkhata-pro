@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import purchaseInvoiceService from '../services/purchaseInvoiceService';
+import { localInvoiceOptions, renderSavedLocalInvoice, saveLocalInvoice, useTradingLocal, useInvoiceCorrection, submitInvoiceCorrection, InvoiceCorrectionNotice, useLocalInvoicePreview } from '../offline/tradingData';
 import InvoiceTable from './InvoiceTable';
 import useFormPersist from '../hooks/useFormPersist';
 import SupplierForm from './SupplierForm';
@@ -27,17 +28,25 @@ import {
 } from '../utils/localDateTime';
 const API = process.env.REACT_APP_API_BASE_URL;
 const PurchaseInvoiceForm = () => {
+  const local = useTradingLocal();
+  const correction = useInvoiceCorrection(true);
+  const correctionDraft = correction.draft;
+  const offlineTicket = useRef(null);
+  const savedLocalId = useRef(null);
+  const localPreview = useLocalInvoicePreview();
+  const onlineUncertain = useRef(false);
   const token = localStorage.getItem('token');
   const fileInputRef = useRef();
   const deleteInFlightRef = useRef(false);
+  const createInFlightRef = useRef(false);
   const { id } = useParams();
   const navigate = useNavigate();
 
   const canViewPurchases = hasPermission('purchases.view');
   const canCreatePurchases = hasPermission('purchases.create');
-  const canEditPurchases = hasPermission('purchases.edit');
-  const canDeletePurchases = hasPermission('purchases.delete');
-  const canPayPurchaseBill = hasPermission('purchases.pay_bill');
+  const canEditPurchases = !local && hasPermission('purchases.edit');
+  const canDeletePurchases = !local && hasPermission('purchases.delete');
+  const canPayPurchaseBill = !local && hasPermission('purchases.pay_bill');
 
   const [isEdit, setIsEdit] = useState(false);
   const [invoiceId, setInvoiceId] = useState(null);
@@ -137,7 +146,7 @@ const PurchaseInvoiceForm = () => {
       setAccounts(Array.isArray(data.paymentAccounts) ? data.paymentAccounts : []);
     };
 
-    const cachedOptions = purchaseInvoiceService.getCachedPurchaseInvoiceFormOptions();
+    const cachedOptions = local ? null : purchaseInvoiceService.getCachedPurchaseInvoiceFormOptions();
 
     if (cachedOptions) {
       applyOptions(cachedOptions);
@@ -145,7 +154,7 @@ const PurchaseInvoiceForm = () => {
 
     const loadFormOptions = async () => {
       try {
-        const options = await purchaseInvoiceService.fetchPurchaseInvoiceFormOptions();
+        const options = await (local ? localInvoiceOptions('supplier') : purchaseInvoiceService.fetchPurchaseInvoiceFormOptions());
 
         applyOptions(options);
       } catch (error) {
@@ -158,7 +167,7 @@ const PurchaseInvoiceForm = () => {
     return () => {
       cancelled = true;
     };
-  }, [token, id]);
+  }, [token, id, local]);
 
   useEffect(() => {
     if (paidAmount > 0 && paymentType === 'cash' && accounts.length > 0) {
@@ -167,14 +176,14 @@ const PurchaseInvoiceForm = () => {
       );
 
       if (handCash) {
-        setSelectedAccountId(handCash._id);
+        if (!local || !selectedAccountId) setSelectedAccountId(handCash._id);
       }
     }
 
     if (moneyNumber(paidAmount) === 0) {
       setSelectedAccountId('');
     }
-  }, [paidAmount, paymentType, accounts]);
+  }, [paidAmount, paymentType, accounts, local, selectedAccountId]);
 
   useEffect(() => {
     if (!id) return;
@@ -295,6 +304,10 @@ const PurchaseInvoiceForm = () => {
 
   const handleSupplierInput = (e) => {
     const value = e.target.value;
+    if (!isEdit && value !== supplierName) {
+      setSelectedSupplierId('');
+      setSelectedSupplierType('supplier');
+    }
     setSupplierName(value);
 
     if (value.trim() === '') {
@@ -345,6 +358,7 @@ const PurchaseInvoiceForm = () => {
     setSelectedSupplierIndex(-1);
   };
   const quickAddSupplier = async (name) => {
+    if (local) return;
     try {
       const res = await fetch(`${API}/api/suppliers`, {
         method: 'POST',
@@ -553,6 +567,7 @@ const PurchaseInvoiceForm = () => {
   );
 
   const handleDeletePurchaseInvoice = async () => {
+    if (local) return;
     if (
       !isEdit ||
       !invoiceId ||
@@ -695,10 +710,24 @@ const PurchaseInvoiceForm = () => {
       formData.append('isOpening', true);
     }
 
-    if (isEdit) {
+    if (local) {
+      if (isEdit || onlineUncertain.current) throw new Error('Verify the online invoice before re-entering it.');
+      if (correction.id) {
+        await submitInvoiceCorrection(correction, formData, true);
+        clear();
+        navigate('/offline', { replace: true });
+        return false;
+      }
+      const issued = await saveLocalInvoice(offlineTicket, formData, true);
+      savedLocalId.current = issued.source.id;
+      clear();
+    } else if (isEdit) {
       await purchaseInvoiceService.updatePurchaseInvoice(invoiceId, formData);
     } else {
-      await purchaseInvoiceService.addPurchaseInvoice(formData);
+      onlineUncertain.current = true;
+      const result = await purchaseInvoiceService.addPurchaseInvoice(formData);
+      onlineUncertain.current = false;
+      result.warnings?.forEach(({ message }) => alert(message));
 
       clear();
     }
@@ -706,7 +735,8 @@ const PurchaseInvoiceForm = () => {
     return true;
   };
   const handleSaveAndClose = async () => {
-    if (saveLoading) return;
+    if (saveLoading || createInFlightRef.current) return;
+    if (!isEdit) createInFlightRef.current = true;
 
     try {
       setSaveLoading(true);
@@ -761,14 +791,16 @@ const PurchaseInvoiceForm = () => {
       console.error('❌ Error saving invoice:', err?.response?.data || err.message);
 
       alert(
-        err?.response?.data?.message || err?.response?.data?.error || 'Purchase invoice save failed'
+        err?.response?.data?.message || err?.response?.data?.error || err.message
       );
     } finally {
+      if (!isEdit) createInFlightRef.current = false;
       setSaveLoading(false);
     }
   };
   const handleSaveAndNew = async () => {
-    if (saveLoading) return;
+    if (saveLoading || createInFlightRef.current) return;
+    if (!isEdit) createInFlightRef.current = true;
 
     try {
       setSaveLoading(true);
@@ -820,9 +852,10 @@ const PurchaseInvoiceForm = () => {
       console.error('❌ Error in Save & New:', err?.response?.data || err.message);
 
       alert(
-        err?.response?.data?.message || err?.response?.data?.error || 'Purchase invoice save failed'
+        err?.response?.data?.message || err?.response?.data?.error || err.message
       );
     } finally {
+      if (!isEdit) createInFlightRef.current = false;
       setSaveLoading(false);
     }
   };
@@ -1076,6 +1109,24 @@ const PurchaseInvoiceForm = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saveLoading || createInFlightRef.current) return;
+    if (local && isEdit) return;
+    if (!isEdit) {
+      createInFlightRef.current = true;
+      setSaveLoading(true);
+      try {
+        if (await savePurchaseInvoice()) {
+          alert(t('alerts.invoiceSaved'));
+          navigate('/dashboard');
+        }
+      } catch (err) {
+        alert(err?.response?.data?.message || err.message || t('alerts.invoiceSaveFailed'));
+      } finally {
+        createInFlightRef.current = false;
+        setSaveLoading(false);
+      }
+      return;
+    }
 
     if (!billNo || billNo.trim() === '') {
       alert(t('alerts.billRequired'));
@@ -1160,17 +1211,8 @@ const PurchaseInvoiceForm = () => {
     formData.append('journalEntries', JSON.stringify(journalEntries));
 
     try {
-      if (isEdit) {
-        await purchaseInvoiceService.updatePurchaseInvoice(invoiceId, formData);
-
-        alert(t('alerts.invoiceUpdated'));
-      } else {
-        await purchaseInvoiceService.addPurchaseInvoice(formData);
-
-        clear();
-
-        alert(t('alerts.invoiceSaved'));
-      }
+      await purchaseInvoiceService.updatePurchaseInvoice(invoiceId, formData);
+      alert(t('alerts.invoiceUpdated'));
 
       navigate('/dashboard');
     } catch (err) {
@@ -1220,7 +1262,41 @@ const PurchaseInvoiceForm = () => {
     };
   };
 
+  useEffect(() => {
+    if (!correctionDraft) return;
+    const { payload, businessDate, options } = correctionDraft;
+    const records = options.suppliers;
+    // The saved counterparty may be a supplier or a Trading Party; keep its original type.
+    const party = (options.parties || []).find(({ _id }) => _id === payload.partyId);
+    const selected = party || records.find(({ _id }) => _id === payload.partyId);
+    setSuppliers(records);
+    setParties(options.parties || []);
+    setAccounts(options.paymentAccounts);
+    setProducts(options.products);
+    setSelectedSupplierType(party ? 'party' : 'supplier');
+    setSelectedSupplierId(payload.partyId);
+    setSupplierName(selected?.name || '');
+    setSupplierPhone(selected?.phone || '');
+    setInvoiceDate(businessDate);
+    setBillNo(payload.supplierReference || '');
+    setDiscountAmount(payload.discountAmount || 0);
+    setDiscountPercent(payload.discountPercent || 0);
+    setPaidAmount(payload.paidAmount || 0);
+    setPaymentType(payload.paymentType || 'credit');
+    setSelectedAccountId(payload.paymentAccountId || '');
+    setItems(payload.items.map((line, index) => {
+      const product = options.products.find(({ _id }) => _id === line.productId);
+      return { ...line, itemNo: index + 1, name: product?.name || '', search: product?.name || '',
+        uom: product?.unit || '', rate: line.price, cost: line.salePrice ?? product?.salePrice ?? 0, amount: line.price * line.quantity };
+    }));
+  }, [correctionDraft]);
+
   const handlePrint = async () => {
+    if (local) {
+      try { await localPreview.open(savedLocalId.current); }
+      catch (error) { alert(error.message); }
+      return;
+    }
     await openBackendPrintWindow({
       url: `${API}/api/print/purchase-preview`,
       method: 'POST',
@@ -1233,6 +1309,10 @@ const PurchaseInvoiceForm = () => {
 
     try {
       setPdfLoading(true);
+      if (local) {
+        await renderSavedLocalInvoice(savedLocalId.current, getCurrentLanguage());
+        return;
+      }
 
       await downloadBackendPdf({
         url: `${API}/api/print/purchase-pdf`,
@@ -1286,6 +1366,8 @@ const PurchaseInvoiceForm = () => {
         </div>
       )}
       <form onSubmit={handleSubmit} className="max-w-7xl mx-auto p-6 bg-white rounded shadow">
+        <InvoiceCorrectionNotice correction={correction} />
+        {localPreview.modal}
         <div className="grid grid-cols-12 gap-6">
           {/* 🧾 Main Invoice Section */}
           <div className={showHistory ? 'col-span-12 md:col-span-10' : 'col-span-12'}>
@@ -1382,10 +1464,10 @@ const PurchaseInvoiceForm = () => {
                             e.preventDefault();
                             quickAddSupplier(supplierName);
                           }}
-                          className="px-3 py-2 cursor-pointer 
+                          className="px-3 py-2 cursor-pointer
              bg-gradient-to-r from-green-50 to-green-100
              hover:from-green-100 hover:to-green-200
-             text-green-700 font-semibold 
+             text-green-700 font-semibold
              rounded-t-md transition-all duration-150"
                         >
                           ➕ <span className="font-bold">{t('supplier.addNew')}</span> "
@@ -1400,10 +1482,10 @@ const PurchaseInvoiceForm = () => {
                             setSupplierSuggestions([]);
                             setShowSupplierForm(true);
                           }}
-                          className="px-3 py-2 cursor-pointer 
+                          className="px-3 py-2 cursor-pointer
              bg-gradient-to-r from-blue-50 to-blue-100
              hover:from-blue-100 hover:to-blue-200
-             text-blue-700 font-medium 
+             text-blue-700 font-medium
              rounded-b-md transition-all duration-150"
                         >
                           📝 <span className="font-semibold">{t('supplier.addDetails')}</span>
@@ -1856,7 +1938,11 @@ const PurchaseInvoiceForm = () => {
         <PurchaseInvoiceSearchModal
           onClose={() => setShowSearchModal(false)}
           onSelect={(invoice) => {
-            setShowSearchModal(false);
+              setShowSearchModal(false);
+              if (local) {
+                void localPreview.open(invoice._id).catch((error) => alert(error.message));
+                return;
+              }
 
             // 🔥 Update mode activate
             setIsEdit(true);
@@ -1924,6 +2010,7 @@ const PurchaseInvoiceForm = () => {
         <SupplierForm
           initialData={{ name: supplierFormName }}
           onSubmit={async (data) => {
+            if (local) return;
             try {
               const res = await fetch(`${API}/api/suppliers`, {
                 method: 'POST',

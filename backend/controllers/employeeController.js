@@ -3599,3 +3599,10 @@ const formatDateSafe = (value) => {
     return "";
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createEmployee", "updateEmployee", "deleteEmployee", "restoreEmployee", "createPayroll", "updatePayroll",
+  "finalizePayroll", "finalizePayrollCycle", "finalizePayrollRange", "earlyClosePayrollCycle", "resumePayrollCycle", "payPayroll",
+  "voidPayroll", "restorePayroll", "createAdvanceLoan", "updateAdvanceLoan", "recoverAdvanceLoan", "voidAdvanceLoan"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

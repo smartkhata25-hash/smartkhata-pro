@@ -70,6 +70,18 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
 
+    adminBlocked: Boolean,
+    offlineReadUntil: Date,
+    deletionPending: Boolean,
+    deletionHold: Boolean,
+    deletionFence: Number,
+    activeOperations: { type: [String], default: undefined, select: false },
+    deletionAuthAfter: { type: Date, select: false },
+    deletionProof: { type: String, select: false },
+    deletionProofTarget: { type: mongoose.Schema.Types.ObjectId, select: false },
+    deletionProofUntil: { type: Date, select: false },
+    deletionProofPassword: { type: String, select: false },
+
     mustChangePassword: {
       type: Boolean,
       default: false,
@@ -161,5 +173,7 @@ userSchema.index({
   businessOwnerId: 1,
   email: 1,
 });
+
+userSchema.add({ preferredOfflineDevice: { type: mongoose.Schema.Types.ObjectId, default: undefined } });
 
 module.exports = mongoose.model("User", userSchema);

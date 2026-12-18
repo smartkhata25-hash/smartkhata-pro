@@ -223,23 +223,128 @@ export const fetchPurchaseInvoiceFormOptions = async (options = {}) => {
   }
 };
 
-const addPurchaseInvoice = async (invoiceData) => {
+const pendingPurchaseSaves = new Map();
+const inFlightPurchaseSaves = new Map();
+
+const purchaseSaveScope = () => {
+  const user = safeParse(localStorage.getItem('user'), {});
+  const actor = user?._id || user?.id || localStorage.getItem('userId') || '';
+  return `purchase_create_intent:${user?.businessOwnerId || actor}:${actor}`;
+};
+
+const readPurchaseSave = (scope) => {
+  try {
+    return pendingPurchaseSaves.get(scope) || safeParse(sessionStorage.getItem(scope));
+  } catch {
+    return pendingPurchaseSaves.get(scope);
+  }
+};
+
+const rememberPurchaseSave = (scope, intent) => {
+  pendingPurchaseSaves.set(scope, intent);
+  try {
+    sessionStorage.setItem(scope, JSON.stringify(intent));
+  } catch {
+    // In-memory retry protection still applies when session storage is blocked.
+  }
+};
+
+const forgetPurchaseSave = (scope) => {
+  pendingPurchaseSaves.delete(scope);
+  try {
+    sessionStorage.removeItem(scope);
+  } catch {
+    // The previous save is settled in this page.
+  }
+};
+
+const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+const digest = async (data) => hex(new Uint8Array(await window.crypto.subtle.digest('SHA-256', data)));
+const purchaseSaveFingerprint = async (invoiceData) => {
+  if (!window.crypto.subtle) return null;
+  const ignored = new Set(['keepAttachmentKeys', 'createJournal', 'journalEntries']);
+  const fields = [];
+  for (const [name, value] of invoiceData.entries()) {
+    if (ignored.has(name)) continue;
+    fields.push(typeof value === 'string'
+      ? [name, value]
+      : [name, value.name, value.type, await digest(await value.arrayBuffer())]);
+  }
+  fields.sort(([first], [second]) => first.localeCompare(second));
+  return digest(new TextEncoder().encode(JSON.stringify(fields)));
+};
+
+const sendPurchaseInvoice = async (invoiceData, scope) => {
+  const config = getConfig();
+  const existing = readPurchaseSave(scope);
+  const fingerprint = await purchaseSaveFingerprint(invoiceData);
+  if (existing?.fingerprint && fingerprint && existing.fingerprint !== fingerprint) {
+    let confirmed;
+    try {
+      const result = await axios.get(`${API_URL}/create-receipt`, {
+        ...config,
+        timeout: 10000,
+        headers: { ...config.headers, 'Idempotency-Key': existing.key },
+      });
+      confirmed = result.data?.data;
+    } catch {
+      // Unavailable is not proof that the previous request failed.
+    }
+    if (confirmed?._id) {
+      forgetPurchaseSave(scope);
+      throw new Error('The previous purchase was saved. Review it in the purchase list before submitting the edited invoice.');
+    }
+    throw new Error('The previous purchase save is unresolved. Restore the original invoice details and attachments, then retry that save.');
+  }
+  const intent = existing || {
+    key: hex(window.crypto.getRandomValues(new Uint8Array(16))),
+    fingerprint,
+  };
+  rememberPurchaseSave(scope, intent);
   try {
     const response = await axios.post(API_URL, invoiceData, {
-      ...getConfig(),
+      ...config,
+      timeout: 45000,
       headers: {
-        ...getConfig().headers,
+        ...config.headers,
+        'Idempotency-Key': intent.key,
         'Content-Type': 'multipart/form-data',
       },
     });
 
-    invalidatePurchaseInvoiceFormOptionsSections(['products']);
-
+    forgetPurchaseSave(scope);
+    try {
+      invalidatePurchaseInvoiceFormOptionsSections(['products']);
+    } catch (error) {
+      console.error('Purchase committed but options cache invalidation failed:', error.name);
+    }
     return response.data;
   } catch (err) {
-    console.error('Error adding invoice:', err.response?.data || err.message);
+    const code = err.response?.data?.code;
+    if (!existing && [400, 403, 409].includes(err.response?.status) &&
+        code !== 'PURCHASE_REQUEST_CONFLICT') {
+      forgetPurchaseSave(scope);
+    }
+    if (!err.response || err.response.status >= 500) {
+      err.message = 'Purchase save could not be confirmed. Retry the same save without changing the invoice.';
+    }
     throw err;
   }
+};
+
+const addPurchaseInvoice = (invoiceData) => {
+  const scope = purchaseSaveScope();
+  const active = inFlightPurchaseSaves.get(scope);
+  if (active) {
+    return active.invoiceData === invoiceData
+      ? active.promise
+      : Promise.reject(new Error('A purchase save is already in progress.'));
+  }
+  const promise = sendPurchaseInvoice(invoiceData, scope).finally(() => {
+    inFlightPurchaseSaves.delete(scope);
+  });
+  inFlightPurchaseSaves.set(scope, { invoiceData, promise });
+  return promise;
 };
 
 const getAllPurchaseInvoices = async (params = {}) => {

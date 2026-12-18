@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 const JournalEntry = require("../models/JournalEntry");
 const Customer = require("../models/Customer");
 const Party = require("../models/Party");
+const { postOnlinePayment, ownedPaymentAccounts } = require("../services/onlinePaymentPosting");
+const { authorityError, rejectUnfencedWhenReserved } = require("../services/financialFence");
 
 const { recalculateAccountBalance } = require("../utils/accountHelper");
 const { roundMoney } = require("../utils/money");
@@ -58,8 +60,7 @@ function formatAttachments(payment) {
   return [];
 }
 
-async function uploadReceivePaymentFiles(files, userId) {
-  const uploadedAttachments = [];
+async function uploadReceivePaymentFiles(files, userId, uploadedAttachments = []) {
 
   if (!files || files.length === 0) return uploadedAttachments;
 
@@ -122,6 +123,7 @@ async function calculateBalanceSnapshot({
   userId,
   beforeCreatedAt = null,
   excludeReferenceId = null,
+  session = null,
 }) {
   if (
     !mongoose.Types.ObjectId.isValid(accountId) ||
@@ -178,7 +180,7 @@ async function calculateBalanceSnapshot({
         },
       },
     },
-  ]);
+  ]).session(session);
 
   return Number(result[0]?.balance || 0);
 }
@@ -186,6 +188,8 @@ async function calculateBalanceSnapshot({
 
 exports.createReceivePayment = async (req, res) => {
   try {
+    const userId = req.user?.id || req.userId;
+    if (userId) await rejectUnfencedWhenReserved(userId);
     const {
       customer,
       partyId,
@@ -196,8 +200,6 @@ exports.createReceivePayment = async (req, res) => {
       paymentEntries,
       discountAmount,
     } = req.body;
-
-    const userId = req.user?.id || req.userId;
 
     if (!userId) {
       return res.status(400).json({ error: "User ID is required." });
@@ -236,107 +238,35 @@ exports.createReceivePayment = async (req, res) => {
     }
 
     const cleanPaymentType = paymentType?.toLowerCase() || "";
-    let customerData = null;
-    let partyData = null;
-    let counterPartyAccountId = null;
-
-    if (partyId) {
-      partyData = await Party.findOne({
-        _id: partyId,
-        userId,
-        isDeleted: false,
-        isActive: true,
-      }).populate("account");
-
-      if (!partyData || !partyData.account) {
-        return res.status(404).json({ error: "Party account not found" });
-      }
-
-      counterPartyAccountId = partyData.account._id;
-    } else {
-      customerData = await Customer.findOne({
-        _id: customer,
-        createdBy: userId,
-        isActive: true,
-      }).populate("account");
-
-      if (!customerData || !customerData.account) {
-        return res.status(404).json({
-          error: "Customer or linked account not found",
-        });
-      }
-
-      counterPartyAccountId = customerData.account._id;
-    }
-
-    const uploadedAttachments = await uploadReceivePaymentFiles(
-      req.files,
-      userId,
-    );
-
-    const previousBalance = await calculateBalanceSnapshot({
-      accountId: counterPartyAccountId,
-      userId,
+    const { record, partyName, replayed } = await postOnlinePayment(req, {
+      userId, kind: "receipt", model: ReceivePayment, date: journalDate,
+      upload: (attachments) => uploadReceivePaymentFiles(req.files, userId, attachments), remove: deleteAttachmentSafe,
+    }, async ({ session, identity, attachments, billNo }) => {
+      const selected = await (partyId ? Party.findOne({ _id: partyId, userId, isDeleted: false, isActive: true }) :
+        Customer.findOne({ _id: customer, createdBy: userId, isActive: true })).session(session);
+      if (!selected?.account) throw authorityError("PAYMENT_PARTY_MISSING", "Customer or linked party account not found.", 404);
+      const counterPartyAccountId = selected.account;
+      await ownedPaymentAccounts(userId, [counterPartyAccountId, ...payments.map((payment) => payment.account)], session);
+      const previousBalance = await calculateBalanceSnapshot({ accountId: counterPartyAccountId, userId, session });
+      const customerId = partyId ? null : selected._id;
+      const linkedPartyId = partyId ? selected._id : null;
+      const [record] = await ReceivePayment.create([{ ...identity, customer: customerId, partyId: linkedPartyId, date: businessDate,
+        time: businessTime, amount: totalAmount, discountAmount: parsedDiscount, finalAmount, previousBalance,
+        paymentType: cleanPaymentType, billNo, description, attachments, attachment: attachments[0]?.key || "", userId }], { session });
+      const common = { userId, referenceId: record._id, billNo, originModule: "receive_payment_form", customerId,
+        partyId: linkedPartyId, entryDate: journalDate, entryTime: businessTime, session };
+      const journals = [];
+      for (const payment of payments) journals.push(await createPaymentEntry({ ...common, sourceType: "receive_payment",
+        accountId: payment.account, counterPartyAccountId, amount: Number(payment.amount),
+        paymentType: payment.paymentType?.toLowerCase() || cleanPaymentType || "cash", description: description || "Receive Payment" }));
+      if (parsedDiscount > 0) journals.push(await createReceivePaymentDiscountEntry({ ...common, customerAccountId: counterPartyAccountId,
+        discountAmount: parsedDiscount, description: "Receive Payment Discount" }));
+      return { record, journals, partyName: selected.name };
     });
+    const newPayment = record.toObject();
+    delete newPayment.createRequestHash;
 
-    const count = await ReceivePayment.countDocuments({ userId });
-    const billNo = `RCV-${1001 + count}`;
-
-    const newPayment = await ReceivePayment.create({
-      customer: customerData?._id || null,
-      partyId: partyData?._id || null,
-      date: businessDate,
-      time: businessTime,
-      amount: totalAmount,
-      discountAmount: parsedDiscount,
-      finalAmount,
-      previousBalance,
-      paymentType: cleanPaymentType,
-      billNo,
-      description,
-      attachments: uploadedAttachments,
-      attachment: uploadedAttachments[0]?.key || "",
-      userId,
-    });
-
-    for (const p of payments) {
-      await createPaymentEntry({
-        userId,
-        referenceId: newPayment._id,
-        sourceType: "receive_payment",
-        originModule: "receive_payment_form",
-        billNo,
-        accountId: p.account,
-        counterPartyAccountId,
-        amount: Number(p.amount),
-        paymentType: p.paymentType?.toLowerCase() || cleanPaymentType || "cash",
-        description: description || "Receive Payment",
-        customerId: customerData?._id || null,
-        partyId: partyData?._id || null,
-        entryDate: journalDate,
-        entryTime: businessTime,
-      });
-    }
-
-    if (parsedDiscount > 0) {
-      await createReceivePaymentDiscountEntry({
-        userId,
-        referenceId: newPayment._id,
-        billNo,
-        customerAccountId: counterPartyAccountId,
-        discountAmount: parsedDiscount,
-        description: "Receive Payment Discount",
-        originModule: "receive_payment_form",
-        customerId: customerData?._id || null,
-        partyId: partyData?._id || null,
-
-        // ✅ اصل Payment کی تاریخ اور وقت
-        entryDate: journalDate,
-        entryTime: businessTime,
-      });
-    }
-
-    await logActivity({
+    if (!replayed) await logActivity({
       req,
       action: "create",
       module: "receive_payments",
@@ -344,13 +274,13 @@ exports.createReceivePayment = async (req, res) => {
       entityId: newPayment._id,
       title: `Receive Payment ${newPayment.billNo}`,
       description: `${
-        customerData?.name || partyData?.name || "Party"
+        partyName || "Party"
       } سے Payment وصول کی گئی`,
       billNo: newPayment.billNo,
       after: {
         customer: newPayment.customer,
         partyId: newPayment.partyId,
-        customerName: customerData?.name || partyData?.name || "",
+        customerName: partyName || "",
         date: newPayment.date,
         time: newPayment.time,
         amount: newPayment.amount,
@@ -361,13 +291,13 @@ exports.createReceivePayment = async (req, res) => {
       },
     });
 
-    res.status(201).json({
+    res.status(replayed ? 200 : 201).json({
       message: "Receive payment saved successfully",
       data: newPayment,
     });
   } catch (err) {
-    console.error("❌ Receive Payment Save Error:", err);
-    res.status(500).json({ error: err.message || "Internal server error" });
+    if (!err.statusCode) console.error("Receive payment save failed", err.code || err.name);
+    res.status(err.statusCode || 500).json({ code: err.code, error: err.statusCode ? err.message : "Internal server error" });
   }
 };
 
@@ -1162,3 +1092,8 @@ exports.deleteReceivePayment = async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["updateReceivePayment", "deleteReceivePayment"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

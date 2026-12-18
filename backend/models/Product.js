@@ -32,6 +32,7 @@ const productSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    tradingPostingVersion: { type: Number },
 
     salePrice: {
       type: Number,

@@ -22,9 +22,11 @@ const getUploadHeaders = () => ({
 });
 
 // ✅ Create Receive Payment (with formData for attachments)
-export async function createReceivePayment(formData) {
+export async function createReceivePayment(formData, requestKey) {
   try {
-    const res = await axios.post(API_URL, formData, getUploadHeaders());
+    const config = getUploadHeaders();
+    if (requestKey) config.headers['Idempotency-Key'] = requestKey;
+    const res = await axios.post(API_URL, formData, config);
     return res.data;
   } catch (err) {
     console.error('❌ Error creating receive payment:', err);

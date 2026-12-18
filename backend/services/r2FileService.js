@@ -37,14 +37,8 @@ async function uploadFile({
   moduleName,
   originalName,
   mimeType,
+  key = buildFileKey({ userId, moduleName, originalName, mimeType }),
 }) {
-  const key = buildFileKey({
-    userId,
-    moduleName,
-    originalName,
-    mimeType,
-  });
-
   let finalBuffer = buffer;
   let finalMimeType = mimeType || "application/octet-stream";
 

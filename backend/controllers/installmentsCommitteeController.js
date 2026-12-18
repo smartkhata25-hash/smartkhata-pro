@@ -330,3 +330,10 @@ exports.restore = async (req, res) => {
     return res.status(400).json({ message: error.message || 'Unable to restore committee' });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "archive", "closeEarly", "restore",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

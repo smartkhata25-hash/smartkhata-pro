@@ -20,6 +20,11 @@ const createDefaultExpenseTitlesForUser = require("../utils/createDefaultExpense
 const fixLegacyExpenseTitles = require("../utils/fixLegacyExpenseTitles");
 const sendEmail = require("../utils/sendEmail");
 const { normalizeModuleConfig } = require("../utils/moduleConfig");
+const { AccountUnavailable, isDeviceBlocked, trackRequest } = require("../services/tenantActivity");
+const { withConnectedFinancialExclusion } = require("../services/financialFence");
+
+const guardAccount = (res, user) =>
+  trackRequest(res, [user._id, user.businessOwnerId || user._id]);
 
 const normalizeEmail = (email = "") => String(email).trim().toLowerCase();
 
@@ -84,6 +89,7 @@ const registerUser = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 12);
 
+    const registrationGuard = crypto.randomUUID();
     const newUser = await User.create({
       name: cleanName,
       email: cleanEmail,
@@ -99,6 +105,7 @@ const registerUser = async (req, res) => {
       permissions: [],
       staffStatus: "active",
       mustChangePassword: false,
+      activeOperations: [registrationGuard],
     });
 
     try {
@@ -117,6 +124,10 @@ const registerUser = async (req, res) => {
       return res.status(500).json({
         msg: "Account setup failed",
       });
+    } finally {
+      await User.updateOne({ _id: newUser._id }, {
+        $pull: { activeOperations: registrationGuard },
+      }, { timestamps: false });
     }
 
     return res.status(201).json({
@@ -195,36 +206,37 @@ const loginUser = async (req, res) => {
         });
       }
 
+      await guardAccount(res, user);
+      if (await isDeviceBlocked(businessOwnerId)) throw new AccountUnavailable();
       const moduleConfig = normalizeModuleConfig(businessOwner);
 
       try {
-        await createBaseAccountsForUser(businessOwnerId, {
-          includeWeaving: moduleConfig.enabledModules.weaving === true,
-        });
-        await fixLegacyExpenseTitles(businessOwnerId);
-        await createDefaultExpenseTitlesForUser(businessOwnerId, {
-          moduleScope: "trading",
-        });
-        if (moduleConfig.enabledModules.travel === true) {
-          await createDefaultExpenseTitlesForUser(businessOwnerId, {
-            moduleScope: "travel",
+        await withConnectedFinancialExclusion(businessOwnerId, async () => {
+          await createBaseAccountsForUser(businessOwnerId, {
+            includeWeaving: moduleConfig.enabledModules.weaving === true,
           });
-        }
-        if (moduleConfig.enabledModules.weaving === true) {
+          await fixLegacyExpenseTitles(businessOwnerId);
           await createDefaultExpenseTitlesForUser(businessOwnerId, {
-            moduleScope: "weaving",
+            moduleScope: "trading",
           });
-        }
+          for (const moduleScope of ["travel", "weaving"]) {
+            if (moduleConfig.enabledModules[moduleScope] === true) {
+              await createDefaultExpenseTitlesForUser(businessOwnerId, { moduleScope });
+            }
+          }
+        });
       } catch (provisioningError) {
-        console.error("Login account/title provisioning failed:", {
-          businessOwnerId: businessOwnerId.toString(),
-          error: provisioningError.message,
-          stack: provisioningError.stack,
-        });
-
-        return res.status(500).json({
-          msg: "Account setup failed. Please try logging in again.",
-        });
+        // Reauthentication must remain usable for synchronization and surrender.
+        if (provisioningError.code !== "AUTHORITY_CONFLICT") {
+          console.error("Login account/title provisioning failed:", {
+            businessOwnerId: businessOwnerId.toString(),
+            error: provisioningError.message,
+            stack: provisioningError.stack,
+          });
+          return res.status(500).json({
+            msg: "Account setup failed. Please try logging in again.",
+          });
+        }
       }
 
       // Every user can have separate devices
@@ -289,6 +301,8 @@ const loginUser = async (req, res) => {
         {
           id: user._id,
           role: user.role,
+          onlineInstallation: String(installation._id),
+          onlineAuthenticatedAt: Date.now(),
         },
         process.env.JWT_SECRET,
         {
@@ -406,7 +420,7 @@ const loginUser = async (req, res) => {
 
     const offlineUser = await User.findById(localUser.userId);
 
-    if (!offlineUser) {
+    if (!offlineUser || offlineUser.isDeleted) {
       return res.status(404).json({
         msg: "User account not found",
       });
@@ -440,6 +454,8 @@ const loginUser = async (req, res) => {
       });
     }
 
+    await guardAccount(res, offlineUser);
+    if (await isDeviceBlocked(businessOwnerId)) throw new AccountUnavailable();
     const moduleConfig = normalizeModuleConfig(businessOwner);
     const effectivePermissions =
       accountRole === "staff"
@@ -499,6 +515,7 @@ const loginUser = async (req, res) => {
       mode: "offline",
     });
   } catch (err) {
+    if (err instanceof AccountUnavailable) return res.status(403).json({ msg: err.message });
     console.error("Login Error:", err);
 
     return res.status(500).json({
@@ -525,7 +542,7 @@ const forgotPassword = async (req, res) => {
         $options: "i",
       },
       $or: [{ isDeleted: false }, { isDeleted: { $exists: false } }],
-    }).select("_id email staffStatus accountRole");
+    }).select("_id email staffStatus accountRole businessOwnerId");
 
     if (!user) {
       return res.status(404).json({
@@ -539,6 +556,7 @@ const forgotPassword = async (req, res) => {
       });
     }
 
+    await guardAccount(res, user);
     const otp = crypto.randomInt(100000, 1000000).toString();
 
     await PasswordReset.deleteMany({
@@ -572,6 +590,7 @@ const forgotPassword = async (req, res) => {
       msg: "Verification code sent to your email",
     });
   } catch (err) {
+    if (err instanceof AccountUnavailable) return res.status(403).json({ msg: err.message });
     console.error("Forgot Password Error:", err);
 
     return res.status(500).json({
@@ -719,6 +738,7 @@ const resetPassword = async (req, res) => {
       });
     }
 
+    await guardAccount(res, user);
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
     user.password = hashedPassword;
@@ -745,6 +765,7 @@ const resetPassword = async (req, res) => {
       msg: "Password reset successful",
     });
   } catch (err) {
+    if (err instanceof AccountUnavailable) return res.status(403).json({ msg: err.message });
     console.error("Reset Password Error:", err);
 
     return res.status(500).json({
@@ -802,7 +823,8 @@ const deactivateDevice = async (req, res) => {
 
     const targetUser = await User.findOne({
       _id: userId,
-      $or: [{ accountRole: "owner" }, { accountRole: { $exists: false } }],
+      accountRole: { $in: ["owner", null, ""] },
+      businessOwnerId: null,
     }).select("_id");
 
     if (!targetUser) {
@@ -811,6 +833,7 @@ const deactivateDevice = async (req, res) => {
       });
     }
 
+    await trackRequest(res, [targetUser._id], { allowBlocked: true });
     const result = await Installation.updateMany(
       {
         userId: targetUser._id,
@@ -830,10 +853,10 @@ const deactivateDevice = async (req, res) => {
       });
     }
 
-    return res.json({
-      msg: "User devices deactivated successfully",
-    });
+    await User.updateOne({ _id: targetUser._id }, { $set: { adminBlocked: true } });
+    return res.json({ msg: "User devices deactivated successfully" });
   } catch (err) {
+    if (err instanceof AccountUnavailable) return res.status(409).json({ msg: err.message });
     console.error("Deactivate Device Error:", err);
 
     return res.status(500).json({
@@ -869,6 +892,7 @@ const getAllUsers = async (req, res) => {
                 { accountRole: { $exists: false } },
                 { accountRole: null },
                 { accountRole: "" },
+                { accountRole: "staff", staffStatus: "blocked" },
               ],
             },
           ],
@@ -886,18 +910,13 @@ const getAllUsers = async (req, res) => {
         $addFields: {
           isActive: {
             $cond: [
-              { $eq: [{ $size: "$installations" }, 0] },
-              true,
+              { $or: ["$deletionPending", "$adminBlocked", { $eq: ["$accountRole", "staff"] }] },
+              false,
               {
-                $anyElementTrue: {
-                  $map: {
-                    input: "$installations",
-                    as: "installation",
-                    in: {
-                      $eq: ["$$installation.isActive", true],
-                    },
-                  },
-                },
+                $or: [
+                  { $eq: [{ $size: "$installations" }, 0] },
+                  { $in: [true, "$installations.isActive"] },
+                ],
               },
             ],
           },
@@ -918,7 +937,9 @@ const getAllUsers = async (req, res) => {
           email: 1,
           role: 1,
           accountRole: 1,
+          deletionPending: 1,
           businessName: 1,
+          enabledModules: 1,
           mobile: 1,
           isActive: 1,
           deviceCount: 1,
@@ -962,8 +983,8 @@ const activateDevice = async (req, res) => {
 
     const targetUser = await User.findOne({
       _id: userId,
-      $or: [{ accountRole: "owner" }, { accountRole: { $exists: false } }],
-    }).select("_id");
+      $or: [{ accountRole: { $in: ["owner", null, ""] } }, { accountRole: "staff", staffStatus: "blocked" }],
+    }).select("_id accountRole businessOwnerId");
 
     if (!targetUser) {
       return res.status(404).json({
@@ -971,6 +992,7 @@ const activateDevice = async (req, res) => {
       });
     }
 
+    await trackRequest(res, [targetUser._id, targetUser.businessOwnerId || targetUser._id], { allowBlocked: true });
     const result = await Installation.updateMany(
       {
         userId: targetUser._id,
@@ -982,16 +1004,18 @@ const activateDevice = async (req, res) => {
       },
     );
 
-    if (result.matchedCount === 0) {
+    if (result.matchedCount === 0 && targetUser.accountRole !== "staff") {
       return res.status(404).json({
         msg: "Device not found",
       });
     }
 
-    return res.json({
-      msg: "User devices activated successfully",
-    });
+    const update = { adminBlocked: false };
+    if (targetUser.accountRole === "staff") update.staffStatus = "active";
+    await User.updateOne({ _id: targetUser._id }, { $set: update });
+    return res.json({ msg: "User devices activated successfully" });
   } catch (err) {
+    if (err instanceof AccountUnavailable) return res.status(409).json({ msg: err.message });
     console.error("Activate Device Error:", err);
 
     return res.status(500).json({

@@ -6,10 +6,11 @@ import {
   deleteJournalEntry,
 } from '../services/journalService';
 import { getAccounts } from '../services/accountService';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { t } from '../i18n/i18n';
+import { InvoiceCorrectionNotice, submitEntryCorrection, tradingLocal, useEntryCorrection, useTradingLocal } from '../offline/tradingData';
 
 const getPageModuleScope = (location = {}) => {
   const pathname = location.pathname || '';
@@ -67,6 +68,7 @@ const btnGray = {
 
 const JournalEntriesPage = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const moduleScope = getPageModuleScope(location);
   const [date, setDate] = useState('');
   const [description, setDescription] = useState('');
@@ -83,19 +85,43 @@ const JournalEntriesPage = () => {
   const printRef = useRef();
   const [showModal, setShowModal] = useState(false);
 
+  // Offline (Windows writer): the same page posts through the verified local engine and lists only entries
+  // saved on this computer, clearly labelled as such, so incomplete history is never shown as complete.
+  const local = useTradingLocal() && moduleScope === 'trading';
+  const offlineTicket = useRef(null);
+  // Offline conflict correction opens the saved journal in this page's own entry form.
+  const correction = useEntryCorrection('journal.create');
+  useEffect(() => {
+    if (!correction.draft) return;
+    const { payload, businessDate } = correction.draft;
+    setDate(businessDate);
+    setDescription(payload.notes || '');
+    setLines(payload.lines.map(({ account, type, amount }) => ({ account, type, amount })));
+    setShowModal(true);
+  }, [correction.draft]);
+
   const fetchAccounts = useCallback(async () => {
-    const data = await getAccounts(true, { moduleScope });
+    const data = local
+      ? (await tradingLocal('invoiceOptions')).journalAccounts.map((account) => ({ ...account, _id: account.id }))
+      : await getAccounts(true, { moduleScope });
     setAccounts(data);
-  }, [moduleScope]);
+  }, [moduleScope, local]);
 
   const fetchEntries = useCallback(async () => {
+    if (local) {
+      const rows = (await tradingLocal('invoices', '')).filter(({ type, state }) => type === 'journal.create' && state !== 'rejected');
+      setEntries(rows.map(({ source }) => ({ _id: source.id, number: source.number, date: source.businessDate, description: source.notes,
+        lines: (source.journalLines || []).map(({ account, name, type, amount }) => ({ account: { _id: account, name }, type, amount })) })));
+      return;
+    }
     const data = await getJournalEntries(startDate, endDate, { moduleScope });
     setEntries(data);
-  }, [moduleScope, startDate, endDate]);
+  }, [moduleScope, startDate, endDate, local]);
 
   useEffect(() => {
-    fetchAccounts();
-    fetchEntries();
+    const failed = (err) => setError(err?.message || t('alerts.journalSaveFailed'));
+    Promise.resolve(fetchAccounts()).catch(failed);
+    Promise.resolve(fetchEntries()).catch(failed);
   }, [fetchAccounts, fetchEntries]);
 
   const handleLineChange = (index, field, value) => {
@@ -135,7 +161,21 @@ const JournalEntriesPage = () => {
     const entryData = { date, description, lines, moduleScope };
 
     try {
-      if (editId) {
+      if (local && correction.id) {
+        if (date !== correction.draft?.businessDate || !description.trim()) throw new Error(t('journal.offlineScope'));
+        await submitEntryCorrection(correction, { notes: description.trim(),
+          lines: lines.map(({ account, type, amount }) => ({ account, type, amount })) });
+        navigate('/offline', { replace: true });
+        return;
+      } else if (local) {
+        if (editId) throw new Error(t('journal.offlineScope'));
+        offlineTicket.current ??= await tradingLocal('draft');
+        // An empty date means the offline business date (today); any other date needs an online connection.
+        if ((date && date !== offlineTicket.current.businessDate) || !description.trim()) throw new Error(t('journal.offlineScope'));
+        await tradingLocal('save', 'journal.create', offlineTicket.current, { notes: description.trim(),
+          lines: lines.map(({ account, type, amount }) => ({ account, type, amount })) });
+        offlineTicket.current = null;
+      } else if (editId) {
         await updateJournalEntry(editId, entryData, { moduleScope });
       } else {
         await createJournalEntry(entryData, { moduleScope });
@@ -144,7 +184,8 @@ const JournalEntriesPage = () => {
       resetForm();
       fetchEntries();
     } catch (err) {
-      alert(t('alerts.journalSaveFailed'));
+      if (local) setError(err.message || t('alerts.journalSaveFailed'));
+      else alert(t('alerts.journalSaveFailed'));
     }
   };
 
@@ -404,6 +445,8 @@ const JournalEntriesPage = () => {
         </div>
 
         {error && <p style={{ color: 'red', marginTop: 4 }}>{error}</p>}
+        {local && <p role="status" style={{ marginTop: 6, fontSize: 13, color: '#fde68a' }}>
+          {t('journal.offlineHistory')} {t('journal.offlineScope')}</p>}
       </div>
 
       {/* 🔥 TABLE VIEW */}
@@ -443,6 +486,7 @@ const JournalEntriesPage = () => {
                   <td>{line.account?.name}</td>
                   <td>{line.amount}</td>
                   <td style={{ width: 90, textAlign: 'center' }}>
+                    {local ? entry.number : <>
                     <button
                       onClick={() => handleEdit(entry)}
                       style={{
@@ -463,7 +507,7 @@ const JournalEntriesPage = () => {
                       style={{ marginLeft: 5 }}
                     >
                       {t('delete')}
-                    </button>
+                    </button></>}
                   </td>
                 </tr>
               ))
@@ -584,6 +628,7 @@ const JournalEntriesPage = () => {
                 </div>
 
                 {error && <p style={{ color: 'red' }}>{error}</p>}
+                <InvoiceCorrectionNotice correction={correction} />
               </div>
 
               {/* FOOTER */}

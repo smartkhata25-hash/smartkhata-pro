@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 
 const PurchaseReturnItemSchema = new mongoose.Schema({
+  postedProduct: { name: String, unit: String, description: String },
   productId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Product",
@@ -23,6 +24,8 @@ const PurchaseReturnItemSchema = new mongoose.Schema({
 
 const PurchaseReturnSchema = new mongoose.Schema(
   {
+    originalInvoiceNumber: { type: String, immutable: true },
+    originalSupplierReference: { type: String, immutable: true },
     billNo: {
       type: String,
       required: true,
@@ -66,6 +69,7 @@ const PurchaseReturnSchema = new mongoose.Schema(
       ref: "PurchaseInvoice",
       required: false, // 🔥 Invoice se link karne ke liye
     },
+    accountingRuleVersion: String,
     totalAmount: {
       type: Number,
       required: true,

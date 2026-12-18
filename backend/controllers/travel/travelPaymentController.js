@@ -10,6 +10,7 @@ const ReceivePayment = require("../../models/ReceivePayment");
 const Supplier = require("../../models/Supplier");
 const TravelBooking = require("../../models/TravelBooking");
 const { createPaymentEntry } = require("../../utils/paymentService");
+const { touchCloudAuthority, withLegacyFinancialFence } = require("../../services/financialFence");
 const {
   ADJUSTMENT_TYPES,
   TRAVEL_PAYMENT_REVERSAL_SOURCE_TYPES,
@@ -320,6 +321,7 @@ const generateTravelPaymentNumber = async ({
   date = new Date(),
   counterType,
   prefix,
+  session,
 }) => {
   const year = getBusinessDateKey(date, { fallback: new Date() }).slice(0, 4);
 
@@ -339,6 +341,7 @@ const generateTravelPaymentNumber = async ({
       new: true,
       upsert: true,
       setDefaultsOnInsert: false,
+      session,
     },
   );
 
@@ -864,16 +867,6 @@ exports.createTravelReceivePayment = async (req, res) => {
     if (req.params.id && !existingPayment) {
       throw createHttpError(404, "Travel receive payment not found");
     }
-    const billNo = existingPayment?.billNo || await generateTravelPaymentNumber({
-      userId,
-      date: paymentDate,
-      counterType: "travel_receive_payment",
-      prefix: "TRP",
-    });
-    const description = existingPayment && req.body.description !== undefined
-      ? cleanString(req.body.description)
-      : buildDescription(`Travel Receive Payment ${billNo}`, reference, notes);
-
     const paymentData = {
       customer: customer.customerId,
       partyId: customer.partyId,
@@ -891,9 +884,7 @@ exports.createTravelReceivePayment = async (req, res) => {
       finalAmount: adjustment.actualCashAmount,
       previousBalance: null,
       paymentType,
-      billNo,
       account: paymentAccount._id,
-      description,
       notes,
       reference: reference || existingPayment?.reference || "",
       originModule: TRAVEL_RECEIVE_PAYMENT_ORIGIN,
@@ -905,6 +896,14 @@ exports.createTravelReceivePayment = async (req, res) => {
     let adjustmentJournal = null;
     let accountIds = [];
     const savePayment = async () => {
+      await touchCloudAuthority(userId, session);
+      const billNo = existingPayment?.billNo || await generateTravelPaymentNumber({
+        userId, date: paymentDate, counterType: "travel_receive_payment", prefix: "TRP", session,
+      });
+      const description = existingPayment && req.body.description !== undefined
+        ? cleanString(req.body.description)
+        : buildDescription(`Travel Receive Payment ${billNo}`, reference, notes);
+      const data = { ...paymentData, billNo, description };
       if (existingPayment) {
         payment = await ReceivePayment.findOne(travelReceivePaymentQuery(req)).session(session);
         if (!payment) throw createHttpError(404, "Travel receive payment not found");
@@ -920,9 +919,9 @@ exports.createTravelReceivePayment = async (req, res) => {
           throw createHttpError(409, "Travel receive payment journal was not found for reversal");
         }
         accountIds = reversal.accountIds;
-        payment.set(paymentData);
+        payment.set(data);
       } else {
-        [payment] = await ReceivePayment.create([paymentData], { session });
+        [payment] = await ReceivePayment.create([data], { session });
       }
 
       journal = await createPaymentEntry({
@@ -968,7 +967,7 @@ exports.createTravelReceivePayment = async (req, res) => {
     };
 
     session = await mongoose.startSession();
-    await session.withTransaction(savePayment);
+    await session.withTransaction(savePayment, { writeConcern: { w: "majority" } });
     await recalculateTravelSoftDeleteAccounts([
       ...accountIds,
       paymentAccount._id,
@@ -990,9 +989,9 @@ exports.createTravelReceivePayment = async (req, res) => {
         module: "travel.payments",
         entityType: "ReceivePayment",
         entityId: payment._id,
-        title: `Travel Receive Payment ${billNo}`,
-        billNo,
-        description,
+        title: `Travel Receive Payment ${payment.billNo}`,
+        billNo: payment.billNo,
+        description: payment.description,
         before: existingPayment?.toObject(),
         after: payment,
         createdBy: actorId,
@@ -1064,22 +1063,11 @@ exports.createTravelVendorPayment = async (req, res) => {
     if (req.params.id && !existingPayment) {
       throw createHttpError(404, "Travel vendor payment not found");
     }
-    const billNo = existingPayment?.billNo || await generateTravelPaymentNumber({
-      userId,
-      date: paymentDate,
-      counterType: "travel_vendor_payment",
-      prefix: "TVP",
-    });
-    const description = existingPayment && req.body.description !== undefined
-      ? cleanString(req.body.description)
-      : buildDescription(`Travel Vendor Payment ${billNo}`, reference, notes);
-
     const paymentData = {
       supplier: vendor.supplierId,
       partyId: vendor.partyId,
       date: formatDateInput(paymentDate, req.body.date),
       time,
-      billNo,
       amount,
       adjustmentType: adjustment.adjustmentType,
       adjustmentAmount: adjustment.adjustmentAmount,
@@ -1092,7 +1080,6 @@ exports.createTravelVendorPayment = async (req, res) => {
       finalAmount: adjustment.actualCashAmount,
       paymentType,
       account: paymentAccount._id,
-      description,
       notes,
       reference: reference || existingPayment?.reference || "",
       originModule: TRAVEL_VENDOR_PAYMENT_ORIGIN,
@@ -1105,6 +1092,14 @@ exports.createTravelVendorPayment = async (req, res) => {
     let accountIds = [];
     session = await mongoose.startSession();
     await session.withTransaction(async () => {
+      await touchCloudAuthority(userId, session);
+      const billNo = existingPayment?.billNo || await generateTravelPaymentNumber({
+        userId, date: paymentDate, counterType: "travel_vendor_payment", prefix: "TVP", session,
+      });
+      const description = existingPayment && req.body.description !== undefined
+        ? cleanString(req.body.description)
+        : buildDescription(`Travel Vendor Payment ${billNo}`, reference, notes);
+      const data = { ...paymentData, billNo, description };
       if (existingPayment) {
         bill = await PayBill.findOne(travelVendorPaymentQuery(req)).session(session);
         if (!bill) throw createHttpError(404, "Travel vendor payment not found");
@@ -1120,9 +1115,9 @@ exports.createTravelVendorPayment = async (req, res) => {
           throw createHttpError(409, "Travel vendor payment journal was not found for reversal");
         }
         accountIds = reversal.accountIds;
-        bill.set(paymentData);
+        bill.set(data);
       } else {
-        [bill] = await PayBill.create([paymentData], { session });
+        [bill] = await PayBill.create([data], { session });
       }
 
       journal = await createPaymentEntry({
@@ -1165,7 +1160,7 @@ exports.createTravelVendorPayment = async (req, res) => {
 
       bill.journalEntryId = journal._id;
       await bill.save({ session });
-    });
+    }, { writeConcern: { w: "majority" } });
 
     await recalculateTravelSoftDeleteAccounts([
       ...accountIds,
@@ -1190,9 +1185,9 @@ exports.createTravelVendorPayment = async (req, res) => {
         module: "travel.vendorPayments",
         entityType: "PayBill",
         entityId: bill._id,
-        title: `Travel Vendor Payment ${billNo}`,
-        billNo,
-        description,
+        title: `Travel Vendor Payment ${bill.billNo}`,
+        billNo: bill.billNo,
+        description: bill.description,
         before: existingPayment?.toObject(),
         after: bill,
         createdBy: actorId,
@@ -1358,3 +1353,9 @@ exports.reverseTravelVendorPayment = (req, res) =>
     notFoundMessage: "Travel vendor payment not found",
     failureMessage: "Travel vendor payment delete failed",
   });
+
+for (const operation of [
+  "createTravelReceivePayment", "createTravelVendorPayment", "reverseTravelReceivePayment", "reverseTravelVendorPayment",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

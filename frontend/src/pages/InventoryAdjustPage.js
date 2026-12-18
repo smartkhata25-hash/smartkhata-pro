@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { InvoiceCorrectionNotice, localInvoiceOptions, submitEntryCorrection, tradingLocal, useEntryCorrection,
+  useTradingLocal } from '../offline/tradingData';
 import { useNavigate } from 'react-router-dom';
 import { fetchProducts, adjustInventory, adjustInventoryBulk } from '../services/inventoryService';
 import { t } from '../i18n/i18n';
@@ -6,6 +8,8 @@ import { hasPermission } from '../utils/permissionHelper';
 
 const InventoryAdjustPage = () => {
   const navigate = useNavigate();
+  const local = useTradingLocal();
+  const ticket = useRef(null);
   const canAdjustInventory = hasPermission('inventory.adjust');
 
   const [mode, setMode] = useState('SINGLE'); // SINGLE | BULK
@@ -42,26 +46,41 @@ const InventoryAdjustPage = () => {
   const [bulkSuggestions, setBulkSuggestions] = useState({});
   const [bulkSelectedIndex, setBulkSelectedIndex] = useState({});
 
+  // Offline conflict correction opens the saved count in this same single-product form, against the verified stock.
+  const correction = useEntryCorrection('stock.adjust');
+  useEffect(() => {
+    if (!correction.draft) return;
+    const { payload, options } = correction.draft;
+    const product = options.products.find(({ _id }) => _id === payload.productId);
+    setMode('SINGLE');
+    setSingleSearch(product?.name || '');
+    setSingle({ productId: payload.productId, currentQty: product?.stock ?? 0, newQty: String(payload.newQuantity),
+      diff: payload.newQuantity - (product?.stock ?? 0), note: payload.notes || '' });
+  }, [correction.draft]);
+
   // ===============================
   // 🔁 LOAD PRODUCTS
   // ===============================
+  const loadProducts = useCallback(async () => {
+    try {
+      if (local) {
+        const { products: rows } = await localInvoiceOptions();
+        setProducts(rows.filter(({ unitCost, hasValuedStock }) => unitCost === 0 && hasValuedStock === false));
+      } else setProducts(await fetchProducts());
+    } catch {
+      setProducts([]);
+      alert(t('alerts.productsLoadFailed'));
+    }
+  }, [local]);
+
   useEffect(() => {
     if (!canAdjustInventory) {
       navigate('/dashboard');
       return;
     }
-
-    loadProducts();
-  }, [canAdjustInventory, navigate]);
-
-  const loadProducts = async () => {
-    try {
-      const data = await fetchProducts();
-      setProducts(data);
-    } catch {
-      alert(t('alerts.productsLoadFailed'));
-    }
-  };
+    if (local) setMode('SINGLE');
+    void loadProducts();
+  }, [canAdjustInventory, navigate, loadProducts, local]);
 
   // ===============================
   // 🔹 SINGLE HANDLERS
@@ -112,7 +131,18 @@ const InventoryAdjustPage = () => {
     try {
       setLoading(true);
 
-      await adjustInventory({
+      if (local && correction.id) {
+        await submitEntryCorrection(correction, { productId: single.productId, newQuantity: Number(single.newQty), notes: single.note });
+        navigate('/offline', { replace: true });
+        return;
+      } else if (local) {
+        ticket.current ??= await tradingLocal('draft');
+        await tradingLocal('save', 'stock.adjust', ticket.current, {
+          productId: single.productId, newQuantity: Number(single.newQty), notes: single.note,
+        });
+        ticket.current = null;
+        await loadProducts();
+      } else await adjustInventory({
         productId: single.productId,
         newQty: Number(single.newQty),
         note: single.note,
@@ -130,7 +160,7 @@ const InventoryAdjustPage = () => {
       setSingleSearch('');
       setSingleSuggestions([]);
     } catch (err) {
-      alert(err.response?.data?.message || t('alerts.adjustFailed'));
+      alert(err.response?.data?.message || (local ? err.message : t('alerts.adjustFailed')));
     } finally {
       setLoading(false);
     }
@@ -178,6 +208,7 @@ const InventoryAdjustPage = () => {
   };
 
   const handleBulkSave = async () => {
+    if (local) return;
     if (!canAdjustInventory) {
       alert('You do not have permission to adjust inventory');
       return;
@@ -234,6 +265,7 @@ const InventoryAdjustPage = () => {
         minHeight: '100vh',
       }}
     >
+      <InvoiceCorrectionNotice correction={correction} />
       <div
         style={{
           display: 'flex',

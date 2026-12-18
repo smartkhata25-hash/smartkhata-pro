@@ -453,3 +453,8 @@ exports.restoreCategory = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createCategory", "updateCategory", "deleteCategory", "restoreCategory"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

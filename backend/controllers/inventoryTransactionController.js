@@ -2,6 +2,27 @@ const InventoryTransaction = require("../models/InventoryTransaction");
 const Product = require("../models/Product");
 const mongoose = require("mongoose");
 const { getProductStock } = require("../utils/stockHelper");
+const asyncHandler = require("express-async-handler");
+
+exports.deleteTransaction = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { id } = req.params;
+  if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ message: "Invalid transaction ID" });
+
+  const transaction = await InventoryTransaction.findOne({ _id: id, userId })
+    .select("productId invoiceId invoiceModel offlineNumber").lean();
+  if (!transaction || !await Product.exists({ _id: transaction.productId, userId })) {
+    return res.status(404).json({ message: "Inventory transaction not found" });
+  }
+  if (transaction.invoiceId || transaction.invoiceModel || transaction.offlineNumber) {
+    return res.status(409).json({ message: "Remove this movement through its source document." });
+  }
+  const result = await InventoryTransaction.deleteOne({
+    _id: id, userId, productId: transaction.productId, invoiceId: null, invoiceModel: null, offlineNumber: null,
+  });
+  if (!result.deletedCount) return res.status(404).json({ message: "Inventory transaction not found" });
+  return res.json({ message: "Transaction deleted successfully" });
+});
 
 // 🔢 Generate Adjust Number
 const generateNextAdjustNo = async () => {
@@ -33,8 +54,11 @@ exports.createTransaction = async (req, res) => {
       invoiceModel = null,
     } = req.body;
 
-    if (!productId || !type || !quantity) {
+    if (!mongoose.isObjectIdOrHexString(productId) || !type || !quantity) {
       return res.status(400).json({ message: "All fields are required" });
+    }
+    if (invoiceId || invoiceModel) {
+      return res.status(400).json({ message: "Invoice stock movements must be created through their source document." });
     }
 
     const qty = parseInt(quantity);
@@ -54,7 +78,7 @@ exports.createTransaction = async (req, res) => {
       note,
       invoiceId,
       invoiceModel,
-      userId: req.user._id,
+      userId: req.user.id,
     });
 
     await transaction.save();
@@ -92,7 +116,7 @@ exports.adjustInventory = async (req, res) => {
     const userId = req.user.id;
 
     const newQuantity = Number(newQty);
-    if (isNaN(newQuantity) || newQuantity < 0) {
+    if (!mongoose.isObjectIdOrHexString(productId) || !Number.isFinite(newQuantity) || newQuantity < 0) {
       return res.status(400).json({ message: "Invalid quantity" });
     }
 
@@ -152,10 +176,10 @@ exports.adjustInventoryBulk = async (req, res) => {
     for (const row of rows) {
       const { productId, newQty, note = "" } = row;
 
-      if (!productId || newQty === "" || newQty === null) continue;
+      if (!mongoose.isObjectIdOrHexString(productId) || newQty === "" || newQty === null) continue;
 
       const newQuantity = Number(newQty);
-      if (isNaN(newQuantity) || newQuantity < 0) continue;
+      if (!Number.isFinite(newQuantity) || newQuantity < 0) continue;
 
       const product = await Product.findOne({
         _id: productId,
@@ -222,7 +246,7 @@ exports.getAdjustList = async (req, res) => {
     const formatted = adjustments.map((a) => ({
       _id: a._id,
       date: a.date,
-      adjustNo: a.adjustNo || "-",
+      adjustNo: a.offlineNumber || a.adjustNo || "-",
       productName: a.productId?.name || "-",
       productId: a.productId?._id || "",
       unit: a.productId?.unit || "",
@@ -295,3 +319,8 @@ exports.getInventoryVersion = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createTransaction", "deleteTransaction", "adjustInventory", "adjustInventoryBulk"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

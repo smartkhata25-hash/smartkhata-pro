@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const customerSchema = new mongoose.Schema(
   {
+    tradingPostingVersion: { type: Number },
     name: {
       type: String,
       required: true,

@@ -3,6 +3,8 @@ const PayBill = require("../models/PayBill");
 const Supplier = require("../models/Supplier");
 const Party = require("../models/Party");
 const JournalEntry = require("../models/JournalEntry");
+const { postOnlinePayment, ownedPaymentAccounts } = require("../services/onlinePaymentPosting");
+const { authorityError, rejectUnfencedWhenReserved } = require("../services/financialFence");
 const { recalculateAccountBalance } = require("../utils/accountHelper");
 const { roundMoney } = require("../utils/money");
 const { createPaymentEntry } = require("../utils/paymentService");
@@ -51,8 +53,7 @@ function formatPayBillAttachments(bill) {
   return [];
 }
 
-async function uploadPayBillFiles(files, userId) {
-  const attachments = [];
+async function uploadPayBillFiles(files, userId, attachments = []) {
 
   if (!files || files.length === 0) return attachments;
 
@@ -90,6 +91,8 @@ async function deletePayBillAttachment(att) {
 
 exports.createPayBill = async (req, res) => {
   try {
+    const userId = req.user?.id || req.userId;
+    if (userId) await rejectUnfencedWhenReserved(userId);
     const {
       supplier,
       partyId,
@@ -157,142 +160,48 @@ exports.createPayBill = async (req, res) => {
       label: "pay bill date",
     });
 
-    const userId = req.user?.id || req.userId;
-
     if (!userId) {
       return res.status(400).json({
         error: "User ID is required.",
       });
     }
 
-    let supplierData = null;
-    let partyData = null;
-    let counterPartyAccountId = null;
+    const { record, partyName, replayed } = await postOnlinePayment(req, {
+      userId, kind: "payment", model: PayBill, date: journalDate,
+      upload: (attachments) => uploadPayBillFiles(req.files, userId, attachments), remove: deletePayBillAttachment,
+    }, async ({ session, identity, attachments, billNo }) => {
+      const selected = await (partyId ? Party.findOne({ _id: partyId, userId, isDeleted: false, isActive: true }) :
+        Supplier.findOne({ _id: supplier, userId, isDeleted: false })).session(session);
+      if (!selected?.account) throw authorityError("PAYMENT_PARTY_MISSING", "Supplier or linked party account not found.", 404);
+      const counterPartyAccountId = selected.account;
+      await ownedPaymentAccounts(userId, [counterPartyAccountId, ...payments.map((payment) => payment.account)], session);
+      const supplierId = partyId ? null : selected._id;
+      const linkedPartyId = partyId ? selected._id : null;
+      const [record] = await PayBill.create([{ ...identity, supplier: supplierId, partyId: linkedPartyId, date: businessDate,
+        time: businessTime, billNo, amount: totalAmount, discountAmount: parsedDiscount, finalAmount, paymentType: normalizedPaymentType,
+        description, attachments, attachment: attachments[0]?.key || "", userId }], { session });
+      const journals = [];
+      for (const payment of payments) journals.push(await createPaymentEntry({ userId, referenceId: record._id, sourceType: "pay_bill",
+        billNo, accountId: payment.account, counterPartyAccountId, amount: Number(payment.amount),
+        paymentType: payment.paymentType?.toLowerCase() || "cash", description: description || "Pay Bill", supplierId,
+        partyId: linkedPartyId, entryDate: journalDate, entryTime: businessTime, session }));
 
-    if (partyId) {
-      partyData = await Party.findOne({
-        _id: partyId,
-        userId,
-        isDeleted: false,
-        isActive: true,
-      }).populate("account");
-
-      if (!partyData || !partyData.account) {
-        return res.status(404).json({
-          error: "Party account not found",
-        });
+      if (parsedDiscount > 0) {
+        let discountAccount = await Account.findOne({ userId, code: "PURCHASE_DISCOUNT" }).session(session);
+        if (!discountAccount) [discountAccount] = await Account.create([{ userId, name: "purchase discount", type: "Income",
+          normalBalance: "credit", code: "PURCHASE_DISCOUNT", category: "discount", isSystem: true }], { session });
+        const [journal] = await JournalEntry.create([{ createdBy: userId, referenceId: record._id, sourceType: "pay_bill", date: journalDate,
+          time: businessTime, billNo, description: "Pay Bill Discount", supplierId, partyId: linkedPartyId,
+          lines: [{ account: counterPartyAccountId, type: "debit", amount: parsedDiscount },
+            { account: discountAccount._id, type: "credit", amount: parsedDiscount }] }], { session });
+        journals.push(journal);
       }
-
-      counterPartyAccountId = partyData.account._id;
-    } else {
-      supplierData = await Supplier.findOne({
-        _id: supplier,
-        userId,
-        isDeleted: false,
-      }).populate("account");
-
-      if (!supplierData || !supplierData.account) {
-        return res.status(404).json({
-          error: "Supplier or linked account not found",
-        });
-      }
-
-      counterPartyAccountId = supplierData.account._id;
-    }
-
-    const attachments = await uploadPayBillFiles(req.files, userId);
-
-    const attachmentPath = attachments[0]?.key || "";
-
-    const count = await PayBill.countDocuments({
-      userId,
+      return { record, journals, partyName: selected.name };
     });
+    const newBill = record.toObject();
+    delete newBill.createRequestHash;
 
-    const billNo = `PB-${1001 + count}`;
-
-    const newBill = await PayBill.create({
-      supplier: supplierData?._id || null,
-      partyId: partyData?._id || null,
-      date: businessDate,
-      time: businessTime,
-      billNo,
-      amount: totalAmount,
-      discountAmount: parsedDiscount,
-      finalAmount,
-      paymentType: normalizedPaymentType,
-      description,
-      attachments,
-      attachment: attachmentPath,
-      userId,
-    });
-
-    for (const payment of payments) {
-      await createPaymentEntry({
-        userId,
-        referenceId: newBill._id,
-        sourceType: "pay_bill",
-        billNo,
-        accountId: payment.account,
-        counterPartyAccountId,
-        amount: Number(payment.amount),
-        paymentType: payment.paymentType?.toLowerCase() || "cash",
-        description: description || "Pay Bill",
-        supplierId: supplierData?._id || null,
-        partyId: partyData?._id || null,
-        entryDate: journalDate,
-        entryTime: businessTime,
-      });
-    }
-
-    if (parsedDiscount > 0) {
-      let purchaseDiscountAccount = await Account.findOne({
-        userId,
-        code: "PURCHASE_DISCOUNT",
-      });
-
-      if (!purchaseDiscountAccount) {
-        purchaseDiscountAccount = await Account.create({
-          userId,
-          name: "purchase discount",
-          type: "Income",
-          normalBalance: "credit",
-          code: "PURCHASE_DISCOUNT",
-          category: "discount",
-          isSystem: true,
-        });
-      }
-
-      await JournalEntry.create({
-        createdBy: userId,
-        referenceId: newBill._id,
-        sourceType: "pay_bill",
-        date: journalDate,
-        time: businessTime,
-        billNo,
-        description: "Pay Bill Discount",
-        supplierId: supplierData?._id || null,
-        partyId: partyData?._id || null,
-        lines: [
-          {
-            account: counterPartyAccountId,
-            type: "debit",
-            amount: parsedDiscount,
-          },
-          {
-            account: purchaseDiscountAccount._id,
-            type: "credit",
-            amount: parsedDiscount,
-          },
-        ],
-      });
-
-      await Promise.allSettled([
-        recalculateAccountBalance(counterPartyAccountId),
-        recalculateAccountBalance(purchaseDiscountAccount._id),
-      ]);
-    }
-
-    await logActivity({
+    if (!replayed) await logActivity({
       req,
       action: "create",
       module: "pay_bills",
@@ -300,13 +209,13 @@ exports.createPayBill = async (req, res) => {
       entityId: newBill._id,
       title: `Pay Bill ${newBill.billNo}`,
       description: `${
-        supplierData?.name || partyData?.name || "Supplier"
+        partyName || "Supplier"
       } کو Payment کی گئی`,
       billNo: newBill.billNo,
       after: {
         supplier: newBill.supplier,
         partyId: newBill.partyId,
-        supplierName: supplierData?.name || partyData?.name || "",
+        supplierName: partyName || "",
         date: newBill.date,
         time: newBill.time,
         amount: newBill.amount,
@@ -318,15 +227,14 @@ exports.createPayBill = async (req, res) => {
       },
     });
 
-    return res.status(201).json({
+    return res.status(replayed ? 200 : 201).json({
       message: "Bill created successfully",
       data: newBill,
     });
   } catch (err) {
-    console.error("❌ Pay Bill Save Error:", err);
-
-    return res.status(500).json({
-      error: "Internal server error",
+    if (!err.statusCode) console.error("Pay Bill save failed", err.code || err.name);
+    return res.status(err.statusCode || 500).json({
+      code: err.code, error: err.statusCode ? err.message : "Internal server error",
     });
   }
 };
@@ -1076,3 +984,8 @@ exports.deletePayBill = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["updatePayBill", "deletePayBill"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

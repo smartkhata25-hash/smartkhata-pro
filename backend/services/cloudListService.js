@@ -68,9 +68,11 @@ async function listAllObjects(prefix) {
       objects.push(...response.Contents);
     }
 
-    continuationToken = response.IsTruncated
-      ? response.NextContinuationToken
-      : undefined;
+    const nextToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+    if (response.IsTruncated && (!nextToken || nextToken === continuationToken)) {
+      throw Object.assign(new Error("Cloud listing could not be completed"), { code: "CloudListingIncomplete" });
+    }
+    continuationToken = nextToken;
   } while (continuationToken);
 
   return objects;
@@ -413,7 +415,34 @@ async function downloadBackupFromCloud(userId, fileName) {
   }
 }
 
+async function listTenantObjects(userId) {
+  const prefix = tenantPrefix(userId);
+  if (!process.env.R2_BUCKET || !process.env.R2_ENDPOINT) {
+    throw Object.assign(new Error("Cloud storage configuration is missing"), { code: "CloudConfigurationMissing" });
+  }
+  const objects = await listAllObjects(prefix);
+  return objects.filter((object) => object.Key?.startsWith(prefix)).map((object) => ({
+    key: object.Key,
+    size: Number(object.Size || 0),
+    backup: Boolean(
+      normalizeBackupObject(object, userId, "new") || normalizeBackupObject(object, userId, "legacy")
+    ),
+  }));
+}
+
+function tenantPrefix(userId) {
+  if (!/^[a-f0-9]{24}$/.test(String(userId))) throw new Error("Invalid tenant storage ID");
+  return getLegacyUserPrefix(userId);
+}
+
+async function deleteTenantObject(userId, key) {
+  if (!key.startsWith(tenantPrefix(userId))) throw new Error("Object is outside the tenant namespace");
+  await s3.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
+}
+
 module.exports = {
+  listTenantObjects,
+  deleteTenantObject,
   getCloudBackupList,
   downloadBackupFromCloud,
   deleteOldCloudBackups,

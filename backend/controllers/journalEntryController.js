@@ -424,6 +424,8 @@ exports.updateEntry = async (req, res) => {
       });
     }
 
+    if (entry.offlinePostingRule) return res.status(409).json({ message: "Use a supported correction for this offline journal." });
+
     // 🔒 PERIOD LOCK CHECK (UPDATE)
     const resolvedTime = time !== undefined ? time || "" : entry.time || "";
     const entryDate = parseBusinessDateTime(
@@ -547,6 +549,8 @@ exports.deleteEntry = async (req, res) => {
         message: "Journal entry not found or already deleted.",
       });
     }
+
+    if (entry.offlinePostingRule) return res.status(409).json({ message: "Use a supported reversal for this offline journal." });
 
     // 🔒 PERIOD LOCK CHECK (DELETE / REVERSE)
     if (await isPeriodLocked(userId, entry.date)) {
@@ -942,3 +946,8 @@ exports.getMonthlyCashFlow = async (req, res) => {
 exports._test = Object.freeze({
   getJournalScopeFilter,
 });
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of ["createEntry", "updateEntry", "deleteEntry"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

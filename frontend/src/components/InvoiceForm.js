@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { t } from '../i18n/i18n';
+import { getCurrentLanguage, t } from '../i18n/i18n';
+import { localInvoiceOptions, renderSavedLocalInvoice, saveLocalInvoice, useTradingLocal, useInvoiceCorrection, submitInvoiceCorrection, InvoiceCorrectionNotice, useLocalInvoicePreview } from '../offline/tradingData';
 import { getPrintSettings, updatePrintSettings } from '../services/printSettingService';
 import { resetPrintSettings } from '../services/printSettingService';
 import {
@@ -58,6 +59,13 @@ const InvoiceForm = ({
   salesHistory = [],
   loadingHistory = false,
 }) => {
+  const local = useTradingLocal();
+  const correction = useInvoiceCorrection(false);
+  const correctionDraft = correction.draft;
+  const offlineTicket = useRef(null);
+  const savedLocalId = useRef(null);
+  const localPreview = useLocalInvoicePreview();
+  const onlineUncertain = useRef(false);
   const printRef = useRef();
   const customerInputRef = useRef(null);
   const fileInputRef = useRef();
@@ -66,13 +74,13 @@ const InvoiceForm = ({
   const location = useLocation();
   const canViewSales = hasPermission('sales.view');
   const canCreateSales = hasPermission('sales.create');
-  const canEditSales = hasPermission('sales.edit');
+  const canEditSales = !local && hasPermission('sales.edit');
   const canPrintSales = hasPermission('sales.print');
-  const canDeleteSales = hasPermission('sales.delete');
+  const canDeleteSales = !local && hasPermission('sales.delete');
   const canReceiveSalesPayment = hasPermission('sales.receive_payment');
-  const canCreateCustomer = hasPermission('customers.create');
+  const canCreateCustomer = !local && hasPermission('customers.create');
   const canViewCost = hasPermission('products.view_cost');
-  const canManagePrintSettings = hasPermission('settings.print');
+  const canManagePrintSettings = !local && hasPermission('settings.print');
 
   const [editingInvoiceFromAPI, setEditingInvoiceFromAPI] = useState(null);
 
@@ -181,6 +189,7 @@ const InvoiceForm = ({
   };
 
   const handleDeleteInvoice = async () => {
+    if (local) return;
     if (!editingInvoiceFromAPI?._id || deleteLoading || deleteInFlightRef.current) return;
 
     const confirmed = window.confirm(`Are you sure you want to delete invoice #${billNo}?`);
@@ -446,10 +455,10 @@ const InvoiceForm = ({
     if (paidAmount > 0 && paymentType === 'cash' && accounts.length > 0) {
       const handCash = accounts.find((a) => a.category === 'cash');
       if (handCash) {
-        setSelectedAccountId(handCash._id);
+        if (!local || !selectedAccountId) setSelectedAccountId(handCash._id);
       }
     }
-  }, [paidAmount, paymentType, accounts]);
+  }, [paidAmount, paymentType, accounts, local, selectedAccountId]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -468,6 +477,7 @@ const InvoiceForm = ({
           setInvoiceTime(getBusinessTimeInputValue());
         }
 
+        if (local) return;
         try {
           const lastBillNo = await getLastInvoiceNo(token);
 
@@ -521,7 +531,7 @@ const InvoiceForm = ({
     return () => {
       cancelled = true;
     };
-  }, [location.search, location.state, token, canEditSales, navigate]);
+  }, [location.search, location.state, token, canEditSales, navigate, local]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -705,7 +715,7 @@ const InvoiceForm = ({
       setAccounts(Array.isArray(data.paymentAccounts) ? data.paymentAccounts : []);
     };
 
-    const cachedOptions = getCachedInvoiceFormOptions();
+    const cachedOptions = local ? null : getCachedInvoiceFormOptions();
 
     if (cachedOptions) {
       applyOptions(cachedOptions);
@@ -713,7 +723,7 @@ const InvoiceForm = ({
 
     const loadFormOptions = async () => {
       try {
-        const data = await fetchInvoiceFormOptions();
+        const data = await (local ? localInvoiceOptions() : fetchInvoiceFormOptions());
 
         applyOptions(data);
       } catch (error) {
@@ -726,7 +736,7 @@ const InvoiceForm = ({
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, local]);
   useEffect(() => {
     if (!customerName || customers.length === 0) return;
 
@@ -774,6 +784,11 @@ const InvoiceForm = ({
       try {
         let balance = 0;
 
+        if (local) {
+          const current = (selectedCustomerType === 'party' ? parties : customers).find(({ _id }) => _id === selectedCustomerId);
+          if (!cancelled) setCustomerBalance(current?.balance ?? null);
+          return;
+        }
         if (selectedCustomerType === 'party') {
           const res = await getPartyBalance(selectedCustomerId);
 
@@ -818,7 +833,7 @@ const InvoiceForm = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedCustomerId, selectedCustomerType, customers]);
+  }, [selectedCustomerId, selectedCustomerType, customers, parties, local]);
   const handleCustomerInput = (e) => {
     const value = e.target.value;
     setCustomerName(value);
@@ -889,6 +904,7 @@ const InvoiceForm = ({
   };
 
   const quickAddCustomer = async (name) => {
+    if (local) return;
     if (!canCreateCustomer) {
       alert('You do not have permission to create customers');
       return;
@@ -1288,6 +1304,7 @@ const InvoiceForm = ({
   };
 
   const handleDeleteQuotation = async (quotation) => {
+    if (local) return;
     const confirmed = window.confirm(
       t('quotation.deleteConfirm').replace('{number}', quotation.quotationNo || '')
     );
@@ -1396,6 +1413,35 @@ const InvoiceForm = ({
       customerInputRef.current?.focus();
     }, 0);
   };
+
+  useEffect(() => {
+    if (!correctionDraft) return;
+    const { payload, businessDate, options } = correctionDraft;
+    const records = options.customers;
+    // The saved counterparty may be a customer or a Trading Party; keep its original type.
+    const party = (options.parties || []).find(({ _id }) => _id === payload.partyId);
+    const selected = party || records.find(({ _id }) => _id === payload.partyId);
+    setCustomers(records);
+    setParties(options.parties || []);
+    setAccounts(options.paymentAccounts);
+    setProducts(options.products);
+    setSelectedCustomerType(party ? 'party' : 'customer');
+    setSelectedCustomerId(payload.partyId);
+    setCustomerName(selected?.name || '');
+    setCustomerPhone(selected?.phone || '');
+    setInvoiceDate(businessDate);
+
+    setDiscountAmount(payload.discountAmount || 0);
+    setDiscountPercent(payload.discountPercent || 0);
+    setPaidAmount(payload.paidAmount || 0);
+    setPaymentType(payload.paymentType || 'credit');
+    setSelectedAccountId(payload.paymentAccountId || '');
+    setItems(payload.items.map((line, index) => {
+      const product = options.products.find(({ _id }) => _id === line.productId);
+      return { ...line, itemNo: index + 1, name: product?.name || '', search: product?.name || '',
+        uom: product?.unit || '', rate: line.price, cost: product?.unitCost ?? 0, amount: line.price * line.quantity };
+    }));
+  }, [correctionDraft]);
 
   const handleSubmit = async (e, mode = 'close', skipOverpayCheck = false) => {
     e.preventDefault();
@@ -1530,19 +1576,46 @@ const InvoiceForm = ({
     }
 
     try {
-      if (editingInvoiceFromAPI) {
+      if (local) {
+        if (editingInvoiceFromAPI || onlineUncertain.current) {
+          throw new Error('Verify the online invoice first. Offline editing and resubmission are unavailable.');
+        }
+        if (correction.id) {
+          await submitInvoiceCorrection(correction, formData, false);
+          clear();
+          navigate('/offline', { replace: true });
+          return false;
+        }
+        const issued = await saveLocalInvoice(offlineTicket, formData, false);
+        savedLocalId.current = issued.source.id;
+        setBillNo(issued.source.number);
+        const options = await localInvoiceOptions().catch(() => null);
+        if (options) {
+          setProducts(options.products);
+          setCustomers(options.customers);
+          setParties(options.parties);
+        }
+        if (mode === 'print' || mode === 'preview') {
+          clear();
+          if (mode === 'preview') await localPreview.open(savedLocalId.current);
+          else await renderSavedLocalInvoice(savedLocalId.current, getCurrentLanguage(), true);
+          return false;
+        }
+      } else if (editingInvoiceFromAPI) {
         await updateInvoice(editingInvoiceFromAPI._id, formData, token);
 
         sessionStorage.removeItem(`sale_edit_preview_draft_${editingInvoiceFromAPI._id}`);
       } else {
+        onlineUncertain.current = true;
         const response = await createInvoice(formData, token);
+        onlineUncertain.current = false;
 
         if (response?.invoice?.billNo) {
           setBillNo(response.invoice.billNo);
         }
       }
 
-      if (!isOpeningInvoice) {
+      if (!local && !isOpeningInvoice) {
         invalidateInvoiceFormOptionsSections(['products']);
 
         try {
@@ -1556,7 +1629,7 @@ const InvoiceForm = ({
         }
       }
 
-      if (onSuccess) {
+      if (!local && onSuccess) {
         await onSuccess();
       }
 
@@ -1677,6 +1750,8 @@ const InvoiceForm = ({
         onSubmit={(e) => handleSubmit(e)}
         className="max-w-6xl mx-auto p-2 md:p-3 bg-white rounded shadow space-y-2 text-xs md:text-sm"
       >
+        <InvoiceCorrectionNotice correction={correction} />
+        {localPreview.modal}
         <div ref={printRef} id="print-section">
           {/* 🧾 Header */}
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-3">
@@ -2455,6 +2530,10 @@ const InvoiceForm = ({
             onClose={() => setShowSearchModal(false)}
             onSelect={(invoice) => {
               setShowSearchModal(false);
+              if (local) {
+                void localPreview.open(invoice._id).catch((error) => alert(error.message));
+                return;
+              }
 
               // 🔁 Sale Invoice edit mode
 
@@ -3023,6 +3102,7 @@ const InvoiceForm = ({
         <CustomerForm
           initialData={{ name: customerFormName }}
           onSubmit={async (data) => {
+            if (local) return;
             const res = await fetch(`${API}/api/customers`, {
               method: 'POST',
               headers: {

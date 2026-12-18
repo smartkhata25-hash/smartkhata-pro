@@ -13,9 +13,11 @@ const getConfig = (isFormData = true) => ({
 });
 
 // ✅ Create New Pay Bill
-export async function createPayBill(formData) {
+export async function createPayBill(formData, requestKey) {
   try {
-    const res = await axios.post(API_URL, formData, getConfig(true));
+    const config = getConfig(true);
+    if (requestKey) config.headers['Idempotency-Key'] = requestKey;
+    const res = await axios.post(API_URL, formData, config);
     return res.data;
   } catch (err) {
     handleError(err);

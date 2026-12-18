@@ -722,3 +722,10 @@ exports.reverseLiabilityPayment = async (req, res) => {
     });
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "createLiabilityPayment", "reverseLiabilityPayment",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

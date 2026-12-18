@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import InvoiceForm from '../components/InvoiceForm';
+import { useTradingLocal } from '../offline/tradingData';
 import { t } from '../i18n/i18n';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 export default function SalesPage() {
   const token = localStorage.getItem('token');
+  const local = useTradingLocal();
   const [searchParams] = useSearchParams();
   const invoiceId = searchParams.get('invoiceId');
 
@@ -26,7 +28,7 @@ export default function SalesPage() {
     async (customerId, productId) => {
       const requestId = ++historyRequestRef.current;
 
-      if (!customerId || !productId) {
+      if (local || !customerId || !productId) {
         setSalesHistory([]);
         setLoadingHistory(false);
         return;
@@ -68,7 +70,7 @@ export default function SalesPage() {
         }
       }
     },
-    [token]
+    [token, local]
   );
 
   const refreshHistory = async () => {

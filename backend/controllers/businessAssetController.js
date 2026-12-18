@@ -15,6 +15,7 @@ const validateCategory = (categoryId, userId, moduleScope, session) => !mongoose
 const validateBase = (body) => { const quantity = Number(body.quantity); const purchaseCost = Number(body.purchaseCost); const currentValue = Number(body.currentValue); if (!String(body.name || "").trim()) throw Object.assign(new Error("Asset name is required."), { statusCode: 400 }); if (!Number.isFinite(quantity) || quantity <= 0) throw Object.assign(new Error("Quantity must be greater than zero."), { statusCode: 400 }); if (!Number.isFinite(purchaseCost) || purchaseCost < 0) throw Object.assign(new Error("Purchase cost cannot be negative."), { statusCode: 400 }); if (!Number.isFinite(currentValue) || currentValue < 0) throw Object.assign(new Error("Current value cannot be negative."), { statusCode: 400 }); return { quantity, purchaseCost, currentValue }; };
 const respondError = (res, label, error) => { console.error(label, error); res.status(getControllerStatusCode(error)).json({ success: false, message: error.message || "Request failed." }); };
 const clearScopedCaches = (userId, moduleScope) => { if (moduleScope === "travel") clearTravelReportCache(userId); };
+const { withLegacyFinancialFence } = require("../services/financialFence");
 
 exports.getAssetTitles = (req, res) => res.json({ success: true, titles: DEFAULT_ASSET_TITLES, allowCustomTitle: true });
 exports.getAssetOptions = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); res.json({ success: true, ...(await listOptions({ userId, moduleScope })) }); } catch (error) { respondError(res, "Get Business Asset Options Error:", error); } };
@@ -93,3 +94,7 @@ exports.deleteAsset = async (req, res) => {
 };
 
 exports.restoreAsset = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: true })); if (!asset) return res.status(404).json({ success: false, message: "Deleted asset not found." }); if (asset.entryType === "new_purchase") return res.status(409).json({ success: false, message: "A reversed financial asset cannot be restored; record a new purchase instead." }); asset.isDeleted = false; asset.isActive = true; asset.status = "active"; await asset.save(); res.json({ success: true, message: "Asset restored successfully.", asset }); } catch (error) { respondError(res, "Restore Business Asset Error:", error); } };
+
+for (const operation of ["createAsset", "updateAsset", "sellAsset", "reverseSale", "deleteAsset", "restoreAsset"]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

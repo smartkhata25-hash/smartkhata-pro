@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 
-const PartyForm = ({ onSubmit, initialData = {}, onCancel }) => {
+// localProfileOnly: offline profile entry. No opening balance, and the role is fixed once the party exists.
+const PartyForm = ({ onSubmit, initialData = {}, onCancel, localProfileOnly = false }) => {
   const isEditMode = Boolean(initialData?._id);
 
   const canCreateParties = hasPermission('parties.create');
@@ -96,7 +97,7 @@ const PartyForm = ({ onSubmit, initialData = {}, onCancel }) => {
       return;
     }
 
-    const finalOpening =
+    const finalOpening = localProfileOnly ? 0 :
       formData.openingType === 'payable'
         ? -Math.abs(Number(formData.openingBalance) || 0)
         : Math.abs(Number(formData.openingBalance) || 0);
@@ -265,6 +266,7 @@ const PartyForm = ({ onSubmit, initialData = {}, onCancel }) => {
             className="party-form-control"
             value={formData.role}
             onChange={handleChange}
+            disabled={localProfileOnly && isEditMode}
             style={input}
           >
             <option value="both">Customer + Supplier</option>
@@ -272,7 +274,14 @@ const PartyForm = ({ onSubmit, initialData = {}, onCancel }) => {
             <option value="supplier">Supplier Only</option>
           </select>
 
-          {!isEditMode && (
+          {localProfileOnly && (
+            <div style={{ fontSize: 12, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a',
+              borderRadius: 6, padding: '6px 8px', lineHeight: 1.4 }}>
+              {t('offline.partyProfileScope')}
+            </div>
+          )}
+
+          {!isEditMode && !localProfileOnly && (
             <div className="party-opening-row">
               <select
                 name="openingType"

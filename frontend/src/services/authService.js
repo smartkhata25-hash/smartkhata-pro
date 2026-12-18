@@ -1,12 +1,14 @@
 // 📁 src/services/authService.js
 import axios from 'axios';
 import { shouldHandleSessionExpiry } from './authRequestPolicy';
+import { endOfflineSession } from '../offline/client';
 // 🔥 GLOBAL INTERCEPTOR (TOKEN EXPIRE HANDLE)
 if (axios.__smartKhaataSessionInterceptorId === undefined) {
   axios.__smartKhaataSessionInterceptorId = axios.interceptors.response.use(
     (response) => response,
-    (error) => {
+    async (error) => {
       if (shouldHandleSessionExpiry(error)) {
+        await endOfflineSession();
         alert('Session expire ho gaya hai, dobara login karein');
 
         localStorage.removeItem('token');

@@ -9,6 +9,7 @@ import {
   getCachedInvoiceFormOptions,
 } from '../services/invoiceFormOptionsService';
 import InvoiceSearchModal from './InvoiceSearchModal';
+import { localInvoiceOptions, tradingLocal, useLocalInvoicePreview, useTradingLocal } from '../offline/tradingData';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   getPrintSettings,
@@ -160,6 +161,11 @@ const RefundInvoiceForm = ({
   const [modalAttachment, setModalAttachment] = useState(null);
   const [customerId, setCustomerId] = useState('');
   const [paymentType, setPaymentType] = useState('cash');
+  const local = useTradingLocal();
+  const returnTicket = useRef(null);
+  const saveLocalInFlight = useRef(false);
+  const localPreview = useLocalInvoicePreview();
+  const [returnSource, setReturnSource] = useState(null);
   const [originalInvoiceId, setOriginalInvoiceId] = useState('');
   const [isOpeningRefund, setIsOpeningRefund] = useState(false);
   const [openingRefundAmount, setOpeningRefundAmount] = useState(0);
@@ -290,7 +296,7 @@ const RefundInvoiceForm = ({
       setAccounts(Array.isArray(data.paymentAccounts) ? data.paymentAccounts : []);
     };
 
-    const cachedOptions = getCachedInvoiceFormOptions();
+    const cachedOptions = local ? null : getCachedInvoiceFormOptions();
 
     if (cachedOptions) {
       applyOptions(cachedOptions);
@@ -298,7 +304,7 @@ const RefundInvoiceForm = ({
 
     const loadFormOptions = async () => {
       try {
-        const options = await fetchInvoiceFormOptions();
+        const options = local ? await localInvoiceOptions() : await fetchInvoiceFormOptions();
 
         applyOptions(options);
       } catch (error) {
@@ -311,7 +317,7 @@ const RefundInvoiceForm = ({
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [local, token]);
 
   useEffect(() => {
     if (refundMethod !== 'cash') {
@@ -388,6 +394,7 @@ const RefundInvoiceForm = ({
     setAccountId('');
 
     setOriginalInvoiceId('');
+    setReturnSource(null);
 
     setIsOpeningRefund(false);
     setOpeningRefundAmount(0);
@@ -677,6 +684,36 @@ const RefundInvoiceForm = ({
       return false;
     }
 
+    if (local) {
+      if (saveLocalInFlight.current) return false;
+      if (id || !returnSource || returnSource._id !== originalInvoiceId || customerId !== returnSource.customerId ||
+          isOpeningRefund || attachments.length || refundMethod !== 'credit' ||
+          filteredItems.some((item) => !returnSource.items.some((original) => original.productId === item.productId &&
+            original.price === Number(item.price) && Number(item.quantity) <= original.quantity))) {
+        alert(t('sales.offlineReturnScope'));
+        return false;
+      }
+      saveLocalInFlight.current = true;
+      try {
+        returnTicket.current ??= await tradingLocal('draft');
+        if (invoiceDate !== returnTicket.current.businessDate) throw new Error(t('purchase.offlineReturnDate'));
+        const result = await tradingLocal('save', 'sale-return.create', returnTicket.current, {
+          originalId: returnSource._id,
+          notes: notes || '',
+          items: filteredItems.map(({ productId, quantity }) => ({ productId, quantity: Number(quantity) })),
+        });
+        returnTicket.current = null;
+        handleClear();
+        if (action === 'close') navigate('/dashboard');
+        else await localPreview.open(result.source.id).catch(() => alert(t('alerts.invoiceSaved')));
+      } catch (error) {
+        alert(error.message || t('sales.offlineReturnScope'));
+      } finally {
+        saveLocalInFlight.current = false;
+      }
+      return false;
+    }
+
     try {
       setSaveLoading(true);
 
@@ -785,7 +822,17 @@ const RefundInvoiceForm = ({
 
     let selectedInvoice = invoice;
 
-    if (!Array.isArray(selectedInvoice.items) || selectedInvoice.items.length === 0) {
+    if (local) {
+      try {
+        selectedInvoice = await tradingLocal('returnSource', 'sale.create', invoice._id);
+        setReturnSource(selectedInvoice);
+        setIsOpeningRefund(false);
+        setRefundMethod('credit');
+      } catch {
+        alert(t('sales.offlineReturnScope'));
+        return;
+      }
+    } else if (!Array.isArray(selectedInvoice.items) || selectedInvoice.items.length === 0) {
       try {
         selectedInvoice = await getInvoiceById(invoice._id, token);
       } catch (err) {
@@ -1073,7 +1120,7 @@ const RefundInvoiceForm = ({
             value={refundMethod}
             onChange={(e) => setRefundMethod(e.target.value)}
           >
-            <option value="cash">{t('purchase.cashRefund')}</option>
+            {!local && <option value="cash">{t('purchase.cashRefund')}</option>}
             <option value="credit">{t('purchase.adjustCredit')}</option>
           </select>
           {refundMethod === 'cash' && (
@@ -1298,6 +1345,8 @@ const RefundInvoiceForm = ({
           </div>
         )}
 
+        {local && <p role="status" className="mb-2 text-sm">{t('sales.offlineReturnScope')}</p>}
+        {localPreview.modal}
         <div className="sticky bottom-0 bg-white border-t py-3 flex flex-col md:flex-row md:justify-between md:items-center gap-2 px-4">
           {/* LEFT SIDE — Find + Print + PDF */}
           <div className="flex flex-wrap items-center gap-2 order-2 md:order-none">
@@ -1379,6 +1428,7 @@ shadow-md hover:shadow-lg"
             </button>
             <button
               type="button"
+              hidden={local}
               disabled={pdfLoading}
               onClick={async () => {
                 try {
@@ -1852,6 +1902,7 @@ disabled:opacity-60 disabled:cursor-not-allowed"
 
         {canViewRefunds && showSearchModal && (
           <InvoiceSearchModal
+            retainedOnly={local}
             onSelect={handleInvoiceSelect}
             onClose={() => setShowSearchModal(false)}
           />

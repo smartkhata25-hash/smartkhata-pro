@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { searchPurchaseInvoices } from '../services/purchaseInvoiceService';
 import purchaseInvoiceService from '../services/purchaseInvoiceService';
-import { t } from '../i18n/i18n';
+import { getCurrentLanguage, t } from '../i18n/i18n';
+import { useTradingLocal, tradingLocal } from '../offline/tradingData';
 import { formatBusinessDateForDisplay } from '../utils/localDateTime';
 
-const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
+const PurchaseInvoiceSearchModal = ({ onSelect, onClose, retainedOnly = false }) => {
   const [query, setQuery] = useState({
     billNo: '',
     supplierName: '',
@@ -13,12 +14,15 @@ const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
     endDate: '',
   });
 
+  const local = useTradingLocal();
   const [results, setResults] = useState([]);
+  const [next, setNext] = useState(null);
   const [allSuppliers, setAllSuppliers] = useState([]);
   const [supplierSuggestions, setSupplierSuggestions] = useState([]);
   const [selectedSupplierIndex, setSelectedSupplierIndex] = useState(-1);
 
   useEffect(() => {
+    if (local) return undefined;
     let cancelled = false;
 
     const loadSuppliers = async () => {
@@ -44,7 +48,7 @@ const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [local]);
 
   // 🧠 Generic change
   const handleChange = (e) => {
@@ -101,6 +105,13 @@ const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
   };
 
   // 🔍 Search
+  const searchLocal = async (filter, page) => {
+    const result = await tradingLocal('searchInvoices', 'purchase.create', filter, page);
+    setNext(result.more ? { filter, page: page + 1 } : null);
+    const candidates = result.rows.filter((row) => !retainedOnly || row.retained).map((row) => ({ ...row, _id: row.id, invoiceDate: row.date, supplierName: row.partyName }));
+    setResults((previous) => page ? [...previous, ...candidates] : candidates);
+  };
+
   const handleSearch = async () => {
     try {
       const searchString = Object.entries(query)
@@ -110,6 +121,11 @@ const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
 
       if (!searchString) return alert(t('alerts.searchFieldRequired'));
 
+      if (local) {
+        await searchLocal({ number: query.billNo, party: query.supplierName, phone: query.supplierPhone,
+          from: query.startDate, through: query.endDate }, 0);
+        return;
+      }
       const data = await searchPurchaseInvoices(searchString, 25);
       setResults(data);
     } catch (err) {
@@ -226,15 +242,20 @@ const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
           </button>
         </div>
 
+        {local && <p className="text-sm">{getCurrentLanguage() === 'ur'
+          ? 'نتائج صرف اس کمپیوٹر پر موجود ریکارڈ تک محدود ہیں۔'
+          : 'Results cover the invoices retained on this computer.'}</p>}
         {results.length > 0 && (
           <ul className="max-h-64 overflow-y-auto border rounded">
             {results.map((inv) => (
               <li
                 key={inv._id}
-                onClick={() => onSelect(inv)}
+                onClick={() => { if (!local || (retainedOnly ? inv.retained : inv.printable)) onSelect(inv); }}
                 className="p-2 hover:bg-blue-100 cursor-pointer border-b"
               >
-                {inv.billNo} - {inv.supplierName} ({t('date')}:{' '}
+                {inv.billNo} - {inv.supplierName} {local && inv.amount != null ? ' · ' + inv.amount : ''}
+                {local && inv.status === 'queued' ? (getCurrentLanguage() === 'ur' ? ' · زیرِ التوا' : ' · Pending') : ''}
+                {local && inv.status === 'rejected' ? (getCurrentLanguage() === 'ur' ? ' · مسترد' : ' · Rejected') : ''} ({t('date')}:{' '}
                 {inv.invoiceDate || inv.date
                   ? formatBusinessDateForDisplay(inv.invoiceDate || inv.date, { fallback: '' })
                   : ''}
@@ -243,6 +264,8 @@ const PurchaseInvoiceSearchModal = ({ onSelect, onClose }) => {
             ))}
           </ul>
         )}
+        {local && next && <button type="button" className="btn" onClick={() => searchLocal(next.filter, next.page)
+          .catch(() => alert(t('alerts.searchFailed')))}>{getCurrentLanguage() === 'ur' ? 'مزید نتائج' : 'More results'}</button>}
       </div>
     </div>
   );

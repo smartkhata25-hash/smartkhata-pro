@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 
-const CustomerForm = ({ onSubmit, initialData = {}, onCancel }) => {
+const CustomerForm = ({ onSubmit, initialData = {}, onCancel, localProfileOnly = false }) => {
   const isEditMode = Boolean(initialData?._id);
 
   const canCreateCustomers = hasPermission('customers.create');
@@ -238,7 +238,7 @@ const CustomerForm = ({ onSubmit, initialData = {}, onCancel }) => {
             <option value="blocked">{t('customer.blocked')}</option>
           </select>
 
-          {!isEditMode && (
+          {!isEditMode && (localProfileOnly ? <p className="text-sm">{t('offline.partyProfileScope')}</p> : <>
             <div className="customer-opening-row">
               <select
                 name="openingType"
@@ -262,7 +262,7 @@ const CustomerForm = ({ onSubmit, initialData = {}, onCancel }) => {
                 style={input}
               />
             </div>
-          )}
+          </>)}
 
           <input
             type="email"

@@ -4,26 +4,101 @@
   "main": "electron/main.js",
   "scripts": {
     "electron": "electron .",
-    "build": "electron-builder"
+    "build": "electron-builder",
+    "test:desktop-db": "node electron/localDatabase.test.js",
+    "test:protected-db": "node --test electron/protectedDatabase.test.js"
   },
   "devDependencies": {
-    "electron": "^30.0.0",
+    "electron": "45.6.1",
     "electron-builder": "^26.8.1"
   },
   "build": {
     "appId": "com.smartkhata.app",
     "productName": "Smart Khata",
     "directories": {
-      "output": "dist"
+      "output": "dist/phase3"
     },
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/better-sqlite3-multiple-ciphers/prebuilds/win32-x64.node"
+    ],
     "files": [
-      "electron/**/*",
-      "backend/**/*",
-      "frontend/build/**/*",
+      "electron/main.js",
+      "electron/preload.js",
+      "electron/runtimeIpc.js",
+      "electron/runtimeKey.js",
+      "electron/runtime-status.html",
+      "electron/offlineReadIpc.js",
+      "electron/offlineReadStore.js",
+      "electron/tradingReplicaClient.js",
+      "electron/tradingReplicaIpc.js",
+      "electron/tradingProvisionalClient.js",
+      "electron/tradingInvoiceWindow.js",
+      "backend/services/localDatabase.js",
+      "backend/services/protectedDatabase.js",
+      "backend/services/accountingCommand.js",
+      "backend/services/financialCoverage.js",
+      "backend/services/offlineCapabilities.js",
+      "backend/services/offlineReadTokens.js",
+      "backend/services/syncProtocol.js",
+      "backend/services/tradingCommandCatalogue.js",
+      "backend/services/tradingMasterRecords.js",
+      "backend/services/tradingReplicaProtocol.js",
+      "backend/services/tradingProvisionalProtocol.js",
+      "backend/services/tradingPostingRules.js",
+      "backend/services/tradingProvisionalEffects.js",
+      "backend/services/tradingPayments.js",
+      "backend/services/tradingCashOperations.js",
+      "backend/services/tradingReturns.js",
+      "backend/services/tradingAccountingOperations.js",
+      "backend/utils/journalRules.js",
+      "backend/utils/businessAssetPurchase.js",
+      "backend/utils/accountRules.js",
+      "backend/services/tradingInvoicePrint.js",
+      "backend/services/printBuilder.js",
+      "backend/templates/saleInvoiceTemplate.js",
+      "backend/i18n/i18n.js",
+      "backend/i18n/en.json",
+      "backend/i18n/ur.json",
+      "backend/utils/businessDate.js",
+      "backend/utils/money.js",
+      "backend/utils/purchaseAccounting.js",
+      "backend/utils/referenceDisplay.js",
+      "frontend/src/fonts/NotoNastaliqUrdu-VariableFont_wght.ttf",
+      "frontend/src/offline/replica.mjs",
+      "frontend/src/offline/refreshReplica.js",
+      "frontend/build/index.html",
+      "frontend/build/logo.png",
+      "frontend/build/manifest.json",
+      "frontend/build/static/**/*",
+      "!frontend/build/static/**/*.map",
+      "frontend/src/fonts/OFL-NotoNastaliqUrdu.txt",
+      "!node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**",
+      "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{darwin-*,linux*,win32-arm64.node}",
+      "!**/.env*",
+      "!**/*.{log,sqlite,sqlite-wal,sqlite-shm,sqlite-journal,auth,dpapi}",
       "package.json"
     ],
     "win": {
-      "target": "nsis"
+      "forceCodeSigning": true,
+      "signExts": [
+        ".node"
+      ],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "deleteAppDataOnUninstall": false,
+      "include": "electron/installer.nsh"
     }
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "13.2.0"
   }
 }

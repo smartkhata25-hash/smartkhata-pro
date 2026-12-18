@@ -52,3 +52,12 @@ exports.createPayment = async (req, res) => { try { const payload = parseBody(re
 exports.updatePayment = async (req, res) => { try { const payload = parseBody(req.body); payload.attachments = (await uploadAttachments(req.files, uid(req), "weaving-payments")); const row = await commercial.updateMoneyTransaction(uid(req), req.params.id, payload); return res.json({ data: row }); } catch (e) { return fail(res, e, "Failed to update payment"); } };
 exports.voidPayment = async (req, res) => { try { const row = await commercial.voidMoneyTransaction(uid(req), req.params.id, req.body.reason); return res.json({ data: row }); } catch (e) { return fail(res, e, "Failed to void payment"); } };
 exports.getPartyBalance = async (req, res) => { try { const party = await WeavingParty.findOne({ _id: req.params.id, userId: uid(req) }); if (!party) return res.status(404).json({ message: "Counterparty not found" }); const account = await commercial.ensurePartyAccount(uid(req), party); return res.json({ data: { balance: await commercial.partyBalance(uid(req), account._id) } }); } catch (e) { return fail(res, e, "Failed to load balance"); } };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "createParty", "updateParty", "hideParty", "restoreParty", "mergeParties", "createItem",
+  "createPurchase", "updatePurchase", "voidPurchase", "createPayment", "updatePayment",
+  "voidPayment", "getPartyBalance", "listParties", "outstanding",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

@@ -1,5 +1,6 @@
 // src/App.js
-import React, { lazy, Suspense, useEffect } from 'react';
+import Toast from './components/Toast';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { HashRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { getCurrentLanguage } from './i18n/i18n';
@@ -11,6 +12,8 @@ import ProtectedRoute from './components/ProtectedRoute';
 import PermissionRoute from './components/PermissionRoute';
 import MainLayout from './layout/MainLayout';
 import { TravelModalProvider } from './components/travel/master/TravelMasterUI';
+import { LegacyOfflineRedirect, OfflineReadBoundary } from './offline/OfflineReadPage';
+import OfflineManagementPage from './offline/OfflineManagementPage';
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const PersonalInfoForm = lazy(() => import('./pages/PersonalInfoForm'));
@@ -183,6 +186,17 @@ function TravelReturnRedirect({ type }) {
 }
 
 function App() {
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    let timer;
+    const notify = (event) => {
+      setNotice(event.detail);
+      clearTimeout(timer);
+      timer = setTimeout(() => setNotice(''), 2500);
+    };
+    window.addEventListener('smartkhata-login-success', notify);
+    return () => { clearTimeout(timer); window.removeEventListener('smartkhata-login-success', notify); };
+  }, []);
   useEffect(() => {
     const lang = getCurrentLanguage();
 
@@ -312,6 +326,8 @@ function App() {
 
   return (
     <Router>
+      <Toast type="success" message={notice} />
+      <OfflineReadBoundary>
       <TravelModalProvider>
       <NavigationTracker />
 
@@ -325,6 +341,7 @@ function App() {
         <Routes>
           <Route path="/" element={<LoginPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/offline-read" element={<LegacyOfflineRedirect />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/invite" element={<InviteUser />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -377,6 +394,7 @@ function App() {
             }
           >
             <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/offline" element={<OfflineManagementPage />} />
 
             <Route
               path="/installments/dashboard"
@@ -1929,6 +1947,7 @@ function App() {
         </Routes>
       </Suspense>
       </TravelModalProvider>
+      </OfflineReadBoundary>
     </Router>
   );
 }

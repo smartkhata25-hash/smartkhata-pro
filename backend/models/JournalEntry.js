@@ -170,6 +170,7 @@ const journalEntrySchema = new mongoose.Schema(
       index: true,
     },
     idempotencyKey: { type: String, trim: true, default: null },
+    offlinePostingRule: { type: String },
     isReversed: {
       type: Boolean,
       default: false,
@@ -207,10 +208,12 @@ journalEntrySchema.pre("validate", function (next) {
 journalEntrySchema.pre("save", function (next) {
   let totalDebit = 0;
   let totalCredit = 0;
+  const useMinorUnits = Boolean(this.offlinePostingRule);
 
   for (const line of this.lines) {
-    if (line.type === "debit") totalDebit += line.amount;
-    if (line.type === "credit") totalCredit += line.amount;
+    const amount = useMinorUnits ? Math.round(line.amount * 100) : line.amount;
+    if (line.type === "debit") totalDebit += amount;
+    if (line.type === "credit") totalCredit += amount;
   }
 
   if (totalDebit !== totalCredit) {

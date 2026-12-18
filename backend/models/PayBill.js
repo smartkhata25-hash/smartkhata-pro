@@ -70,6 +70,7 @@ const payBillSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    createRequestHash: { type: String, select: false },
 
     account: {
       type: mongoose.Schema.Types.ObjectId,

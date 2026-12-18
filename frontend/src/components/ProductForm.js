@@ -9,9 +9,13 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { t } from '../i18n/i18n';
 
 import ProductDropdown from './ProductDropdown';
+import { localInvoiceOptions, tradingLocal, useTradingLocal } from '../offline/tradingData';
 import CategoryDropdown from './CategoryDropdown';
 
 const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMobile }) => {
+  const local = useTradingLocal();
+  const ticket = useRef(null);
+  const saving = useRef(false);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -45,9 +49,17 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
 
   // 🔁 Load categories + products
   useEffect(() => {
+    if (local) {
+      let active = true;
+      localInvoiceOptions().then((data) => {
+        if (active) { setProducts(data.products); setCategories(data.categories); }
+      }).catch((error) => { if (active) alert(error.message); });
+      return () => { active = false; };
+    }
     loadCategories();
     loadProducts();
-  }, []);
+    return undefined;
+  }, [local]);
 
   useEffect(() => {
     if (nameInputRef.current) {
@@ -148,7 +160,12 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
 
   const handleSubmit = async (e, saveNew = false) => {
     e.preventDefault();
-
+    if (saving.current) return;
+    if (local && (editProduct || Number(form.stock) || imageFile || removeImage || form.unitCost === '')) {
+      alert(t('inventory.offlineProductScope'));
+      return;
+    }
+    saving.current = true;
     try {
       const formData = new FormData();
 
@@ -171,7 +188,20 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
 
         clearEdit?.();
       } else {
-        const created = await createProduct(formData);
+        let created;
+        if (local) {
+          ticket.current ??= await tradingLocal('draft');
+          const { name, rackNo, categoryId, unit, unitCost, salePrice, lowStockThreshold, description } = form;
+          const saved = await tradingLocal('save', 'product.create', ticket.current, {
+            name, rackNo, categoryId: categoryId || null, unit, unitCost: Number(unitCost), salePrice: Number(salePrice),
+            ...(lowStockThreshold !== '' && { lowStockThreshold: Number(lowStockThreshold) }), description,
+          });
+          ticket.current = null;
+          created = { ...form, _id: saved.source.id };
+          setProducts((current) => [...current, created]);
+        } else {
+          created = await createProduct(formData);
+        }
 
         // ✅ Quick Add return کے لیے
         localStorage.setItem('lastCreatedProductId', created._id);
@@ -214,7 +244,7 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
       }
     } catch (error) {
       const msg =
-        error.response?.data?.error || error.response?.data?.message || '❌ Error saving product';
+        error.response?.data?.error || error.response?.data?.message || (local ? error.message : null) || '❌ Error saving product';
 
       if (msg.toLowerCase().includes('already exists')) {
         const confirmMerge = window.confirm(t('alerts.productExists'));
@@ -227,10 +257,13 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
       }
 
       alert(msg);
+    } finally {
+      saving.current = false;
     }
   };
 
   const handleAddCategory = async () => {
+    if (local) { alert(t('inventory.offlineProductScope')); return; }
     if (!newCategory.trim()) return;
 
     try {
@@ -305,6 +338,7 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
 
   return (
     <form
+      aria-label={local ? t('inventory.offlineProductScope') : undefined}
       onSubmit={handleSubmit}
       onKeyDown={handleKeyDown}
       style={{

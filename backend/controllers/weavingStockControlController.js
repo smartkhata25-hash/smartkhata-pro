@@ -21,3 +21,10 @@ exports.fabricTransfer = async (req, res) => { try { return res.status(201).json
 exports.yarnTransfer = async (req, res) => { try { return res.status(201).json({ data: await record(req, "yarn_transfer", () => service.createYarnTransfer(uid(req), req.body, req.actorId || uid(req))) }); } catch (error) { return fail(res, error, "Failed to transfer Yarn"); } };
 exports.rewinderRecovery = async (req, res) => { try { return res.status(201).json({ data: await record(req, "rewinder_recovery", () => service.createRewinderRecovery(uid(req), req.body, req.actorId || uid(req))) }); } catch (error) { return fail(res, error, "Failed to recover Rewinder Yarn"); } };
 exports.reverse = async (req, res) => { try { return res.json({ data: await record(req, "reverse_stock_adjustment", () => service.reverseAdjustment(uid(req), req.params.id, req.actorId || uid(req), req.body.reason)) }); } catch (error) { return fail(res, error, "Failed to reverse Stock adjustment"); } };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "fabricTransfer", "yarnTransfer", "rewinderRecovery", "reverse",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

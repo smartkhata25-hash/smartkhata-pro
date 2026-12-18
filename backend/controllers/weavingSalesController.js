@@ -522,3 +522,12 @@ exports.output = async (req, res) => {
     return fail(res, error, "Failed to prepare Invoice");
   }
 };
+
+const { withLegacyFinancialFence } = require("../services/financialFence");
+for (const operation of [
+  "createKacchi", "updateKacchi", "voidKacchi", "confirmPakkiInvoice", "createPakki", "updatePakki",
+  "voidPakki", "draftFromPakki", "createDirect", "updateDraft", "post", "void",
+  "receiveRejection", "reverseRejection",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

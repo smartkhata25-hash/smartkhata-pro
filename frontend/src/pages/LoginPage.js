@@ -5,6 +5,7 @@ import { t } from '../i18n/i18n';
 import { useEffect } from 'react';
 import { getDefaultWorkspacePath } from '../utils/moduleNavigation';
 import AuthSubmitButton from '../components/AuthSubmitButton';
+import { offlineRead } from '../offline/client';
 
 const readStoredUser = () => {
   try {
@@ -28,7 +29,7 @@ export default function LoginPage() {
     const user = readStoredUser();
 
     if (token && userId) {
-      navigate(getDefaultWorkspacePath(user));
+      navigate(user?.role === 'admin' ? '/admin/devices' : getDefaultWorkspacePath(user));
     }
   }, [navigate]);
 
@@ -47,13 +48,16 @@ export default function LoginPage() {
         localStorage.setItem('userId', res.user._id);
         localStorage.setItem('user', JSON.stringify(res.user));
         localStorage.setItem('mode', res.mode);
+        if (offlineRead && res.mode === 'online') void offlineRead.authorize(res.token).catch(() => {});
 
-        alert(t('alerts.loginSuccess'));
+        window.dispatchEvent(new CustomEvent('smartkhata-login-success', { detail: t('alerts.loginSuccess') }));
 
         const user = res.user;
 
         // ✅ navigation logic (same as before)
-        if (!user.fullName || !user.cnic || !user.mobile || !user.address) {
+        if (user.role === 'admin') {
+          navigate('/admin/devices');
+        } else if (!user.fullName || !user.cnic || !user.mobile || !user.address) {
           navigate('/personal-info');
         } else if (!user.businessName || !user.businessType || !user.currency) {
           navigate('/business-info');

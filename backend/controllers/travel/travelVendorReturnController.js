@@ -1166,3 +1166,10 @@ exports.reverseTravelVendorReturn = async (req, res) => {
     await session.endSession();
   }
 };
+
+const { withLegacyFinancialFence } = require("../../services/financialFence");
+for (const operation of [
+  "createTravelVendorReturn", "reverseTravelVendorReturn",
+]) {
+  exports[operation] = withLegacyFinancialFence(exports[operation]);
+}

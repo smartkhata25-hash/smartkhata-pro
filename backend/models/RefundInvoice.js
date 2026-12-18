@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 
 const RefundItemSchema = new mongoose.Schema({
+  postedProduct: { name: String, unit: String, description: String },
   productId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Product",
@@ -38,6 +39,7 @@ const RefundItemSchema = new mongoose.Schema({
 
 const RefundInvoiceSchema = new mongoose.Schema(
   {
+    originalInvoiceNumber: { type: String, immutable: true },
     billNo: {
       type: String,
       required: true,

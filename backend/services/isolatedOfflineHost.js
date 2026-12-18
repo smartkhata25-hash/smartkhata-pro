@@ -55,21 +55,22 @@ function checkIsolatedOfflineHost(env) {
   return true;
 }
 
-const productionKeys = ["SMARTKHATA_OFFLINE_HOST_MODE", "MONGO_URI", "SMARTKHATA_OFFLINE_PRODUCTION_DATABASE", "SMARTKHATA_OFFLINE_READ_TENANTS",
-  "SMARTKHATA_TRADING_OFFLINE_TENANTS", "SMARTKHATA_TRADING_PROVISIONAL_TENANTS", "SMARTKHATA_OFFLINE_READ_PRIVATE_KEY"];
+const productionKeys = ["SMARTKHATA_OFFLINE_HOST_MODE", "MONGO_URI", "SMARTKHATA_OFFLINE_PRODUCTION_DATABASE", "SMARTKHATA_OFFLINE_READ_PRIVATE_KEY"];
 const fingerprint = (env) => JSON.stringify(productionKeys.map((key) => env[key] ?? null));
 
 // Configuration-only checks. The database name is pinned explicitly so that the mode cannot open on another database.
+// Which businesses may use Offline is not configuration: the Super Admin entitlement stored in the database decides.
 function checkProductionOfflineHost(env) {
   if (env.SMARTKHATA_OFFLINE_HOST_MODE !== PRODUCTION) deny("mode");
   const name = /^mongodb(?:\+srv)?:\/\/[^/?#]+\/([^?#]*)/.exec(env.MONGO_URI || "")?.[1];
   if (!name || name !== env.SMARTKHATA_OFFLINE_PRODUCTION_DATABASE || name === databaseName) deny("database");
-  checkCohort(env);
+  if (!env.SMARTKHATA_OFFLINE_READ_PRIVATE_KEY || !env.JWT_SECRET) deny("signing");
   return name;
 }
 
-// Opens the existing fence for the authorized Trading cohort only, after the server itself confirms the replica set,
-// a least-privilege login, the 13 provisioned indexes and that every cohort tenant is an active business owner.
+// One verified production host, set up once: the server itself confirms the replica set, a least-privilege login and the
+// 13 provisioned indexes. Per business, connected financial writes then take the offline fence only where the Super Admin
+// has enabled Offline (the lease is kept afterwards, so turning Offline off never strands or bypasses an offline writer).
 async function bindProductionOfflineDatabase(connection, env) {
   const name = checkProductionOfflineHost(env);
   const pinned = fingerprint(env);
@@ -84,20 +85,18 @@ async function bindProductionOfflineDatabase(connection, env) {
       roles.some(({ role, db: scope }) => scope !== name || !["read", "readWrite"].includes(role))) deny("least privilege");
   const indexes = await inspectOfflineIndexes(db);
   if (indexes.missing.length || indexes.conflicts.length) deny("indexes");
-  const tenants = list(env.SMARTKHATA_OFFLINE_READ_TENANTS);
-  const { ObjectId } = require("mongoose").Types;
-  const owners = await db.collection("users").countDocuments({ _id: { $in: tenants.map((id) => new ObjectId(id)) },
-    role: { $ne: "admin" }, accountRole: { $in: ["owner", null, ""] }, isDeleted: { $ne: true }, deletionPending: { $ne: true } });
-  if (owners !== tenants.length) deny("cohort");
   if (fingerprint(env) !== pinned) deny("environment changed");
-  bindHostedFinancialEvidence(connection, { client, name, tenants: new Set(list(env.SMARTKHATA_TRADING_OFFLINE_TENANTS)),
+  const { Package } = require("./offlinePackage");
+  // A business that the Super Admin has switched on at least once. Records of businesses that never had Offline do not exist.
+  const entitled = async (tenantId, session) => tenantId.length === 24 && Boolean(await Package.exists({ _id: tenantId, "settings.enabled": true }).session(session ?? null));
+  bindHostedFinancialEvidence(connection, { client, name, tenants: entitled,
     valid: () => env.SMARTKHATA_OFFLINE_HOST_MODE === PRODUCTION && fingerprint(env) === pinned });
 }
 
 async function verifyProductionOfflineDatabase(connection, env) {
   try {
     await bindProductionOfflineDatabase(connection, env);
-    console.log("Offline financial mode verified for the authorized cohort.");
+    console.log("Offline financial mode verified for this production host.");
     return true;
   } catch (error) {
     console.error("Offline financial mode stays closed:", error.detail || error.code || error.name);

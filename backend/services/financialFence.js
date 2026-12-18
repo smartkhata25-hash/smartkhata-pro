@@ -10,12 +10,15 @@ const authorityError = (code, message, statusCode = 409) => Object.assign(new Er
 const authorityConflict = () => authorityError("AUTHORITY_CONFLICT", "This business's accounting is reserved by another writer or is undergoing a transfer.");
 
 // Set only by isolatedOfflineHost after the database, login privileges, indexes and cohort are verified on this exact connection.
-// `tenants` (production) limits the connected-writer lease to the authorized Trading cohort; other businesses keep the plain online path.
+// `tenants` limits the connected-writer lease to authorized Trading businesses; other businesses keep the plain online path.
+// It is either a fixed Set (isolated test hosts) or, in production, an async predicate (tenantId, session) that answers from the
+// Super Admin entitlement stored in the database, so adding a customer never needs a hosting change.
 let hostedEvidence = null;
 
 function bindHostedFinancialEvidence(connection, { client, name, valid, tenants = null }) {
   if (connection !== mongoose.connection || connection.readyState !== 1 || connection.getClient() !== client ||
-      connection.name !== name || typeof valid !== "function" || !valid() || (tenants !== null && !(tenants instanceof Set))) {
+      connection.name !== name || typeof valid !== "function" || !valid() ||
+      (tenants !== null && !(tenants instanceof Set) && typeof tenants !== "function")) {
     throw authorityError("AUTHORITY_ACTIVATION_UNAVAILABLE", "Hosted offline verification is unavailable.", 503);
   }
   const evidence = { client, name, valid, tenants };
@@ -41,10 +44,24 @@ function isSyntheticFinancialDatabase() {
 }
 
 // Whether connected financial writes of this business take the authority lease. The loopback test database fences every tenant.
-function fencedFinancialTenant(tenantId) {
+async function fencedFinancialTenant(tenantId, session = null) {
   if (!isSyntheticFinancialDatabase()) return false;
   const tenants = hostedEvidence?.tenants;
+  if (typeof tenants === "function") return Boolean(await tenants(String(tenantId), session));
   return !tenants || tenants.has(String(tenantId));
+}
+
+// True on a verified production host, where each business is authorized by its Super Admin entitlement (the caller's
+// `access.paid` decision). The loopback test host keeps explicit environment cohorts (`legacyList`) instead.
+function entitlementHosted() {
+  return isSyntheticFinancialDatabase() && typeof hostedEvidence?.tenants === "function";
+}
+
+// Whether a business takes part in offline replica journaling and provisional writing.
+async function businessMayUseOffline(tenantId, legacyList, session = null) {
+  const tenants = hostedEvidence?.tenants;
+  if (typeof tenants === "function") return isSyntheticFinancialDatabase() && Boolean(await tenants(String(tenantId), session));
+  return (legacyList || "").split(",").includes(String(tenantId));
 }
 
 function assertSyntheticFinancialDatabase() {
@@ -100,7 +117,7 @@ async function withConnectedFinancialExclusion(ownerId, work, { pristine = false
   if (!/^[a-f0-9]{24}$/.test(tenantId)) return work();
   const nested = legacyContext.getStore();
   if (!pristine && nested?.active && nested.tenantId === tenantId) return work();
-  if (fencedFinancialTenant(tenantId)) {
+  if (await fencedFinancialTenant(tenantId)) {
     await Authority.updateOne({ _id: tenantId }, { $setOnInsert: { domain: DOMAIN, state: "cloud", epoch: 1, version: 0, fence: 0 } },
       { upsert: true, writeConcern: { w: "majority" } });
   } else if (!await Authority.exists({ _id: tenantId })) return work();
@@ -161,5 +178,5 @@ async function fenceDevicePolicyChange(tenantId, deviceId, session) {
   await touchWriterAuthority(row, session);
 }
 
-module.exports = { authorityError, authorityConflict, isSyntheticFinancialDatabase, bindHostedFinancialEvidence, assertSyntheticFinancialDatabase, touchWriterAuthority,
+module.exports = { authorityError, authorityConflict, isSyntheticFinancialDatabase, bindHostedFinancialEvidence, businessMayUseOffline, entitlementHosted, assertSyntheticFinancialDatabase, touchWriterAuthority,
   touchCloudAuthority, fenceCloudFinancialWrite, rejectUnfencedWhenReserved, fenceDevicePolicyChange, withLegacyFinancialFence, withConnectedFinancialExclusion };

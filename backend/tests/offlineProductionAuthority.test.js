@@ -19,7 +19,6 @@ const database = "smartkhata_production_test";
 
 function productionEnv(uri, extra = {}) {
   return { SMARTKHATA_OFFLINE_HOST_MODE: "production", MONGO_URI: uri, SMARTKHATA_OFFLINE_PRODUCTION_DATABASE: database,
-    SMARTKHATA_OFFLINE_READ_TENANTS: cohort, SMARTKHATA_TRADING_OFFLINE_TENANTS: cohort, SMARTKHATA_TRADING_PROVISIONAL_TENANTS: cohort,
     SMARTKHATA_OFFLINE_READ_PRIVATE_KEY: "fixture", JWT_SECRET: "fixture", ...extra };
 }
 
@@ -34,9 +33,7 @@ test("production offline mode configuration is explicit and fail-closed", () => 
   assert.equal(checkProductionOfflineHost(productionEnv(`mongodb://app:secret@h1:27017,h2:27017/${database}?replicaSet=rs`)), database);
   for (const bad of [{ SMARTKHATA_OFFLINE_PRODUCTION_DATABASE: "" }, { SMARTKHATA_OFFLINE_PRODUCTION_DATABASE: "other" },
     { MONGO_URI: uri.replace(database, "other") }, { MONGO_URI: uri.replace(`/${database}`, "") },
-    { SMARTKHATA_OFFLINE_READ_TENANTS: "" }, { SMARTKHATA_TRADING_OFFLINE_TENANTS: outsider },
-    { SMARTKHATA_TRADING_PROVISIONAL_TENANTS: outsider }, { SMARTKHATA_OFFLINE_READ_PRIVATE_KEY: "" }, { JWT_SECRET: "" },
-    { SMARTKHATA_OFFLINE_READ_TENANTS: `${cohort},${cohort}`, SMARTKHATA_TRADING_OFFLINE_TENANTS: `${cohort},${cohort}` }]) {
+    { SMARTKHATA_OFFLINE_READ_PRIVATE_KEY: "" }, { JWT_SECRET: "" }]) {
     assert.throws(() => checkProductionOfflineHost({ ...env, ...bad }), { code: "ISOLATED_OFFLINE_HOST_INVALID" });
   }
 });
@@ -117,22 +114,29 @@ test("index provisioning, least privilege and cohort-only fencing on an isolated
   await mongoose.disconnect();
   await mongoose.connect(limitedUri, { serverSelectionTimeoutMS: 3000 });
   assert.equal(await verifyIsolatedOfflineReplica(mongoose.connection, productionEnv(limitedUri, { SMARTKHATA_OFFLINE_PRODUCTION_DATABASE: "other" })), false);
-  assert.equal(await verifyIsolatedOfflineReplica(mongoose.connection,
-    productionEnv(limitedUri, { SMARTKHATA_OFFLINE_READ_TENANTS: `${cohort},${outsider}`, SMARTKHATA_TRADING_OFFLINE_TENANTS: `${cohort},${outsider}` })), false,
-  "every cohort tenant must be an existing business owner");
   assert.equal(isSyntheticFinancialDatabase(), false);
   const env = productionEnv(limitedUri);
   assert.equal(await verifyIsolatedOfflineReplica(mongoose.connection, env), true);
   assert.equal(isSyntheticFinancialDatabase(), true);
 
-  // Only the authorized cohort takes the connected-writer lease; any other business keeps the unchanged online path.
+  // No hosting list: only a business the Super Admin enabled (database entitlement) takes the connected-writer lease;
+  // every other business keeps the unchanged online path, and enabling one needs no configuration change.
   assert.equal(await withConnectedFinancialExclusion(outsider, async () => "online"), "online");
+  assert.equal(await withConnectedFinancialExclusion(cohort, async () => "online"), "online");
   assert.equal(await Authority.exists({ _id: outsider }), null);
+  assert.equal(await Authority.exists({ _id: cohort }), null, "not enabled yet: no authority row");
+  await mongoose.connection.db.collection("offlinepackages").insertOne({ _id: cohort, version: 1, settings: { mode: "entitlement", enabled: true, changedAt: Date.now() } });
   assert.equal(await withConnectedFinancialExclusion(cohort, async () => "fenced"), "fenced");
   const row = await Authority.findById(cohort).lean();
   assert.deepEqual([row.state, row.legacyWriter ?? null], ["cloud", null]);
+  assert.equal(await withConnectedFinancialExclusion(outsider, async () => "online"), "online");
+  assert.equal(await Authority.exists({ _id: outsider }), null);
+  // Turning Offline off keeps the existing authority row, so the business stays fenced rather than bypassing a writer.
+  await mongoose.connection.db.collection("offlinepackages").updateOne({ _id: cohort }, { $set: { "settings.enabled": false } });
+  assert.equal(await withConnectedFinancialExclusion(cohort, async () => "still fenced"), "still fenced");
+  assert.ok(await Authority.exists({ _id: cohort }));
 
   // A changed configuration closes the mode until the next verified start.
-  env.SMARTKHATA_TRADING_OFFLINE_TENANTS = outsider;
+  env.SMARTKHATA_OFFLINE_READ_PRIVATE_KEY = "another";
   assert.equal(isSyntheticFinancialDatabase(), false);
 });

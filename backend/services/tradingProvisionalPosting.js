@@ -4,7 +4,7 @@ const Counter = require("../models/Counter");
 const Notification = require("../models/Notification");
 const { Consumed, ProvisionalBatch, ProvisionalReceipt } = require("../models/FinancialSync");
 const { DOMAIN, cloudStates } = require("./financialCoverage");
-const { assertSyntheticFinancialDatabase, touchCloudAuthority } = require("./financialFence");
+const { assertSyntheticFinancialDatabase, touchCloudAuthority, businessMayUseOffline, entitlementHosted } = require("./financialFence");
 const { documentSeries } = require("./documentNumbers");
 const { nextTradingInvoiceCounter } = require("./tradingInvoiceCounter");
 const { createTradingMongoPosting } = require("./tradingMongoPosting");
@@ -71,8 +71,10 @@ async function allocateFinalNumber(who, command, session) {
 async function tradingProvisionalPosting({ who, access, request, signer, session, currentCheckpoint, authorization }) {
   assertSyntheticFinancialDatabase();
   const { tenantId, actorId } = who;
+  // Authorization is the Super Admin entitlement (access.paid) or, after it is turned off, reconcile-only for an open batch.
+  // The environment cohort exists only for the isolated loopback test host.
   if (!session?.inTransaction() || tenantId !== actorId || !(access.paid.write || access.reconcileOnly) ||
-      !(process.env.SMARTKHATA_TRADING_PROVISIONAL_TENANTS || "").split(",").includes(tenantId)) {
+      !(access.reconcileOnly || entitlementHosted() || await businessMayUseOffline(tenantId, process.env.SMARTKHATA_TRADING_PROVISIONAL_TENANTS, session))) {
     reject("PROVISIONAL_NOT_ALLOWED", "This owner has no isolated provisional writer entitlement.", 403);
   }
   // With Offline turned off, pending work can still be reconciled, but no new offline period can start.

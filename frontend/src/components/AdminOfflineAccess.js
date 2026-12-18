@@ -83,8 +83,10 @@ export default function AdminOfflineAccess() {
       </div>
     </div>
     {notice && <p role={notice.error ? 'alert' : 'status'} className={'sk-admin-alert ' + (notice.error ? 'danger' : 'success')}>{notice.message}</p>}
+    {data?.host?.killSwitch && <p role="alert" className="sk-admin-alert danger">{tr('The emergency offline switch is active. No business can use Offline now, whatever its setting below.', 'ہنگامی آف لائن سوئچ فعال ہے۔ نیچے کی سیٹنگ جو بھی ہو، اس وقت کوئی کاروبار آف لائن استعمال نہیں کر سکتا۔')}</p>}
+    {data?.host && !data.host.ready && !data.host.killSwitch && <p role="alert" className="sk-admin-alert warning">{tr('Offline is not active on the server yet. Settings below take effect once the server is verified for offline use.', 'سرور پر آف لائن ابھی فعال نہیں۔ نیچے کی سیٹنگز سرور کی تصدیق کے بعد لاگو ہوں گی۔')}</p>}
     <ul className="sk-offline-list" aria-label={tr('Businesses', 'کاروبار')}>
-      {data?.rows.map((row) => <li key={row.id} className={row.enabled ? 'on' : undefined}>
+      {data?.rows.map((row) => <li key={row.id} className={row.enabled && row.effective !== false ? 'on' : undefined}>
         <div className="sk-offline-identity">
           <strong>{row.business || '—'}</strong>
           <span><bdi>{row.owner}</bdi>{row.owner && ' · '}<bdi>{row.email}</bdi></span>
@@ -97,7 +99,7 @@ export default function AdminOfflineAccess() {
         <button type="button" role="switch" aria-checked={row.enabled} className="sk-switch" disabled={saving === row.id}
           aria-label={tr(`Offline for ${row.business}`, `${row.business} کے لیے آف لائن`)} onClick={() => toggle(row)}>
           <span className="sk-switch-track"><span className="sk-switch-thumb" /></span>
-          <span className="sk-switch-label">{saving === row.id ? tr('Saving…', 'محفوظ…') : row.enabled ? tr('On', 'آن') : tr('Off', 'آف')}</span>
+          <span className="sk-switch-label">{saving === row.id ? tr('Saving…', 'محفوظ…') : row.enabled ? (row.effective === false ? tr('On · suspended', 'آن · معطل') : tr('On', 'آن')) : tr('Off', 'آف')}</span>
         </button>
       </li>)}
       {data && !data.rows.length && <li className="sk-offline-empty" role="status">{tr('No businesses found.', 'کوئی کاروبار نہیں ملا۔')}</li>}

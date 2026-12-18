@@ -63,7 +63,7 @@ export function OfflineReadBoundary({ children }) {
     const beat = () => { if (document.visibilityState === 'visible' && token()) void offlineRead.heartbeat(token()).catch(() => {}); };
     beat();
     document.addEventListener('visibilitychange', beat);
-    const timer = setInterval(beat, 60000);
+    const timer = setInterval(beat, 180000);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', beat); };
   }, [online, signedIn]);
   useEffect(() => {

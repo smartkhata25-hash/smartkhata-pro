@@ -4,6 +4,8 @@ const { normalizeModuleConfig } = require("../utils/moduleConfig");
 const { getEffectivePermissions } = require("../utils/permissionList");
 const { AccountUnavailable, trackRequest } = require("../services/tenantActivity");
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 const protect = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
@@ -19,7 +21,7 @@ const protect = async (req, res, next) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
     const user = await User.findById(decoded.id).select(
-      "_id role accountRole businessOwnerId staffStatus permissions permissionModules isDeleted enabledModules defaultModule",
+      "_id role accountRole businessOwnerId staffStatus permissions permissionModules isDeleted adminBlocked deletionPending enabledModules defaultModule",
     );
 
     // Deleted یا موجود نہ ہونے والا User
@@ -56,7 +58,7 @@ const protect = async (req, res, next) => {
       businessOwner = await User.findOne({
         _id: businessOwnerId,
         isDeleted: { $ne: true },
-      }).select("_id accountRole enabledModules defaultModule");
+      }).select("_id accountRole enabledModules defaultModule adminBlocked deletionPending");
 
       if (!businessOwner) {
         return res.status(403).json({
@@ -97,7 +99,16 @@ const protect = async (req, res, next) => {
     // پرانے Controllers کے لیے Business Owner ID
     req.userId = businessOwnerId;
 
-    await trackRequest(res, [user._id, businessOwnerId]);
+    // Only requests that can change data take an active-operation guard (two writes each way), because that guard is what makes
+    // permanent deletion wait for in-flight changes. Read-only requests (GET/HEAD/OPTIONS) change nothing, so they skip the guard
+    // and check the account state from the documents just loaded; blocked or deleting accounts are refused exactly as before.
+    if (SAFE_METHODS.has(req.method)) {
+      for (const account of new Set([user, businessOwner || user])) {
+        if (account.adminBlocked === true || account.deletionPending === true) throw new AccountUnavailable();
+      }
+    } else {
+      await trackRequest(res, [user._id, businessOwnerId]);
+    }
     return next();
   } catch (error) {
     if (error instanceof AccountUnavailable) {

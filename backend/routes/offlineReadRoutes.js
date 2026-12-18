@@ -11,8 +11,9 @@ const { getEffectivePermissions } = require("../utils/permissionList");
 const { isDeviceBlocked } = require("../services/tenantActivity");
 const { day, projections, browserFeatures, effectiveReadPolicy, digest } = require("../services/offlineReadPolicy");
 const { createFinancialAuthority } = require("../services/financialAuthority");
-const { assertSyntheticFinancialDatabase, fenceDevicePolicyChange, withConnectedFinancialExclusion } = require("../services/financialFence");
-const { effectivePackage } = require("../services/offlinePackage");
+const { assertSyntheticFinancialDatabase, isSyntheticFinancialDatabase, businessMayUseOffline, entitlementHosted, fenceDevicePolicyChange,
+  withConnectedFinancialExclusion } = require("../services/financialFence");
+const { effectivePackage, Package } = require("../services/offlinePackage");
 const { offlineSigner, publicDeviceKey, verifyProof, nonce } = require("../services/offlineReadTokens");
 const { tradingOfflineSnapshot } = require("../services/tradingOfflineSnapshot");
 const { accountingReplica, replicaRevisionCurrent } = require("../services/tradingReplica");
@@ -83,20 +84,29 @@ function publicDevice(row, now = Date.now()) {
   const age = lastSeen ? now - +lastSeen : Infinity;
   return { id: String(row._id), actorId: String(row.userId), platform, status, features, days, generation,
     lastSuccessfulSync, permissionRevision, number: number ? String(number).padStart(3, "0") : null, name: row.deviceName,
-    firstRegistered: row.createdAt, lastSeen, connection: age <= 90000 ? "online" : age <= 15 * 60000 ? "recent" : lastSeen ? "disconnected" : "unknown" };
+    firstRegistered: row.createdAt, lastSeen, connection: age <= 240000 ? "online" : age <= 15 * 60000 ? "recent" : lastSeen ? "disconnected" : "unknown" };
 }
 
+// Which businesses may use Offline is decided by the Super Admin entitlement in the database, never by a hosting variable.
+// `tenants` is an optional explicit list used only by isolated test hosts; production passes none.
 function createOfflineReadRouter({
-  tenants = (process.env.SMARTKHATA_OFFLINE_READ_TENANTS || "").split(",").filter(objectId),
-  tradingTenants = (process.env.SMARTKHATA_TRADING_OFFLINE_TENANTS || "").split(",").filter(objectId),
+  tenants = [],
   windowsSetup = process.env.SMARTKHATA_WINDOWS_SETUP_URL,
   signingKey = process.env.SMARTKHATA_OFFLINE_READ_PRIVATE_KEY,
 } = {}) {
   const router = express.Router();
   const financialAuthority = createFinancialAuthority();
   const cohort = new Set(tenants);
-  const tradingCohort = new Set(tradingTenants);
-  const provisionalCohort = new Set((process.env.SMARTKHATA_TRADING_PROVISIONAL_TENANTS || "").split(",").filter(objectId));
+  // A business is known to the offline service once the Super Admin has configured it (On or Off). Off businesses stay
+  // known so that a device holding an open offline batch can still reconcile it. Verified-host and entitlement checks follow per route.
+  const configured = async (tenantId) => cohort.has(tenantId) ||
+    (isSyntheticFinancialDatabase() && Boolean(await Package.exists({ _id: tenantId })));
+  // On a verified production host every check below is answered by `access.paid` (the Super Admin entitlement, read fresh in the
+  // same request); only isolated loopback test hosts consult their explicit environment cohorts.
+  const tradingAllowed = async (tenantId, session = null) => entitlementHosted() ||
+    businessMayUseOffline(tenantId, process.env.SMARTKHATA_TRADING_OFFLINE_TENANTS, session);
+  const provisionalAllowed = async (tenantId, session = null) => entitlementHosted() || (
+    await tradingAllowed(tenantId, session) && await businessMayUseOffline(tenantId, process.env.SMARTKHATA_TRADING_PROVISIONAL_TENANTS, session));
   const setupLink = installerLink(windowsSetup);
   const setupAsset = process.env.SMARTKHATA_WINDOWS_TEST_RELEASE_ASSET_ID;
   const setupReadToken = process.env.SMARTKHATA_WINDOWS_TEST_RELEASE_READ_TOKEN;
@@ -105,17 +115,19 @@ function createOfflineReadRouter({
   const directSetup = /^[1-9]\d{0,19}$/.test(setupAsset || "") && Boolean(setupReadToken) &&
     /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(setupRepository || "");
   let signer;
-  if (cohort.size && signingKey) {
-    try { signer = offlineSigner(signingKey); } catch { /* A misconfigured pilot stays disabled. */ }
+  if (signingKey) {
+    try { signer = offlineSigner(signingKey); } catch { /* A misconfigured host stays disabled. */ }
   }
   router.use(requireCurrentWindowsApp());
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (!signer) return res.status(403).json({ code: "OFFLINE_READ_DISABLED" });
     next();
-  }, authenticate, (req, res, next) => {
-    if (!cohort.has(actor(req).tenantId)) return res.status(403).json({ code: "OFFLINE_READ_DISABLED" });
-    next();
+  }, authenticate, async (req, res, next) => {
+    try {
+      if (!await configured(actor(req).tenantId)) return res.status(403).json({ code: "OFFLINE_READ_DISABLED" });
+      next();
+    } catch { res.status(503).json({ code: "OFFLINE_READ_DISABLED" }); }
   });
 
   const handler = (work) => async (req, res) => {
@@ -152,9 +164,10 @@ function createOfflineReadRouter({
     return claims;
   }
 
-  function permitTradingReplica(req, device, access) {
+  async function permitTradingReplica(req, device, access) {
     const scope = "This signed-in installation is outside the authorized Windows Trading accounting scope.";
-    if (!tradingCohort.has(actor(req).tenantId) || !access.enabledModules.trading) throw deny(scope, 403, "OFFLINE_NOT_AVAILABLE");
+    if (!access.reconcileOnly && !await tradingAllowed(actor(req).tenantId)) throw deny(scope, 403, "OFFLINE_NOT_AVAILABLE");
+    if (!access.enabledModules.trading) throw deny(scope, 403, "OFFLINE_NOT_AVAILABLE");
     if (!access.paid.write && !access.reconcileOnly) throw deny("Offline is not enabled for this business.", 403, "OFFLINE_NOT_ENABLED");
     if (access.accountRole !== "owner") throw deny(scope, 403, "OWNER_REQUIRED");
     if (device.offlineRead.platform !== "windows") throw deny(scope, 403, "WINDOWS_REQUIRED");
@@ -174,7 +187,7 @@ function createOfflineReadRouter({
 
   router.get("/status", handler(async (req) => {
     const access = await currentAccess(req);
-    const tradingReplica = access.accountRole === "owner" && access.paid.write && access.enabledModules.trading && tradingCohort.has(actor(req).tenantId);
+    const tradingReplica = access.accountRole === "owner" && access.paid.write && access.enabledModules.trading && await tradingAllowed(actor(req).tenantId);
     return { ...actor(req), enabled: access.paid.read, package: access.paid, owner: access.accountRole === "owner",
       tradingReplica, windowsSetup: tradingReplica ? setupLink : null, windowsSetupDirect: Boolean(tradingReplica && directSetup), features: projections.trading };
   }));
@@ -184,7 +197,7 @@ function createOfflineReadRouter({
     const { tenantId, actorId } = actor(req);
     const access = await currentAccess(req);
     if (!directSetup || actorId !== tenantId || !access.paid.write || access.accountRole !== "owner" ||
-        !access.enabledModules.trading || !tradingCohort.has(tenantId)) throw deny();
+        !access.enabledModules.trading || !await tradingAllowed(tenantId)) throw deny();
     const target = `https://api.github.com/repos/${setupRepository}/releases/assets/` + setupAsset;
     const upstream = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: {
       Authorization: "Bearer " + setupReadToken, Accept: "application/octet-stream", "User-Agent": "SmartKhata-Installer",
@@ -219,15 +232,15 @@ function createOfflineReadRouter({
     await checkInstallation(req, device.offlineRead.loginInstallation);
     let checked;
     if (purpose === "trading-replica") {
-      permitTradingReplica(req, device, access);
+      await permitTradingReplica(req, device, access);
       const { cursor } = req.body;
       if (typeof cursor === "string" && cursor.length <= 1200 &&
           await replicaRevisionCurrent({ device, ...who, cursor, signer })) checked = hashPayload(cursor);
     }
     if (purpose === "trading-provisional") {
       access = await withReconciliation(who.tenantId, device._id, access);
-      permitTradingReplica(req, device, access);
-      if (!provisionalCohort.has(who.tenantId)) throw deny(undefined, 403, "OFFLINE_NOT_AVAILABLE");
+      await permitTradingReplica(req, device, access);
+      if (!access.reconcileOnly && !await provisionalAllowed(who.tenantId)) throw deny(undefined, 403, "OFFLINE_NOT_AVAILABLE");
     }
     if (purpose === "prepare-check") {
       checkFreshLogin(req, now);
@@ -277,7 +290,7 @@ function createOfflineReadRouter({
         }).session(session).lean();
         if (!device) throw deny("The device was revoked or replaced.");
         await checkInstallation(req, device.offlineRead.loginInstallation);
-        permitTradingReplica(req, device, access);
+        await permitTradingReplica(req, device, access);
         return accountingReplica({ device, ...actor(req), access, request, signer, session });
       }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
     } finally { await session.endSession(); }
@@ -290,7 +303,9 @@ function createOfflineReadRouter({
         Buffer.byteLength(JSON.stringify(request)) > 60000) throw deny("The provisional writer request is invalid.", 400);
     const claims = readChallenge(req, "trading-provisional", request);
     const actorScope = actor(req);
-    if (!provisionalCohort.has(actorScope.tenantId)) throw deny();
+    // Off businesses are refused here unless this device still holds an open batch (reconcile-only; posting re-checks it).
+    if (!await provisionalAllowed(actorScope.tenantId) && !await ProvisionalBatch.exists({ tenantId: actorScope.tenantId,
+      state: { $ne: "closed" }, "binding.deviceId": claims.deviceId })) throw deny();
     if (request.recoverExpired === true) {
       if (request.action !== "freeze" || request.offset !== 0) throw deny();
       checkFreshLogin(req, Date.now());
@@ -312,7 +327,7 @@ function createOfflineReadRouter({
         const device = await UserDevice.findOne(filter).session(session).lean();
         if (!device) throw deny("The device was revoked or replaced.");
         await checkInstallation(req, device.offlineRead.loginInstallation);
-        permitTradingReplica(req, device, access);
+        await permitTradingReplica(req, device, access);
         await UserDevice.collection.updateOne(filter, { $inc: { financialSyncFence: 1 } }, { session });
         const who = { ...actorScope, deviceId: claims.deviceId, installationId: device.offlineRead.installationId,
           generation: claims.generation };
@@ -342,8 +357,8 @@ function createOfflineReadRouter({
     const { device, claims } = await provedDevice(req, "prepare-check");
     preparationEligibility(access, device, claims.deviceId);
     const state = await financialAuthority.status(req);
-    const provisional = tradingCohort.has(actor(req).tenantId) && provisionalCohort.has(actor(req).tenantId);
-    if (provisional) permitTradingReplica(req, device, access);
+    const provisional = await provisionalAllowed(actor(req).tenantId);
+    if (provisional) await permitTradingReplica(req, device, access);
     return { package: access.paid.state, device: publicDevice(device, now), authority: state.state,
       preparationAvailable: provisional, provisional, blockers: provisional ? [] : state.blockers };
   }));

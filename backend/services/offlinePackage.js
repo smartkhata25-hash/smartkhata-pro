@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 const { Authority } = require("../models/FinancialAuthority");
 const User = require("../models/User");
 const Device = require("../models/UserDevice");
-const { assertSyntheticFinancialDatabase } = require("./financialFence");
+const { assertSyntheticFinancialDatabase, isSyntheticFinancialDatabase } = require("./financialFence");
 
 const schema = new mongoose.Schema({ _id: String, version: Number, grantFence: Number, settings: mongoose.Schema.Types.Mixed,
   history: [mongoose.Schema.Types.Mixed] }, { autoCreate: false, autoIndex: false, versionKey: false });
@@ -164,7 +164,9 @@ async function setOfflineEntitlement(tenantId, actorId, input) {
 }
 
 async function listOfflineEntitlements({ q = "", status = "all", page = 1, size = 20 } = {}) {
-  assertSyntheticFinancialDatabase();
+  // Reading is always allowed so the Admin Panel can show the real state, including a host that is not (yet) verified for
+  // offline financial work or an active emergency kill switch. Changing a setting still requires the verified host.
+  const host = { ready: isSyntheticFinancialDatabase(), killSwitch: offlineKillSwitchActive() };
   const limit = Math.min(Math.max(Number.parseInt(size, 10) || 20, 5), 50);
   const search = String(q).trim().slice(0, 80);
   const filter = { ...ownerFilter, ...(search && { $or: ["businessName", "name", "fullName", "email"]
@@ -190,11 +192,12 @@ async function listOfflineEntitlements({ q = "", status = "all", page = 1, size 
   ]);
   const deviceCount = new Map(devices.map(({ _id, count }) => [String(_id), count]));
   const pending = new Set(busy.map(({ tenantId }) => tenantId));
-  return { total, page: current, pages, size: limit, counts: { all: owners, enabled: enabledCount, disabled: owners - enabledCount },
+  return { total, page: current, pages, size: limit, host, counts: { all: owners, enabled: enabledCount, disabled: owners - enabledCount },
     rows: users.map((user) => {
       const row = byId.get(String(user._id));
+      const enabled = evaluatePackage(row?.settings).write;
       return { id: String(user._id), business: user.businessName || user.name || "", owner: user.fullName || user.name || "", email: user.email,
-        enabled: evaluatePackage(row?.settings).write, legacy: Boolean(row?.settings && row.settings.mode !== ENTITLEMENT),
+        enabled, effective: enabled && host.ready && !host.killSwitch, legacy: Boolean(row?.settings && row.settings.mode !== ENTITLEMENT),
         changedAt: row?.settings?.changedAt ?? null, version: row?.version ?? 0, devices: deviceCount.get(String(user._id)) ?? 0,
         reconciling: pending.has(String(user._id)) };
     }) };

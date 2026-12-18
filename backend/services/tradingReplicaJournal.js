@@ -1,6 +1,6 @@
 const { Authority } = require("../models/FinancialAuthority");
 const { ReplicaChange } = require("../models/FinancialSync");
-const { isSyntheticFinancialDatabase } = require("./financialFence");
+const { isSyntheticFinancialDatabase, businessMayUseOffline, entitlementHosted } = require("./financialFence");
 const { key } = require("./syncProtocol");
 
 const retention = 7 * 86400000;
@@ -10,7 +10,10 @@ const idList = (values = []) => [...new Set(values.filter(Boolean).map(String))]
 
 async function recordTradingReplicaChange(owner, details, session) {
   const tenantId = String(owner);
-  if (!isSyntheticFinancialDatabase() || !(process.env.SMARTKHATA_TRADING_OFFLINE_TENANTS || "").split(",").includes(tenantId)) return;
+  if (!isSyntheticFinancialDatabase()) return;
+  // On a production host only businesses the Super Admin enabled have a connected-writer authority row (checked below), so no
+  // separate lookup is needed; isolated test hosts use their explicit cohort.
+  if (!entitlementHosted() && !await businessMayUseOffline(tenantId, process.env.SMARTKHATA_TRADING_OFFLINE_TENANTS, session)) return;
   if (!session?.inTransaction()) throw new Error("A Trading replica change requires the posting transaction.");
   const authority = await Authority.findById(tenantId).select("fence").session(session).lean();
   if (!Number.isSafeInteger(authority?.fence) || authority.fence < 1) return;

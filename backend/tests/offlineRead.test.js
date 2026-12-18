@@ -55,7 +55,7 @@ test("offline read endpoints use enrolled devices and permission-filtered snapsh
   t.after(() => { delete require.cache[mail]; });
   app.use("/api/auth", require("../routes/authRoutes"));
   app.use("/api/offline-read", createOfflineReadRouter({ tenants: [tenantId, String(outsider._id)], signingKey }));
-  app.use("/disabled", createOfflineReadRouter({ tenants: [], signingKey }));
+  app.use("/disabled", createOfflineReadRouter({ tenants: [], signingKey: "" }));
   await Promise.all(mongoose.modelNames().map((name) => mongoose.model(name).init()));
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");

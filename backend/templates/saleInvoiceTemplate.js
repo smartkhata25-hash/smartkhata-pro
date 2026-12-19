@@ -377,7 +377,7 @@ ${
 </head>
 
 <body>
-<div class="container">
+<div class="container" data-document-number="${escapeReference(documentInfo?.billNo ?? "")}">
 
 ${
   header

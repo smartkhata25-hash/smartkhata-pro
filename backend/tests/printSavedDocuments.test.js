@@ -6,6 +6,8 @@ const Product = require("../models/Product");
 const { buildSaleInvoicePrint, buildSaleReturnPrint, buildQuotationPrint, buildPurchaseInvoicePrint } = require("../services/printBuilder");
 const generateHtml = require("../templates/saleInvoiceTemplate");
 const { formatReferencesForDisplay } = require("../utils/referenceDisplay");
+const { resolvePrintLanguage } = require("../utils/printLanguage");
+const { invoiceHtml } = require("../services/tradingInvoicePrint");
 
 const id = () => new mongoose.Types.ObjectId();
 const settings = (width = "standard") => {
@@ -58,4 +60,29 @@ test("the reference formatter walks plain data only and survives circular struct
   assert.ok(out.oid instanceof mongoose.Types.ObjectId);
   assert.ok(out.when instanceof Date);
   assert.equal(formatReferencesForDisplay(populatedInvoice().items[0]).quantity, 1);
+});
+
+test("the selected print language wins, then the stored document language, then English", () => {
+  assert.equal(resolvePrintLanguage("en", "ur"), "en");
+  assert.equal(resolvePrintLanguage("ur", "en"), "ur");
+  assert.equal(resolvePrintLanguage(undefined, "ur"), "ur");
+  assert.equal(resolvePrintLanguage("fr", "de"), "en");
+  assert.equal(resolvePrintLanguage(undefined, undefined), "en");
+});
+
+test("an offline sale return prints with Sale Return settings and the verified customer total balance, never an invented one", () => {
+  const plain = settings();
+  const returns = { ...plain.saleReturn, settings: { ...plain.saleReturn.settings, showCustomerTotalBalance: true, showBy: true } };
+  const sales = { ...plain.sales, settings: { ...plain.sales.settings, showCustomerTotalBalance: false } };
+  const source = { type: "sale-return.create", number: "R-4", businessDate: "2026-12-18", partyName: "Ali", partyPhone: "0300", gross: 1500, discount: 0, net: 1500, paid: 0,
+    outstanding: 0, paymentType: "credit", lines: [{ productId: "p", quantity: 1, price: 1500, total: 1500 }] };
+  const input = { expectedNumber: "R-4", source, state: "queued", products: { p: { name: "Rice", unit: "kg" } }, company: { name: "Test", address: "" } };
+  for (const lang of ["en", "ur"]) {
+    const withReturnSettings = invoiceHtml({ ...input, printing: { sales, purchase: plain.purchase, saleReturn: returns }, customerTotalBalance: 6000 }, lang);
+    assert.ok(withReturnSettings.includes("6,000"), "Sale Return settings show the balance");
+    assert.ok(!invoiceHtml({ ...input, printing: { sales: plain.sales, purchase: plain.purchase, saleReturn: sales } , customerTotalBalance: 6000 }, lang).includes("6,000"), "disabled Sale Return setting hides it");
+    assert.ok(!invoiceHtml({ ...input, printing: { sales, purchase: plain.purchase, saleReturn: returns } }, lang).includes("6,000"), "an unknown balance is not invented");
+    // older offline snapshots without Sale Return settings keep printing with the sales settings
+    assert.ok(invoiceHtml({ ...input, printing: { sales: plain.sales, purchase: plain.purchase }, customerTotalBalance: 6000 }, lang).includes("6,000"));
+  }
 });

@@ -245,7 +245,8 @@ function registerTradingReplica(ipcMain, getWindow, runtime, safeStorage, Browse
           if (!["en", "ur"].includes(language) || !["print", "pdf", "preview"].includes(format)) return { error: "DENIED" };
           const invoice = await provisional.open(id);
           if (!invoice || invoice.state === "rejected") return { error: "DENIED" };
-          const header = invoice.printing?.[["purchase.create", "purchase-return.create", "pay-bill.create"].includes(invoice.source.type) ? "purchase" : "sales"]?.header;
+          const purchaseDocument = ["purchase.create", "purchase-return.create", "pay-bill.create"].includes(invoice.source.type);
+          const header = invoice.printing?.[purchaseDocument ? "purchase" : invoice.source.type === "sale-return.create" && invoice.printing?.saleReturn ? "saleReturn" : "sales"]?.header;
           const localLogo = header?.showLogo ? await logos?.logo(header.logoUrl) : "";
           const html = invoiceHtml(invoice, language, { localLogo, pdf: format !== "preview" });
           if (format === "preview") return { value: html };

@@ -1,4 +1,4 @@
-const { buildSaleInvoicePrint, buildPurchaseInvoicePrint } = require("./printBuilder");
+const { buildSaleInvoicePrint, buildSaleReturnPrint, buildPurchaseInvoicePrint } = require("./printBuilder");
 const generateInvoiceHtml = require("../templates/saleInvoiceTemplate");
 const { parseBusinessDateTime } = require("../utils/businessDate");
 
@@ -18,10 +18,12 @@ const operationTitles = {
   "opening.account": ["Opening Balance", "ابتدائی بیلنس"], "asset.sell": ["Business Asset Sale", "کاروباری اثاثے کی فروخت"],
 };
 
-function invoiceHtml({ expectedNumber, source, state, products, company, printing, tenders = [] }, language = "en", { localLogo, pdf = false } = {}) {
+function invoiceHtml({ expectedNumber, source, state, products, company, printing, tenders = [], customerTotalBalance }, language = "en", { localLogo, pdf = false } = {}) {
   const lang = language === "ur" ? "ur" : "en";
   const purchase = ["purchase.create", "purchase-return.create", "pay-bill.create"].includes(source.type);
-  const docType = purchase ? "purchase" : "sales";
+  // A sale return prints with its own Sale Return settings (as online); snapshots taken before those were stored use the sales settings.
+  const saleReturn = source.type === "sale-return.create" && Boolean(printing?.saleReturn);
+  const docType = purchase ? "purchase" : saleReturn ? "saleReturn" : "sales";
   const settings = printing?.[docType];
   const header = settings?.header ?? {};
   const logo = typeof localLogo === "string" && localLogo.length <= 250000 && image.test(localLogo) && header.showLogo ? localLogo : "";
@@ -29,7 +31,7 @@ function invoiceHtml({ expectedNumber, source, state, products, company, printin
     phone: escapeHtml(header.phone), showCompanyAddress: header.showCompanyAddress !== false, showCompanyPhone: header.showCompanyPhone !== false,
     showLogo: Boolean(logo), logoUrl: logo, footerMessage: escapeHtml(header.footerMessage) }, settings: { ...defaults, ...settings?.settings },
     layout: settings?.layout ?? {} };
-  const builder = purchase ? buildPurchaseInvoicePrint : buildSaleInvoicePrint;
+  const builder = purchase ? buildPurchaseInvoicePrint : saleReturn ? buildSaleReturnPrint : buildSaleInvoicePrint;
   const items = source.lines.map((item) => ({ ...item, name: escapeHtml(products[item.productId]?.name), unit: escapeHtml(products[item.productId]?.unit),
     total: item.total }));
   if (["stock.adjust", "stock.opening"].includes(source.type) && items.length) {
@@ -51,6 +53,8 @@ function invoiceHtml({ expectedNumber, source, state, products, company, printin
   const built = builder({ billNo: source.number, invoiceDate: parseBusinessDateTime(source.businessDate, "00:00"),
     customerName: escapeHtml(source.partyName), customerPhone: escapeHtml(source.partyPhone), totalAmount: source.gross,
     discountAmount: source.discount, grandTotal: source.net, paidAmount: source.paid, balance: source.outstanding,
+    // The customer's total account balance exactly as verified on this device when the document was saved; absent when unknown.
+    ...(Number.isFinite(customerTotalBalance) && !purchase && { customerTotalBalance }),
     paymentType: source.paymentType, status: source.paid >= source.net ? "paid" : source.paid ? "partial" : "unpaid",
     items }, { [docType]: documentSettings });
   const heading = operationTitles[source.type]?.[lang === "ur" ? 1 : 0];

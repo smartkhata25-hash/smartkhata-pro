@@ -4,6 +4,7 @@ const { defaultSettings } = require("./printSettingController");
 const { buildQuotationPrint } = require("../services/printBuilder");
 const { generatePdfFromHtml } = require("../services/pdfService");
 const generateSaleInvoiceHTML = require("../templates/saleInvoiceTemplate");
+const { resolvePrintLanguage } = require("../utils/printLanguage");
 
 const getUserId = (req) => req.user?.id || req.userId;
 
@@ -26,7 +27,7 @@ const buildHtml = async (req, isPdf = false) => {
   if (!quotation) return null;
   const printSetting = await loadPrintSetting(userId);
   const built = buildQuotationPrint(quotation, printSetting);
-  built.lang = req.query.lang === "ur" ? "ur" : quotation.lang || "en";
+  built.lang = resolvePrintLanguage(req.query.lang, quotation.lang);
   built.page = { ...built.page, isPdf };
   return { quotation, html: generateSaleInvoiceHTML(built) };
 };

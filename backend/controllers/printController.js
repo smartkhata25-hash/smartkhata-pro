@@ -13,6 +13,7 @@ const {
 } = require("../services/printBuilder");
 const { generatePdfFromHtml } = require("../services/pdfService");
 const generateSaleInvoiceHTML = require("../templates/saleInvoiceTemplate");
+const { resolvePrintLanguage } = require("../utils/printLanguage");
 const { buildTravelInvoicePrint } = require("../services/travel/travelPrintBuilder");
 const { renderTravelInvoiceHtml } = require("../templates/travelInvoiceTemplate");
 
@@ -320,7 +321,7 @@ const generateSavedSalePdf = async (req, res) => {
 
     const built = buildSaleInvoicePrint(invoiceWithBalance, printSetting);
 
-    built.lang = req.query.lang || "en";
+    built.lang = resolvePrintLanguage(req.query.lang, invoice.lang);
 
     built.page = {
       ...built.page,
@@ -344,6 +345,53 @@ const generateSavedSalePdf = async (req, res) => {
     return res.status(500).json({
       message: "PDF generation failed",
     });
+  }
+};
+
+// SAVED SALE RETURN PDF (same document as the saved sale return preview: settings, language and account balance)
+
+const generateSavedSaleReturnPdf = async (req, res) => {
+  try {
+    const userId = req.user?.id || req.userId;
+
+    const refund = await RefundInvoice.findOne({
+      _id: req.params.id,
+      createdBy: userId,
+    }).populate("items.productId", "name description uom unit");
+
+    if (!refund) {
+      return res.status(404).json({ message: "Sale return not found" });
+    }
+
+    const printSetting = await PrintSetting.findOne({ userId });
+
+    if (!printSetting || !printSetting.saleReturn) {
+      return res.status(400).json({ message: "Print settings not found" });
+    }
+
+    const refundWithBalance = await attachCustomerTotalBalance(refund, userId);
+
+    const built = buildSaleReturnPrint(refundWithBalance, printSetting);
+
+    built.lang = resolvePrintLanguage(req.query.lang, refund.lang);
+
+    built.page = {
+      ...built.page,
+      isPdf: true,
+    };
+
+    const pdfBuffer = await generatePdfFromHtml(generateSaleInvoiceHTML(built));
+
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename=SaleReturn-${built.documentInfo.billNo}.pdf`,
+      "Content-Length": pdfBuffer.length,
+    });
+
+    return res.send(pdfBuffer);
+  } catch (err) {
+    console.error("❌ Saved Sale Return PDF Error:", err);
+    return res.status(500).json({ message: "PDF generation failed" });
   }
 };
 
@@ -399,7 +447,7 @@ const getSaleInvoiceHtml = async (req, res) => {
       _id: id,
       createdBy: userId,
       isDeleted: false,
-    }).populate("items.productId", "name");
+    }).populate("items.productId", "name description uom unit");
 
     if (!invoice) {
       return res.status(404).send("Sale invoice not found");
@@ -411,9 +459,12 @@ const getSaleInvoiceHtml = async (req, res) => {
       return res.status(400).send("Print settings not found");
     }
 
-    const built = buildSaleInvoicePrint(invoice, printSetting);
+    // Same account balance as the saved PDF: read from the accounting entries, never added to the invoice again.
+    const invoiceWithBalance = await attachCustomerTotalBalance(invoice, userId);
 
-    built.lang = req.query.lang || "en";
+    const built = buildSaleInvoicePrint(invoiceWithBalance, printSetting);
+
+    built.lang = resolvePrintLanguage(req.query.lang, invoice.lang);
 
     const html = generateSaleInvoiceHTML(built);
 
@@ -438,7 +489,7 @@ const getSaleReturnHtml = async (req, res) => {
     const refund = await RefundInvoice.findOne({
       _id: id,
       createdBy: userId,
-    }).populate("items.productId", "name");
+    }).populate("items.productId", "name description uom unit");
 
     if (!refund) {
       return res.status(404).send("Sale return not found");
@@ -454,7 +505,7 @@ const getSaleReturnHtml = async (req, res) => {
 
     const built = buildSaleReturnPrint(refundWithBalance, printSetting);
 
-    built.lang = req.query.lang || "en";
+    built.lang = resolvePrintLanguage(req.query.lang, refund.lang);
 
     const html = generateSaleInvoiceHTML(built);
 
@@ -578,5 +629,6 @@ module.exports = {
   generatePreviewSettingsHtml,
   getSaleReturnHtml,
   generateSavedSalePdf,
+  generateSavedSaleReturnPdf,
   generateSaleReturnPdf,
 };

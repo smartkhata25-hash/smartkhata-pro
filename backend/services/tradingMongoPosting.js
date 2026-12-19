@@ -39,7 +39,7 @@ const { accountingRules } = require("./tradingCommandCatalogue");
 // Print settings store only the logo key, so the address is derived the same way the online print templates derive it.
 function withLogoAddresses(printing) {
   const base = process.env.R2_PUBLIC_URL;
-  for (const side of ["sales", "purchase"]) {
+  for (const side of ["sales", "purchase", "saleReturn"]) {
     const header = printing?.[side]?.header;
     if (base && header?.logoKey) header.logoUrl = `${base}/${header.logoKey}`;
   }
@@ -269,7 +269,7 @@ function createTradingMongoPosting({ beforePersist } = {}) {
         customerLedger: who.allows("trading", "customers.view_ledger"), supplierLedger: who.allows("trading", "suppliers.view_ledger"),
         accountLedger: who.allows("trading", "accounts.view_transactions") },
       company: { name: owner.businessName || owner.name, address: owner.address || "" },
-        printing: settings ? withLogoAddresses(JSON.parse(JSON.stringify({ sales: settings.sales ?? null, purchase: settings.purchase ?? null }))) : null };
+        printing: settings ? withLogoAddresses(JSON.parse(JSON.stringify({ sales: settings.sales ?? null, purchase: settings.purchase ?? null, saleReturn: settings.saleReturn ?? null }))) : null };
     },
     async calculate({ command, number, who, session }) {
       requireTestTransaction(session);

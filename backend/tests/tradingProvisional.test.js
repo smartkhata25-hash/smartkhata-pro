@@ -175,6 +175,9 @@ test("provisional Sale and Purchase reconcile through authenticated HTTP and the
   const buyerLedger = await windows.partyLedger("customer", buyer.id, { from: "", through: "" });
   assert.equal(buyerLedger.ledger[0].debit, 24);
   assert.equal(buyerLedger.ledger[0].balance, buyerLedger.openingBalance + 24);
+  // The printed customer total balance is the verified local account balance with this sale applied, never added twice.
+  assert.equal(sale.customerTotalBalance, buyerLedger.ledger[0].balance);
+  assert.equal(purchase.customerTotalBalance, undefined);
   const vendorLedger = await windows.partyLedger("supplier", vendor.id, { from: "", through: "" });
   assert.equal(vendorLedger.ledger[0].credit, 12);
   assert.equal(vendorLedger.ledger[0].balance, vendorLedger.openingBalance + 12);

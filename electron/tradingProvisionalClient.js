@@ -17,6 +17,20 @@ const inProgress = new Set(["active", "frozen", "verified"]);
 // role; customer and supplier balances keep their own account direction.
 const shownBalance = (party, account) => account?.balance === undefined ? undefined :
   party.kind === "party" && account.normalBalance === "credit" ? -account.balance : account.balance;
+// The customer's total account balance after a sale or sale return is saved: the verified local account balance with this entry
+// applied (the same figure the online print reads from the accounting entries). Never requested from the network and never
+// guessed: unknown when the party or its verified account is missing; a sale with no party has no account (online prints 0).
+function totalBalanceAfter(state, effects) {
+  const { source } = effects;
+  if (!["sale.create", "sale-return.create"].includes(source.type)) return undefined;
+  if (!source.partyId) return 0;
+  const party = state.parties.find(({ id }) => id === source.partyId);
+  const account = party && state.accounts[party.account];
+  if (!account || account.balance === undefined) return undefined;
+  const after = effects.account?.find(({ id }) => id === party.account);
+  const shown = shownBalance(party, { ...account, balance: after?.balance ?? account.balance });
+  return Number.isFinite(shown) ? shown : undefined;
+}
 const draftHash = ({ draft, effectHash }) => hashPayload([draft, effectHash]);
 // Rows for one account: the verified balance when the offline copy was taken, then every local entry posting to it.
 // The result must end at the current local balance, otherwise it is refused rather than shown incomplete.
@@ -481,7 +495,9 @@ function createTradingProvisionalClient({ api, anchor, store, refreshAccounting,
       const number = provisionalNumber(batchId, draft.localSequence);
       const effects = local.calculate(command, number, baseline.state);
       const lines = effects.source.lines ?? [];
+      const customerTotalBalance = totalBalanceAfter(baseline.state, effects);
       const invoice = { source: effects.source, company: baseline.company, printing: baseline.printing, warnings: [],
+        ...(customerTotalBalance !== undefined && { customerTotalBalance }),
         products: Object.fromEntries(lines.filter(({ productId }) => productId).map(({ productId }) => [productId, baseline.state.products[productId]])),
         tenders: effects.payments.map(({ accountId, amount, tender }) => ({ amount, tender, account: baseline.state.accounts[accountId]?.name ?? "" })) };
       const entry = { draft, invoice, journal: effects.journal, changes: local.changesOf(command, effects, baseline.state), effectHash: reconciliationHash(effects) };

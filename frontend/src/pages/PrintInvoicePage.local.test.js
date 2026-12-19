@@ -1,4 +1,4 @@
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import PrintInvoicePage from './PrintInvoicePage';
 
 const mockNavigate = jest.fn();
@@ -85,6 +85,30 @@ test('an online saved invoice loads once by its id and prints once', async () =>
   await waitFor(() => expect(document.getElementById('doc')).not.toBeNull());
   act(() => { jest.advanceTimersByTime(5000); });
   expect(global.fetch).toHaveBeenCalledTimes(1);
-  expect(global.fetch.mock.calls[0][0]).toMatch(/\/api\/print\/sale-html\/saved-1$/);
+  expect(global.fetch.mock.calls[0][0]).toMatch(/\/api\/print\/sale-html\/saved-1\?lang=en$/);
   expect(window.print).toHaveBeenCalledTimes(1);
+});
+
+describe('selected language and document number on saved documents', () => {
+  const numbered = html.replace('<div class="container">', '<div class="container" data-document-number="INV-1045">');
+  afterEach(() => localStorage.removeItem('lang'));
+
+  test.each([['ur'], ['en']])('Preview, Print, PDF and Share all carry the selected language (%s)', async (lang) => {
+    localStorage.setItem('lang', lang);
+    mockParams = { type: 'sale', id: 'saved-1' };
+    mockState = { autoPrint: false, returnTo: '/create-sale' };
+    global.fetch = jest.fn(async (url) => (String(url).includes('/sale-pdf/') ? { ok: true, blob: async () => new Blob(['%PDF'], { type: 'application/pdf' }) } : reply(200, numbered)));
+    window.URL.createObjectURL = jest.fn(() => 'blob:x');
+    window.URL.revokeObjectURL = jest.fn();
+    const names = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () { names.push(this.download); });
+    render(<PrintInvoicePage />);
+    await waitFor(() => expect(document.getElementById('doc')).not.toBeNull());
+    expect(global.fetch.mock.calls[0][0]).toMatch(new RegExp(`/api/print/sale-html/saved-1\\?lang=${lang}$`));
+    const [, download] = screen.getAllByRole('button');
+    await act(async () => { fireEvent.click(download); });
+    await waitFor(() => expect(names).toEqual(['Invoice-INV-1045.pdf']));
+    expect(global.fetch.mock.calls[1][0]).toMatch(new RegExp(`/api/print/sale-pdf/saved-1\\?lang=${lang}$`));
+    click.mockRestore();
+  });
 });

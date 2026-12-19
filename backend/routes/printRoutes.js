@@ -103,6 +103,12 @@ router.get(
   printController.getSaleReturnHtml,
 );
 
+router.get(
+  "/sale-return-pdf/:id",
+  authMiddleware,
+  printController.generateSavedSaleReturnPdf,
+);
+
 router.get("/purchase-html/:id", authMiddleware, getPurchaseInvoiceHtml);
 
 router.get("/purchase-pdf/:id", authMiddleware, generateSavedPurchasePdf);

@@ -16,6 +16,20 @@ const readPrintableHtml = async (response) => {
   return text;
 };
 
+// The document number the server printed (shared by Invoice, Sale Return and Quotation), used to name PDF files.
+const readDocumentNumber = (markup) => {
+  const match = /data-document-number="([^"]*)"/.exec(markup || '');
+  if (!match) return '';
+  return match[1]
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+};
+
 const PrintInvoicePage = () => {
   const { type, id } = useParams();
   const location = useLocation();
@@ -34,6 +48,11 @@ const PrintInvoicePage = () => {
     (type === 'quotation' && id ? `/create-sale?quotationId=${id}` : '/create-sale');
 
   const isPreview = location.state?.isPreview;
+  // The language selected for this print: Preview, Print, Download PDF and Share PDF all use the same one.
+  const printLang = getCurrentLanguage();
+  const langQuery = `?lang=${encodeURIComponent(printLang)}`;
+  const documentNumber = readDocumentNumber(html);
+  const withLang = (invoiceData) => ({ ...invoiceData, lang: invoiceData?.lang || printLang });
 
   useEffect(() => {
     const fetchHtml = async () => {
@@ -63,7 +82,7 @@ const PrintInvoicePage = () => {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify(location.state.invoiceData),
+            body: JSON.stringify(withLang(location.state.invoiceData)),
           });
 
           setHtml(await readPrintableHtml(res));
@@ -73,7 +92,7 @@ const PrintInvoicePage = () => {
 
         /* ================= SAVED INVOICE ================= */
         if (type === 'sale') {
-          const res = await fetch(`${API}/api/print/sale-html/${id}`, {
+          const res = await fetch(`${API}/api/print/sale-html/${id}${langQuery}`, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
@@ -83,7 +102,7 @@ const PrintInvoicePage = () => {
         }
 
         if (type === 'refund') {
-          const res = await fetch(`${API}/api/print/sale-return-html/${id}`, {
+          const res = await fetch(`${API}/api/print/sale-return-html/${id}${langQuery}`, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
@@ -93,7 +112,7 @@ const PrintInvoicePage = () => {
         }
 
         if (type === 'quotation') {
-          const res = await fetch(`${API}/api/print/quotation-html/${id}`, {
+          const res = await fetch(`${API}/api/print/quotation-html/${id}${langQuery}`, {
             headers: {
               Authorization: `Bearer ${token}`,
             },
@@ -110,7 +129,7 @@ const PrintInvoicePage = () => {
     };
 
     fetchHtml();
-  }, [id, type, isPreview, isLocal, location.state]);
+  }, [id, type, isPreview, isLocal, location.state, langQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!html || !autoPrint) return;
@@ -214,7 +233,7 @@ const PrintInvoicePage = () => {
                       'Content-Type': 'application/json',
                       Authorization: `Bearer ${token}`,
                     },
-                    body: JSON.stringify(location.state.invoiceData),
+                    body: JSON.stringify(withLang(location.state.invoiceData)),
                   });
                 }
 
@@ -225,13 +244,13 @@ const PrintInvoicePage = () => {
                       'Content-Type': 'application/json',
                       Authorization: `Bearer ${token}`,
                     },
-                    body: JSON.stringify(location.state.invoiceData),
+                    body: JSON.stringify(withLang(location.state.invoiceData)),
                   });
                 }
               } else {
                 /* ================= SAVED PDF ================= */
                 if (type === 'sale') {
-                  res = await fetch(`${API}/api/print/sale-pdf/${id}`, {
+                  res = await fetch(`${API}/api/print/sale-pdf/${id}${langQuery}`, {
                     headers: {
                       Authorization: `Bearer ${token}`,
                     },
@@ -239,7 +258,7 @@ const PrintInvoicePage = () => {
                 }
 
                 if (type === 'refund') {
-                  res = await fetch(`${API}/api/print/sale-return-pdf/${id}`, {
+                  res = await fetch(`${API}/api/print/sale-return-pdf/${id}${langQuery}`, {
                     headers: {
                       Authorization: `Bearer ${token}`,
                     },
@@ -247,7 +266,7 @@ const PrintInvoicePage = () => {
                 }
 
                 if (type === 'quotation') {
-                  res = await fetch(`${API}/api/print/quotation-pdf/${id}`, {
+                  res = await fetch(`${API}/api/print/quotation-pdf/${id}${langQuery}`, {
                     headers: {
                       Authorization: `Bearer ${token}`,
                     },
@@ -262,10 +281,11 @@ const PrintInvoicePage = () => {
 
               const billNo =
                 location.state?.quotationNo ||
+                documentNumber ||
                 location.state?.invoiceData?.billNo ||
                 id ||
                 'Preview';
-              const filePrefix = type === 'quotation' ? 'Quotation' : 'Invoice';
+              const filePrefix = type === 'quotation' ? 'Quotation' : type === 'refund' ? 'SaleReturn' : 'Invoice';
 
               const a = document.createElement('a');
               a.href = url;
@@ -313,14 +333,14 @@ const PrintInvoicePage = () => {
                   headers: {
                     'Content-Type': 'application/json',
                   },
-                  body: JSON.stringify(location.state.invoiceData),
+                  body: JSON.stringify(withLang(location.state.invoiceData)),
                 };
               } else if (type === 'sale') {
-                pdfUrl = `${API}/api/print/sale-pdf/${id}`;
+                pdfUrl = `${API}/api/print/sale-pdf/${id}${langQuery}`;
               } else if (type === 'refund') {
-                pdfUrl = `${API}/api/print/sale-return-pdf/${id}`;
+                pdfUrl = `${API}/api/print/sale-return-pdf/${id}${langQuery}`;
               } else if (type === 'quotation') {
-                pdfUrl = `${API}/api/print/quotation-pdf/${id}`;
+                pdfUrl = `${API}/api/print/quotation-pdf/${id}${langQuery}`;
               }
 
               if (!pdfUrl) {
@@ -329,6 +349,7 @@ const PrintInvoicePage = () => {
 
               const billNo =
                 location.state?.quotationNo ||
+                documentNumber ||
                 location.state?.invoiceData?.billNo ||
                 id ||
                 'Preview';

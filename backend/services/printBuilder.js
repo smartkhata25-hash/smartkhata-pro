@@ -118,7 +118,8 @@ const buildInvoice = (data, docConfig, title) => {
 
     /* ================= ITEMS ================= */
     items: (data.items || []).map((item) => ({
-      productId: item.productId,
+      // Print data holds scalar identifiers only: a populated product document (Mongoose internals) never enters it.
+      productId: item.productId?._id != null ? String(item.productId._id) : item.productId == null ? item.productId : String(item.productId),
       name: printText(item.postedProduct?.name) ?? (item.name || item.productId?.name || ""),
       description: printText(item.postedProduct?.description) ?? (item.description || item.productId?.description || ""),
       uom: printText(item.postedProduct?.unit) ?? (item.uom || item.unit || item.productId?.uom || item.productId?.unit || ""),

@@ -1,0 +1,61 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const mongoose = require("mongoose");
+const Invoice = require("../models/Invoice");
+const Product = require("../models/Product");
+const { buildSaleInvoicePrint, buildSaleReturnPrint, buildQuotationPrint, buildPurchaseInvoicePrint } = require("../services/printBuilder");
+const generateHtml = require("../templates/saleInvoiceTemplate");
+const { formatReferencesForDisplay } = require("../utils/referenceDisplay");
+
+const id = () => new mongoose.Types.ObjectId();
+const settings = (width = "standard") => {
+  const doc = { header: { companyName: "Test Traders", address: "Lahore", phone: "0300", showCompanyAddress: true, showCompanyPhone: true, showLogo: false },
+    settings: { showHeader: true, showFooter: true, showUOM: true, showDescription: false, showPaid: true, showStatus: true, showPaymentType: true,
+      showNetTotal: true, showBalance: true, showCustomerTotalBalance: true, showBy: true }, layout: { pageWidth: width } };
+  return { sales: doc, purchase: doc, saleReturn: doc };
+};
+// A saved invoice exactly as the HTML print route receives it: a Mongoose document whose product lines are populated documents.
+function populatedInvoice() {
+  const products = [new Product({ name: "Rice باسمتی", unit: "kg", description: "Long grain" }), new Product({ name: "Sugar", unit: "bag" })];
+  const invoice = new Invoice({ billNo: "INV-0001045", invoiceDate: new Date("2026-12-18T07:00:00Z"), invoiceTime: "12:00", customerName: "Ali علی",
+    customerPhone: "0300", totalAmount: 3000, discountAmount: 100, grandTotal: 2900, paidAmount: 900, paymentType: "cash", createdBy: id(),
+    items: products.map((product, index) => ({ productId: id(), name: product.name, quantity: index + 1, price: 1000, total: (index + 1) * 1000 })) });
+  invoice.items.forEach((item, index) => { item.productId = products[index]; });
+  assert.ok(invoice.populated("items.productId") || invoice.items[0].productId.name, "fixture must hold populated product documents");
+  return invoice;
+}
+const numbers = (html, values) => values.forEach((value) => assert.ok(html.includes(value), `missing ${value}`));
+
+test("a populated saved invoice prints without recursing into Mongoose internals", () => {
+  const invoice = populatedInvoice();
+  const built = buildSaleInvoicePrint(invoice, settings());
+  for (const item of built.items) assert.equal(typeof item.productId, "string");
+  assert.equal(built.documentInfo.billNo, "INV-1045");
+  for (const lang of ["en", "ur"]) {
+    const html = generateHtml({ ...built, lang });
+    numbers(html, ["INV-1045", "Rice", "Sugar", "3,000", "2,900", "900"]);
+    assert.ok(!/RangeError|Failed to generate/.test(html));
+  }
+});
+
+test("saved sale-return, quotation and purchase documents use the same safe builder", () => {
+  const invoice = populatedInvoice();
+  const refund = buildSaleReturnPrint(invoice, settings());
+  assert.ok(refund.items.every(({ productId }) => typeof productId === "string"));
+  const quotation = { quotationNo: "QT-7", quotationDate: new Date(), subTotal: 3000, customerName: "Ali", items: invoice.items.map((item) => ({ productId: item.productId, quantity: 1, price: 1000, total: 1000 })) };
+  assert.equal(buildQuotationPrint(quotation, settings()).items.length, 2);
+  const purchase = buildPurchaseInvoicePrint({ ...invoice.toObject(), supplierName: "Vendor", internalDocumentNumber: "PUR-1002", items: invoice.toObject().items.map((item, index) => ({ ...item, productId: { _id: item.productId, name: ["Rice", "Sugar"][index] } })) }, settings());
+  assert.equal(purchase.documentInfo.billNo, "PUR-1002");
+  assert.ok(purchase.items.every(({ productId, name }) => typeof productId === "string" && name));
+});
+
+test("the reference formatter walks plain data only and survives circular structures", () => {
+  const circular = { number: "INV-0000012" };
+  circular.self = circular;
+  const out = formatReferencesForDisplay({ circular, nested: [{ ref: "SR-0004 and RCV-0009" }], when: new Date(0), oid: id() });
+  assert.equal(out.circular.number, "INV-12");
+  assert.equal(out.nested[0].ref, "SR-4 and RCV-9");
+  assert.ok(out.oid instanceof mongoose.Types.ObjectId);
+  assert.ok(out.when instanceof Date);
+  assert.equal(formatReferencesForDisplay(populatedInvoice().items[0]).quantity, 1);
+});

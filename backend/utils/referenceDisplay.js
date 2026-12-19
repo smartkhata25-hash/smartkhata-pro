@@ -33,13 +33,25 @@ const formatReferenceText = (value) => value === null || value === undefined
   ? ""
   : String(value).replace(REFERENCE_TOKEN, (candidate) => formatDocumentReference(candidate));
 
-const formatReferencesForDisplay = (value) => {
+const isPlainObject = (value) => {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+// Only plain data is walked. Documents, ids and other class instances (for example populated Mongoose documents) are
+// left untouched, and a structure that refers back to itself is never entered twice.
+const formatReferencesForDisplay = (value, tracker) => {
+  const seen = tracker instanceof WeakSet ? tracker : new WeakSet();
   if (typeof value === "string") return formatReferenceText(value);
-  if (Array.isArray(value)) return value.map(formatReferencesForDisplay);
   if (value && typeof value === "object" && !(value instanceof Date)) {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, formatReferencesForDisplay(entry)]),
-    );
+    if (!Array.isArray(value) && !isPlainObject(value)) return value;
+    if (seen.has(value)) return value;
+    seen.add(value);
+    const formatted = Array.isArray(value)
+      ? value.map((entry) => formatReferencesForDisplay(entry, seen))
+      : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, formatReferencesForDisplay(entry, seen)]));
+    seen.delete(value);
+    return formatted;
   }
   return value;
 };

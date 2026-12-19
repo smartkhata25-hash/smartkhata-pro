@@ -7,6 +7,15 @@ import { getCurrentLanguage } from '../i18n/i18n';
 import { tradingLocal } from '../offline/tradingData';
 const API = process.env.REACT_APP_API_BASE_URL;
 
+// A document is printed only when the server really returned one: a successful status and the invoice markup.
+// Error text, empty bodies and JSON error replies are never shown or sent to the printer.
+const readPrintableHtml = async (response) => {
+  if (!response?.ok) throw new Error('Print document could not be loaded');
+  const text = await response.text();
+  if (!/class="container"/.test(text) || !/<table[\s>]/i.test(text)) throw new Error('Print document is not valid');
+  return text;
+};
+
 const PrintInvoicePage = () => {
   const { type, id } = useParams();
   const location = useLocation();
@@ -57,8 +66,7 @@ const PrintInvoicePage = () => {
             body: JSON.stringify(location.state.invoiceData),
           });
 
-          const htmlText = await res.text();
-          setHtml(htmlText);
+          setHtml(await readPrintableHtml(res));
           setLoading(false);
           return;
         }
@@ -71,8 +79,7 @@ const PrintInvoicePage = () => {
             },
           });
 
-          const text = await res.text();
-          setHtml(text);
+          setHtml(await readPrintableHtml(res));
         }
 
         if (type === 'refund') {
@@ -82,8 +89,7 @@ const PrintInvoicePage = () => {
             },
           });
 
-          const text = await res.text();
-          setHtml(text);
+          setHtml(await readPrintableHtml(res));
         }
 
         if (type === 'quotation') {
@@ -93,12 +99,11 @@ const PrintInvoicePage = () => {
             },
           });
 
-          if (!res.ok) throw new Error('Quotation print could not be loaded');
-          setHtml(await res.text());
+          setHtml(await readPrintableHtml(res));
         }
       } catch (err) {
         console.error('Print HTML load error:', err);
-        if (isLocal) setLoadError(err.message || t('alerts.pdfFailed'));
+        setLoadError(isLocal ? err.message || t('alerts.pdfFailed') : t('alerts.loadInvoiceFailed'));
       } finally {
         setLoading(false);
       }
@@ -133,7 +138,7 @@ const PrintInvoicePage = () => {
     return <div className="p-6 text-center text-gray-600">{t('print.preparingPreview')}</div>;
   }
 
-  if (isLocal && (loadError || !html)) {
+  if (loadError || !html) {
     return (
       <div className="p-6 text-center text-red-700" role="alert">
         {loadError}
@@ -252,6 +257,7 @@ const PrintInvoicePage = () => {
 
               if (!res?.ok) throw new Error('PDF could not be generated');
               const blob = await res.blob();
+              if (!blob.size || (blob.type && blob.type !== 'application/pdf')) throw new Error('Invalid PDF');
               const url = window.URL.createObjectURL(blob);
 
               const billNo =

@@ -64,7 +64,7 @@ export default function AdminOfflineAccess() {
   const toggle = (row) => row.enabled ? setConfirm(row) : apply(row, true);
   const counts = data?.counts;
 
-  return <section className="sk-admin-panel sk-offline-access" aria-busy={loading}>
+  return <section className="sk-admin-panel sk-offline-access fill" aria-busy={loading}>
     <div className="sk-admin-panel-header">
       <div>
         <h2>{tr('Offline access', 'آف لائن سہولت')}</h2>

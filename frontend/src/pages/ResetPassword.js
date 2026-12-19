@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { t } from '../i18n/i18n';
+import { describeRequestError } from '../utils/requestErrors';
 import AuthSubmitButton from '../components/AuthSubmitButton';
 
 export default function ResetPassword() {
@@ -79,7 +80,7 @@ export default function ResetPassword() {
         alert(data.msg || t('common.error'));
       }
     } catch (err) {
-      alert(t('common.serverError'));
+      alert(describeRequestError(err).message);
     } finally {
       verifyInFlightRef.current = false;
       setVerifyingOtp(false);
@@ -145,7 +146,7 @@ export default function ResetPassword() {
         alert(data.msg || t('common.error'));
       }
     } catch (err) {
-      alert(t('common.serverError'));
+      alert(describeRequestError(err).message);
     } finally {
       resetInFlightRef.current = false;
       setLoading(false);

@@ -67,13 +67,24 @@ function applyAccountingChanges(previous, packet) {
   return next;
 }
 
+// Document-series counters (RCV, PB, R, PR, EXP, ...) in an incremental packet. Counters only ever move forward.
+const seriesKey = /^[a-z]+(?:-[a-z]+)*\.[a-z]+$/;
+function seriesCounters(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length <= 16 &&
+    Object.entries(value).every(([name, seq]) => seriesKey.test(name) && Number.isSafeInteger(seq) && seq >= 0);
+}
+function raisedCounters(current = {}, incoming = {}) {
+  return Object.fromEntries(Object.entries(incoming).map(([name, seq]) => [name, Math.max(current[name] ?? 0, seq)]));
+}
+
 function applyAccountingDelta(previous, packet) {
   const reject = () => { throw syncError("REPLICA_INTEGRITY", "The incremental accounting records are invalid."); };
   if (!previous.metadata?.state || !Array.isArray(packet.upsert) || !Array.isArray(packet.remove) ||
       (packet.purchaseCounter != null && (!Number.isSafeInteger(packet.purchaseCounter) || packet.purchaseCounter < 1)) ||
       (packet.saleCounter !== null && (!Number.isSafeInteger(packet.saleCounter) || packet.saleCounter < 1)) ||
       (packet.system !== null && (typeof packet.system !== "object" || !packet.system || Array.isArray(packet.system) ||
-        Object.values(packet.system).some((id) => typeof id !== "string" || !/^[a-f0-9]{24}$/.test(id))))) reject();
+        Object.values(packet.system).some((id) => typeof id !== "string" || !/^[a-f0-9]{24}$/.test(id)))) ||
+      (packet.counters !== undefined && !seriesCounters(packet.counters))) reject();
   const next = new Map(Object.entries(previous));
   const visited = new Set();
   for (const key of packet.remove) {
@@ -94,7 +105,7 @@ function applyAccountingDelta(previous, packet) {
   }
   const { metadata } = previous;
   next.set("metadata", { ...metadata, state: { ...metadata.state, ...(packet.system && { system: packet.system }) },
-    counters: { ...metadata.counters, ...(packet.purchaseCounter != null && {
+    counters: { ...metadata.counters, ...raisedCounters(metadata.counters, packet.counters), ...(packet.purchaseCounter != null && {
       "purchase.create": Math.max(metadata.counters["purchase.create"] ?? 0, packet.purchaseCounter),
     }), ...(packet.saleCounter !== null && {
       "sale.create": Math.max(metadata.counters["sale.create"] ?? 0, packet.saleCounter),

@@ -14,7 +14,8 @@ const { key, chunkSignature, validateChunk } = require("./syncProtocol");
 const { hashPayload } = require("./accountingCommand");
 const { getBusinessDateKey } = require("../utils/businessDate");
 const { tradingRule } = require("./tradingPostingRules");
-const { operations, maxCommands, maxQueue, masterTypes, finalPrefix, commandId, digest, provisionalCommand,
+const { nextOnlinePaymentNumber, nextOnlineSaleReturnNumber } = require("./onlinePaymentNumbers");
+const { operations, maxCommands, maxQueue, masterTypes, finalPrefix, finalNumber, commandId, digest, provisionalCommand,
   reconciliationHash, provisionalNumber, receiptsHash, reject } = require("./tradingProvisionalProtocol");
 
 const { expectedVersions } = require("./tradingProvisionalEffects");
@@ -42,8 +43,32 @@ async function allocateSeriesNumber(who, command, session) {
   return { printed: `${prefix}-${number}`, ref: { seriesId, allocationId, number: String(number) } };
 }
 
+// Receipts, payments and sale returns continue the business's online RCV-/PB-/R- sequences (the counters online posting uses).
+// A retry never reaches this point: the stored receipt of an already posted entry is returned first.
+async function allocateOnlineSeriesNumber(who, command, session) {
+  const prefix = finalPrefix[command.type];
+  const printed = command.type === "sale-return.create" ? await nextOnlineSaleReturnNumber(who.tenantId, { session }) :
+    await nextOnlinePaymentNumber(command.type === "receipt.create" ? "receipt" : "payment", who.tenantId, { session });
+  const number = Number(printed.slice(prefix.length + 1));
+  if (!finalNumber(command.type, printed) || !Number.isSafeInteger(number)) {
+    reject("INVALID_COUNTER", "Reconcile the existing document counter.");
+  }
+  const spec = { module: "trading", type: tradingRule(command).series, series: prefix };
+  const approved = new Map([[JSON.stringify([spec.module, spec.type, spec.series]), { fiscal: false }]]);
+  const { _id: seriesId, ...fields } = documentSeries(who.tenantId, spec, approved);
+  await DocumentSeries.updateOne({ _id: seriesId }, { $setOnInsert: fields, $max: { highWater: number } }, { session, upsert: true });
+  const allocationId = randomUUID();
+  await NumberAllocation.create([{ _id: allocationId, tenantId: who.tenantId, seriesId, domain: DOMAIN, epoch: command.authorityEpoch,
+    holderId: command.authorityHolderId, installationId: who.installationId, installationGeneration: who.generation,
+    start: number, end: number, remaining: 0, status: "consumed", reservedAt: new Date() }], { session });
+  await Consumed.create([{ _id: key(who.tenantId, seriesId, number), tenantId: who.tenantId, seriesId, number,
+    commandId: command.commandId, epoch: command.authorityEpoch }], { session });
+  return { printed: `${prefix}-${number}`, ref: { seriesId, allocationId, number: String(number) } };
+}
+
 async function allocateFinalNumber(who, command, session) {
   if (masterTypes.has(command.type)) return { printed: "", ref: undefined };
+  if (["receipt.create", "pay-bill.create", "sale-return.create"].includes(command.type)) return allocateOnlineSeriesNumber(who, command, session);
   if (!["sale.create", "purchase.create"].includes(command.type)) return allocateSeriesNumber(who, command, session);
   const purchase = command.type === "purchase.create";
   const counter = purchase ? "trading_purchase_internal" : "sale_invoice";
@@ -311,4 +336,4 @@ async function tradingProvisionalPosting({ who, access, request, signer, session
   reject("PROVISIONAL_COMMAND_INVALID", "The provisional writer request is invalid.", 422);
 }
 
-module.exports = { tradingProvisionalPosting };
+module.exports = { tradingProvisionalPosting, allocateFinalNumber };

@@ -114,17 +114,26 @@ function offlineApi(base, fetcher = fetch) {
   const root = url.href.replace(/\/$/, "") + "/api/offline-read";
   return async (path, token, body, method = body === undefined ? "GET" : "POST") => {
     if (typeof token !== "string" || !token || token.length > 4096) throw error("ONLINE_LOGIN_REQUIRED");
-    const result = await fetcher(root + path, {
-      method, cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(30000),
-      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    let result;
+    try {
+      result = await fetcher(root + path, {
+        method, cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(30000),
+        headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (cause) {
+      // The request never produced a reply: an internet or timeout problem, not a server or account decision.
+      const reason = cause?.name === "TimeoutError" || cause?.name === "AbortError" ? "NETWORK_TIMEOUT" : "NETWORK_UNREACHABLE";
+      throw Object.assign(error("REFRESH_FAILED"), { reason });
+    }
     if (!result.ok) {
       // The code stays DENIED so revocation still clears local data; the server's specific reason
       // (for example DEVICE_PENDING_APPROVAL) travels separately so the owner sees the right next step.
       const reply = await result.json().catch(() => null);
       const code = reply?.code;
-      const reason = typeof code === "string" && /^[A-Z_]{4,32}$/.test(code) ? code : undefined;
+      const stated = typeof code === "string" && /^[A-Z_]{4,32}$/.test(code) ? code : undefined;
+      // A reply without a stated reason is classified by its status so a server fault is never shown as a connection or access problem.
+      const reason = stated ?? (result.status >= 500 ? "SERVER_FAILURE" : result.status === 429 ? "RATE_LIMITED" : result.status === 401 ? "LOGIN_REQUIRED" : undefined);
       const details = reply?.details && typeof reply.details === "object" && !Array.isArray(reply.details) ?
         { unsynced: reply.details.unsynced, posted: reply.details.posted, state: reply.details.state } : undefined;
       throw Object.assign(error(result.status === 401 || result.status === 403 ? "DENIED" : "REFRESH_FAILED"),

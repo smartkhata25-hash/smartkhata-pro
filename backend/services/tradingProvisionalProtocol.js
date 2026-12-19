@@ -12,7 +12,8 @@ const versions = { "sale.create": SALE_RULE, "purchase.create": PURCHASE_RULE,
 const operations = Object.freeze(Object.fromEntries(offlineTypes.map((type) => [type, versions[type]])));
 const masterTypes = new Set(offlineTypes.filter((type) => /^(customer|supplier|product|party)\./.test(type)));
 // Final printed prefix for documents that have no existing online counter. Invoices keep their counters.
-const finalPrefix = Object.freeze({ "receipt.create": "RCV", "pay-bill.create": "PB", "sale-return.create": "SR", "purchase-return.create": "PR",
+// RCV, PB and sale returns (R) continue the online series; the other prefixes are offline-only series (no online counterpart).
+const finalPrefix = Object.freeze({ "receipt.create": "RCV", "pay-bill.create": "PB", "sale-return.create": "R", "purchase-return.create": "PR",
   "expense.post": "EXP", "transfer.create": "TRF", "stock.adjust": "ADJ", "journal.create": "JV", "opening.post": "OB", "opening.account": "OB" });
 const reviewable = new Set(["EXPIRED_ENTRY_REVIEW_REQUIRED", "VERSION_CONFLICT", "PROVISIONAL_EFFECTS_CONFLICT", "FINANCIAL_INVARIANT",
   "FINANCIAL_STATE_UNAVAILABLE", "DUPLICATE_MASTER_RECORD", "HISTORICAL_PRODUCT_DETAILS_REQUIRED",
@@ -25,7 +26,9 @@ const digest = (value) => typeof value === "string" && /^sha256:[a-f0-9]{64}$/.t
 const reject = (code, message, status) => { throw syncError(code, message, status); };
 const finalNumber = (type, value) => masterTypes.has(type) ? value === "" :
   type === "purchase.create" ? /^PUR-[1-9]\d*$/.test(value) : type === "sale.create" ? /^[1-9]\d*$/.test(value) :
-    new RegExp(`^${finalPrefix[type]}-[1-9]\\d*$`).test(value);
+    // Entries saved before sale returns joined the online R- series still carry an SR- expected number; they stay valid.
+    type === "sale-return.create" ? /^(?:R|SR)-[1-9]\d*$/.test(value) :
+      new RegExp(`^${finalPrefix[type]}-[1-9]\\d*$`).test(value);
 
 function provisionalCommand(draft, scope, sequence) {
   if (!commandId(draft?.commandId) || !oid(draft.documentId) || !Object.hasOwn(operations, draft.type) ||

@@ -260,6 +260,8 @@ const CustomersPage = () => {
         setLedgerData(data || null);
       } catch (error) {
         console.error(t('alerts.ledgerLoadFailed'), error);
+        // An offline ledger that cannot be verified is explained, never left blank.
+        if (local) alert(error?.message || t('alerts.ledgerLoadFailed'));
 
         setLedgerData(null);
       } finally {
@@ -1194,6 +1196,11 @@ const CustomersPage = () => {
                   overflow: 'hidden',
                 }}
               >
+                {local && ledgerData.coverageFrom && (
+                  <div style={{ fontSize: 11, color: '#92400e', padding: '4px 2px' }}>
+                    {t('offline.ledgerCoverage').replace('{date}', ledgerData.coverageFrom)}
+                  </div>
+                )}
                 <LedgerTable
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}

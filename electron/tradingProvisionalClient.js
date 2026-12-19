@@ -10,6 +10,8 @@ const { getBusinessDateKey } = require("../backend/utils/businessDate");
 const { reviewable, maxPosts, operations, maxCommands, maxQueue, finalNumber, finalPrefix, provisionalCommand, reconciliationHash, provisionalNumber, receiptsHash, reject } =
   require("../backend/services/tradingProvisionalProtocol");
 
+const { readLedgerHistory } = require("./tradingLedgerClient");
+
 const inProgress = new Set(["active", "frozen", "verified"]);
 // The online Parties page shows a party balance as debit minus credit (positive receivable, negative payable) whatever the
 // role; customer and supplier balances keep their own account direction.
@@ -18,20 +20,52 @@ const shownBalance = (party, account) => account?.balance === undefined ? undefi
 const draftHash = ({ draft, effectHash }) => hashPayload([draft, effectHash]);
 // Rows for one account: the verified balance when the offline copy was taken, then every local entry posting to it.
 // The result must end at the current local balance, otherwise it is refused rather than shown incomplete.
-function journalLedger(batch, accountId, account, carried, range) {
+// The downloaded historical rows are used only when every chunk is present and their total equals the verified balance of the
+// offline copy; otherwise the ledger says that its history is incomplete instead of presenting a partial list as complete.
+//
+// Reversal entries: the online party ledger hides them while the account balance counts them. Whichever presentation adds up to
+// the verified balance is the one shown (party ledgers prefer the online presentation, cash and bank ledgers show every entry);
+// when neither does, the history is treated as incomplete.
+function usableHistory(history, account, carried, showReversals) {
+  if (!history?.rows || !carried) return null;
+  const sign = account.normalBalance === "debit" ? 1 : -1;
+  if (!history.rows.every((row) => typeof row[1] === "string" && Number.isFinite(Date.parse(row[1])))) return null;
+  const target = Math.round((carried.balance ?? NaN) * 100);
+  const total = (rows) => sign * rows.reduce((sum, row) => sum + row[8] - row[9], 0);
+  const everything = history.rows;
+  const withoutReversals = everything.filter((row) => row[5] !== "reversal");
+  const choices = showReversals ? [everything, withoutReversals] : [withoutReversals, everything];
+  const rows = choices.find((candidate) => total(candidate) === target);
+  return rows ? { rows, sign } : null;
+}
+
+function journalLedger(batch, accountId, account, carried, range, history, showReversals = false) {
   if (!Number.isSafeInteger(batch.baselineAsOf) || batch.baselineAsOf <= 0) {
     reject("FINANCIAL_STATE_UNAVAILABLE", "The verified accounting date is unavailable.");
   }
   const fromDay = getBusinessDateKey(new Date(batch.baselineAsOf));
-  // Coverage starts on the verified copy's business date: its balance carries everything before it.
   if (range.from && range.through && range.from > range.through) reject("INVALID_DATE_RANGE", "The start date is after the end date.");
-  if ((range.through && range.through < fromDay) || (range.from && range.from < fromDay)) {
+  // An account created on this computer has no earlier history: its ledger is exactly the entries saved here (opening balance 0),
+  // and a failed reconciliation below still refuses to show it.
+  const full = carried ? usableHistory(history, account, carried, showReversals) :
+    { rows: [], sign: account.normalBalance === "debit" ? 1 : -1 };
+  // Without the downloaded history, coverage starts on the verified copy's business date: its balance carries everything before it.
+  if (!full && ((range.through && range.through < fromDay) || (range.from && range.from < fromDay))) {
     reject("LEDGER_BEFORE_OFFLINE_COPY", `Offline ledgers start on ${fromDay}, the date of the verified offline copy. Earlier history needs an online connection.`);
   }
   const openingCents = Math.round((carried?.balance ?? 0) * 100);
-  let running = openingCents;
-  let opening = openingCents;
+  let running = full ? 0 : openingCents;
+  let opening = running;
   const ledger = [];
+  for (const row of full?.rows ?? []) {
+    const date = getBusinessDateKey(new Date(row[1]));
+    running += full.sign * (row[8] - row[9]);
+    if (range.from && date < range.from) { opening = running; continue; }
+    if (range.through && date > range.through) continue;
+    ledger.push({ _id: row[0], date: row[1], time: row[2], billNo: row[3], description: row[4], sourceType: row[5], originModule: row[6],
+      sourceLabel: row[7], debit: row[8] / 100, credit: row[9] / 100, paymentType: row[10], invoiceId: row[11], invoiceModel: row[12],
+      referenceId: row[13], moduleScope: "trading", balance: running / 100 });
+  }
   const ordered = [...batch.entries].sort((a, b) => a.draft.businessDate.localeCompare(b.draft.businessDate) ||
     a.draft.localSequence - b.draft.localSequence);
   for (const entry of ordered) {
@@ -47,7 +81,7 @@ function journalLedger(batch, accountId, account, carried, range) {
       sourceType: entry.journal[0]?.kind, description: "Offline pending", debit: debit / 100, credit: credit / 100, balance: running / 100 });
   }
   if (running !== Math.round(account.balance * 100)) reject("FINANCIAL_STATE_UNAVAILABLE", "The local ledger could not be reconciled.");
-  return { ledger, openingBalance: opening / 100, asOf: batch.baselineAsOf, coverageFrom: fromDay };
+  return { ledger, openingBalance: opening / 100, asOf: batch.baselineAsOf, coverageFrom: full ? null : fromDay, historyComplete: Boolean(full) };
 }
 
 const renewBefore = 6 * 3600000; // renew a prepared grant once less than half of its 12-hour window remains
@@ -493,10 +527,11 @@ function createTradingProvisionalClient({ api, anchor, store, refreshAccounting,
       if (!Number.isSafeInteger(batch.baselineAsOf) || batch.baselineAsOf <= 0) {
         reject("FINANCIAL_STATE_UNAVAILABLE", "The verified accounting date is unavailable.");
       }
-      if (kind !== "party") return journalLedger(batch, party.account, account, carried, range);
+      const history = await readLedgerHistory(store, owner, party.account).catch(() => null);
+      if (kind !== "party") return journalLedger(batch, party.account, account, carried, range, history);
       // A Party ledger reads like the online one: debit minus credit, positive receivable and negative payable.
       const debitView = (row) => row && { ...row, balance: shownBalance(party, row), normalBalance: "debit" };
-      const result = journalLedger(batch, party.account, debitView(account), debitView(carried), range);
+      const result = journalLedger(batch, party.account, debitView(account), debitView(carried), range, history);
       return { ...result, ledger: result.ledger.map((row) => ({ ...row, runningBalance: row.balance })) };
     },
     // Cash, bank and other Trading accounts: verified balance at the offline copy, then each entry saved on this computer.
@@ -511,8 +546,11 @@ function createTradingProvisionalClient({ api, anchor, store, refreshAccounting,
       }
       const account = data(batch).state.accounts[id];
       const carried = postingBaseline(batch.baseline).state.accounts[id];
-      if (!account || !carried || !Number.isFinite(account.balance)) reject("FINANCIAL_STATE_UNAVAILABLE", "This account is unavailable offline.");
-      return { ...journalLedger(batch, id, account, carried, range), account: { id, name: account.name, type: account.type,
+      // An account opened on this computer (the account of a customer, supplier or party created offline) has no earlier history.
+      const createdHere = batch.entries.some((entry) => entry.changes?.master?.create && entry.changes.master.account?.id === id);
+      if (!account || (!carried && !createdHere) || !Number.isFinite(account.balance)) reject("FINANCIAL_STATE_UNAVAILABLE", "This account is unavailable offline.");
+      const history = carried ? await readLedgerHistory(store, owner, id).catch(() => null) : null;
+      return { ...journalLedger(batch, id, account, carried, range, history, true), account: { id, name: account.name, type: account.type,
         category: account.category, normalBalance: account.normalBalance, balance: account.balance } };
     },
     async productLedger(id, range) {

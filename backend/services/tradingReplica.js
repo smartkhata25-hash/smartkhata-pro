@@ -1,8 +1,9 @@
-const { randomUUID } = require("node:crypto");
+﻿const { randomUUID } = require("node:crypto");
 const { Bootstrap } = require("../models/FinancialSync");
 const { Authority, DocumentSeries } = require("../models/FinancialAuthority");
 const { documentSeries } = require("./documentNumbers");
 const { tradingRule } = require("./tradingPostingRules");
+const { onlinePaymentFloor, onlineSaleReturnFloor } = require("./onlinePaymentNumbers");
 const { finalPrefix, operations: provisionalOperations } = require("./tradingProvisionalProtocol");
 const { cloudStates } = require("./financialCoverage");
 const Counter = require("../models/Counter");
@@ -41,6 +42,22 @@ async function documentFloor(Model, owner, field, expression, session) {
   return high;
 }
 
+// Counters of the document series other than sale and purchase invoices (cheap: no document scans for the offline-only series).
+// Receipts, payments and sale returns continue the online RCV-/PB-/R- counters; the rest are offline-only series (PR, EXP, TRF, ADJ, JV, OB).
+async function seriesFloors(tenantId, session) {
+  const series = {};
+  for (const [type, prefix] of Object.entries(finalPrefix)) {
+    const spec = { module: "trading", type: tradingRule({ type, module: "trading", ruleVersion: provisionalOperations[type] }).series, series: prefix };
+    const approved = new Map([[JSON.stringify([spec.module, spec.type, spec.series]), { fiscal: false }]]);
+    const row = await DocumentSeries.findById(documentSeries(tenantId, spec, approved)._id).select("highWater").session(session).lean();
+    series[type] = Number.isSafeInteger(row?.highWater) ? row.highWater : 0;
+  }
+  series["receipt.create"] = await onlinePaymentFloor("receipt", tenantId, session);
+  series["pay-bill.create"] = await onlinePaymentFloor("payment", tenantId, session);
+  series["sale-return.create"] = await onlineSaleReturnFloor(tenantId, session);
+  return series;
+}
+
 async function onlineFloors(tenantId, session) {
   const userId = new Types.ObjectId(tenantId);
   const counters = await Counter.find({ userId, type: { $in: ["sale_invoice", "trading_purchase_internal"] } })
@@ -51,15 +68,7 @@ async function onlineFloors(tenantId, session) {
   }
   const sale = await documentFloor(Invoice, { field: "createdBy", id: userId }, "billNo", /^[0-9]+$/, session);
   const purchase = await documentFloor(PurchaseInvoice, { field: "userId", id: userId }, "internalDocumentNumber", /^(?:PUR|PI|P)-[0-9]+$/, session);
-  // Offline-only series (RCV, PB, SR, PR, EXP, TRF, ADJ): their high-water mark lets the Windows writer print the
-  // ordinary expected number. The server still allocates the authoritative number at posting.
-  const series = {};
-  for (const [type, prefix] of Object.entries(finalPrefix)) {
-    const spec = { module: "trading", type: tradingRule({ type, module: "trading", ruleVersion: provisionalOperations[type] }).series, series: prefix };
-    const approved = new Map([[JSON.stringify([spec.module, spec.type, spec.series]), { fiscal: false }]]);
-    const row = await DocumentSeries.findById(documentSeries(tenantId, spec, approved)._id).select("highWater").session(session).lean();
-    series[type] = Number.isSafeInteger(row?.highWater) ? row.highWater : 0;
-  }
+  const series = await seriesFloors(tenantId, session);
   return { ...series, "sale.create": Math.max(sale, rows.get("sale_invoice") ?? (sale === 0 ? 1000 : 0)),
     "purchase.create": Math.max(purchase, rows.get("trading_purchase_internal") ?? (purchase === 0 ? 1000 : 0)) };
 }
@@ -86,8 +95,11 @@ function readCursor(signer, scope, value, now) {
     transferId.test(cursor.id) && hash.test(cursor.digest) && Number.isSafeInteger(cursor.fence) ? cursor : null;
 }
 
+// floors: 2 marks cursors issued by a server whose incremental packets carry the document-series counters. A device prepared
+// earlier (no marker) receives them once, in a small counters-only packet, and then continues incrementally.
+const floorsVersion = 2;
 const issueCursor = (signer, scope, id, digest, revision, now) =>
-  signer.issue({ type: "trading-accounting-cursor", scope, id, digest, ...revision, exp: now + cursorLife });
+  signer.issue({ type: "trading-accounting-cursor", scope, id, digest, ...revision, floors: floorsVersion, exp: now + cursorLife });
 
 async function replicaRevisionCurrent({ device, tenantId, actorId, cursor, signer, session = null }) {
   const prior = readCursor(signer, cursorScope(deviceScope(device, tenantId, actorId)), cursor, Date.now());
@@ -95,7 +107,7 @@ async function replicaRevisionCurrent({ device, tenantId, actorId, cursor, signe
   const row = await Authority.findById(tenantId).select("state epoch version fence legacyRevision legacyWriter").session(session).lean();
   if (!row || row.legacyWriter || !cloudStates.includes(row.state)) return false;
   const revision = authorityRevision(row);
-  return revisionDomain(prior, revision) && prior.fence === revision.fence;
+  return revisionDomain(prior, revision) && prior.fence === revision.fence && prior.floors === floorsVersion;
 }
 
 async function priorSnapshot(scope, request, session) {
@@ -146,8 +158,15 @@ async function incrementalPacket({ tenantId, selection, session, prior, now, val
   if (purchase && (!Number.isSafeInteger(purchase.seq) || purchase.seq < 1)) return null;
   const result = { id: randomUUID(), from: prior.digest, asOf: now, validUntil,
     upsert: Object.entries(records), remove: [...new Set(targets)].filter((id) => !Object.hasOwn(records, id)),
-    system: state.system, saleCounter: counter?.seq ?? null, purchaseCounter: purchase?.seq ?? null };
+    system: state.system, saleCounter: counter?.seq ?? null, purchaseCounter: purchase?.seq ?? null,
+    counters: await seriesFloors(tenantId, session) };
   return Buffer.byteLength(JSON.stringify(result)) <= writerBootstrapLimits.pageBytes * 4 ? result : null;
+}
+
+// A device whose cursor predates the series counters: nothing else changed, so only the counters are sent (about 300 bytes).
+async function countersPacket({ tenantId, session, prior, now, validUntil }) {
+  return { id: randomUUID(), from: prior.digest, asOf: now, validUntil, upsert: [], remove: [], system: null,
+    saleCounter: null, purchaseCounter: null, counters: await seriesFloors(tenantId, session) };
 }
 
 async function accountingReplica({ device, tenantId, actorId, access, request, signer, session }) {
@@ -179,6 +198,12 @@ async function accountingReplica({ device, tenantId, actorId, access, request, s
   const revision = incremental ? authorityRevision(authority) : null;
   const prior = incremental && readCursor(signer, scope, request.cursor, now);
   if (prior && revisionDomain(prior, revision)) {
+    if (prior.fence === revision.fence && prior.floors !== floorsVersion) {
+      const packet = await countersPacket({ tenantId, session, prior, now, validUntil });
+      const digest = hashPayload(packet);
+      return chunkSignature("trading-accounting-delta", { ...packet, digest,
+        cursor: issueCursor(signer, scope, packet.id, digest, revision, now) }, who, signer);
+    }
     if (prior.fence === revision.fence) {
       return chunkSignature("trading-accounting-unchanged", { id: prior.id, digest: prior.digest, asOf: now, validUntil,
         cursor: issueCursor(signer, scope, prior.id, prior.digest, revision, now) }, who, signer);
@@ -221,4 +246,5 @@ async function accountingReplica({ device, tenantId, actorId, access, request, s
   return accountingPage({ who, scope, id, page: 0, signer, session });
 }
 
-module.exports = { accountingReplica, onlineFloors, catalogue, replicaRevisionCurrent };
+module.exports = { accountingReplica, onlineFloors, seriesFloors, catalogue, replicaRevisionCurrent };
+

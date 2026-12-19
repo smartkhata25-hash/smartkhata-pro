@@ -1,6 +1,6 @@
 {
   "name": "smartkhata-desktop",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "main": "electron/main.js",
   "scripts": {
     "electron": "electron .",
@@ -33,6 +33,7 @@
       "electron/tradingReplicaClient.js",
       "electron/tradingReplicaIpc.js",
       "electron/tradingProvisionalClient.js",
+      "electron/tradingLedgerClient.js",
       "electron/tradingInvoiceWindow.js",
       "backend/services/localDatabase.js",
       "backend/services/protectedDatabase.js",
@@ -45,6 +46,7 @@
       "backend/services/tradingMasterRecords.js",
       "backend/services/tradingReplicaProtocol.js",
       "backend/services/tradingProvisionalProtocol.js",
+      "backend/services/ledgerChunks.js",
       "backend/services/tradingPostingRules.js",
       "backend/services/tradingProvisionalEffects.js",
       "backend/services/tradingPayments.js",

@@ -144,3 +144,24 @@
   .sk-offline-meta { grid-column:1/-1; grid-row:2; white-space:normal; flex-wrap:wrap; }
   .sk-segmented { width:100%; } .sk-segmented button { flex:1; justify-content:center; }
 }
+
+/* Super Admin only (every selector is scoped to .sk-admin): compact shell; the sidebar, filters and table header stay in place
+   and only the record list scrolls. Narrow screens keep the stacked, page-scrolling layout. */
+.sk-admin-content { padding-block:14px 16px; }
+.sk-admin-metrics { grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; margin-bottom:10px; }
+.sk-admin-metric { padding:7px 11px; border-radius:8px; box-shadow:none; }
+.sk-admin-metric small { font-size:11.5px; }
+.sk-admin-metric strong { font-size:18px; margin-top:1px; }
+.sk-admin-panel-header { margin-bottom:6px; }
+.sk-admin-filters { margin:6px 0 10px; }
+.sk-admin-pagination { margin-top:8px; }
+.sk-admin-table thead th { position:sticky; top:0; z-index:2; }
+@media(min-width:841px) {
+  .sk-admin { height:100dvh; min-height:0; overflow:hidden; }
+  .sk-admin-rail { min-height:0; overflow-y:auto; }
+  .sk-admin-content { display:flex; flex-direction:column; min-height:0; overflow-y:auto; }
+  .sk-admin-content > * { flex:0 0 auto; }
+  .sk-admin-content > .sk-admin-panel.fill { flex:1 1 0; min-height:280px; display:flex; flex-direction:column; }
+  .sk-admin-panel.fill .sk-admin-scroll { flex:1 1 0; min-height:0; overflow:auto; border:1px solid var(--line); }
+  .sk-admin-panel.fill .sk-offline-list { flex:1 1 0; min-height:0; overflow:auto; }
+}

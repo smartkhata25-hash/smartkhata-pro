@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { FiBell, FiPlus, FiRefreshCw } from 'react-icons/fi';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import { FiRefreshCw } from 'react-icons/fi';
 import AdminUserDeletion from '../components/AdminUserDeletion';
 import AdminDeletionHistory from '../components/AdminDeletionHistory';
 import AdminOfflineAccess from '../components/AdminOfflineAccess';
@@ -87,16 +87,11 @@ function Directory() {
   }
 
   return <AdminShell section={section} onSelect={selection}>
-    <header className="sk-admin-heading">
-      <div><h1>{tr('Administration', 'انتظامیہ')}</h1></div>
-      <div className="sk-admin-actions"><button type="button" className="sk-admin-button" onClick={() => selection('notifications')}><FiBell aria-hidden="true" />{tr('Send notification', 'اطلاع بھیجیں')}</button>
-        <Link className="sk-admin-button primary" to="/admin/invite"><FiPlus aria-hidden="true" />{tr('Invite user', 'دعوت دیں')}</Link></div>
-    </header>
     {notice && <p role={notice.error ? 'alert' : 'status'} className={'sk-admin-alert ' + (notice.error ? 'danger' : 'success')}>{notice.message}</p>}
     {section === 'overview' && <section className="sk-admin-metrics" aria-label={tr('Overview', 'جائزہ')}>
       {stats.map(([label, value]) => <div key={label} className="sk-admin-metric"><small>{label}</small><strong>{value ?? '—'}</strong></div>)}
     </section>}
-    {section === 'packages' ? <AdminOfflineAccess /> : <section className="sk-admin-panel">
+    {section === 'packages' ? <AdminOfflineAccess /> : <section className="sk-admin-panel fill">
       <div className="sk-admin-panel-header"><h2>{section === 'devices' ? tr('Registered devices', 'رجسٹرڈ ڈیوائسز') : tr('Users & businesses', 'صارفین اور کاروبار')}</h2>
         <button type="button" className="sk-admin-button compact" onClick={() => void reload()}><FiRefreshCw aria-hidden="true" />{tr('Refresh', 'تازہ کریں')}</button></div>
       

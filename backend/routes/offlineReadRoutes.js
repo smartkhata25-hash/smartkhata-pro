@@ -19,6 +19,7 @@ const { tradingOfflineSnapshot } = require("../services/tradingOfflineSnapshot")
 const { accountingReplica, replicaRevisionCurrent } = require("../services/tradingReplica");
 const { hashPayload } = require("../services/accountingCommand");
 const { tradingProvisionalPosting } = require("../services/tradingProvisionalPosting");
+const { tradingLedgerHistory } = require("../services/tradingLedgerHistory");
 
 const objectId = (value) => typeof value === "string" && /^[a-f0-9]{24}$/.test(value);
 const uuid = (value) => typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(value);
@@ -121,17 +122,30 @@ function createOfflineReadRouter({
   router.use(requireCurrentWindowsApp());
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    if (!signer) return res.status(403).json({ code: "OFFLINE_READ_DISABLED" });
+    // A server that is not configured for Offline is a service fault (503), never a decision about this account: devices keep their data.
+    if (!signer) return res.status(503).json({ code: "OFFLINE_SERVICE_UNAVAILABLE" });
     next();
   }, authenticate, async (req, res, next) => {
     try {
+      // Offline is not turned on for this business (a deliberate, account-level decision).
       if (!await configured(actor(req).tenantId)) return res.status(403).json({ code: "OFFLINE_READ_DISABLED" });
       next();
-    } catch { res.status(503).json({ code: "OFFLINE_READ_DISABLED" }); }
+    } catch { res.status(503).json({ code: "OFFLINE_SERVICE_UNAVAILABLE" }); }
   });
 
+  // Offline replies are compressed with Node's built-in gzip when the device accepts it (no new dependency): the Hobby
+  // workspace's monthly outbound allowance is small, and these replies are repetitive JSON.
+  async function sendJson(req, res, data) {
+    const body = Buffer.from(JSON.stringify(data));
+    if (body.length < 1024 || !/\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
+      return res.type("application/json").send(body);
+    }
+    const packed = await require("node:util").promisify(require("node:zlib").gzip)(body, { level: 6 });
+    res.set({ "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+    return res.type("application/json").send(packed);
+  }
   const handler = (work) => async (req, res) => {
-    try { res.json(await work(req)); } catch (error) {
+    try { await sendJson(req, res, await work(req)); } catch (error) {
       const status = error.status ?? error.statusCode;
       if (!status) console.error("Offline read request failed:", error.name);
       res.status(status ?? 503).json({ message: status ? error.message : "Offline refresh is temporarily unavailable.",
@@ -224,7 +238,7 @@ function createOfflineReadRouter({
       if (!uuid(installationId) || !["windows", "browser"].includes(platform) || !publicDeviceKey(publicKey)) throw deny();
       return { challenge: signer.issue({ ...who, type: purpose, publicKey, installation, installationId, platform, exp: now + 120000, nonce: nonce() }) };
     }
-    if (!["refresh", "heartbeat", "prepare-check", "trading-replica", "trading-provisional"].includes(purpose)) throw deny();
+    if (!["refresh", "heartbeat", "prepare-check", "trading-replica", "trading-ledger", "trading-provisional"].includes(purpose)) throw deny();
     const filter = { ...binding(req, deviceId), "offlineRead.status": "approved" };
     const device = await UserDevice.findOne(binding(req, deviceId)).lean();
     if (device?.offlineRead.status === "pending") throw deny("The owner must approve this device.", 409, "DEVICE_PENDING_APPROVAL");
@@ -237,6 +251,7 @@ function createOfflineReadRouter({
       if (typeof cursor === "string" && cursor.length <= 1200 &&
           await replicaRevisionCurrent({ device, ...who, cursor, signer })) checked = hashPayload(cursor);
     }
+    if (purpose === "trading-ledger") await permitTradingReplica(req, device, access);
     if (purpose === "trading-provisional") {
       access = await withReconciliation(who.tenantId, device._id, access);
       await permitTradingReplica(req, device, access);
@@ -292,6 +307,29 @@ function createOfflineReadRouter({
         await checkInstallation(req, device.offlineRead.loginInstallation);
         await permitTradingReplica(req, device, access);
         return accountingReplica({ device, ...actor(req), access, request, signer, session });
+      }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
+    } finally { await session.endSession(); }
+  }));
+
+  // Complete historical ledgers for the offline copy: bounded, chunk-diffed and read at one snapshot.
+  // The request lists the chunk digests the device already holds (upload only); a long ledger needs a few tens of kilobytes.
+  const { ledgerRequestBytes } = require("../services/ledgerChunks");
+  router.post("/trading-ledger", handler(async (req) => {
+    const request = req.body?.request;
+    if (!request || Buffer.byteLength(JSON.stringify(request)) > ledgerRequestBytes) throw deny("The ledger request is invalid.", 400);
+    const claims = readChallenge(req, "trading-ledger", request);
+    const session = await mongoose.startSession();
+    try {
+      return await session.withTransaction(async () => {
+        const access = requirePaid(await currentAccess(req, session, true));
+        const device = await UserDevice.findOne({
+          ...binding(req, claims.deviceId), "offlineRead.status": "approved", "offlineRead.generation": claims.generation,
+          "offlineRead.publicKey": claims.publicKey,
+        }).session(session).lean();
+        if (!device) throw deny("The device was revoked or replaced.");
+        await checkInstallation(req, device.offlineRead.loginInstallation);
+        await permitTradingReplica(req, device, access);
+        return tradingLedgerHistory({ device, ...actor(req), request, signer, session });
       }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
     } finally { await session.endSession(); }
   }));

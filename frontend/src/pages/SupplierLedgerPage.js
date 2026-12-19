@@ -211,7 +211,7 @@ export default function SupplierLedgerPage() {
         setSid(supplier._id);
         setSupplierName(supplier.name || '');
 
-        if (local) setLocalLedgerState({ asOf: data.asOf });
+        if (local) setLocalLedgerState({ asOf: data.asOf, complete: data.historyComplete === true });
         setOpening(Number(data?.openingBalance || 0));
         setLedger(ledgerRows);
         ledgerRequestRef.current.hasData = true;
@@ -461,7 +461,7 @@ export default function SupplierLedgerPage() {
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
               {local && !localLedgerState ? '—' : formatMoneyDisplay(closingBalance)}
-              {local && <span className="block text-xs font-normal">{getCurrentLanguage() === 'ur'
+              {local && !localLedgerState?.complete && <span className="block text-xs font-normal">{getCurrentLanguage() === 'ur'
                 ? (localLedgerState ? 'محفوظ ابتدائی بیلنس اور مقامی اندراجات' : 'تصدیق شدہ مقامی کھاتہ دستیاب نہیں')
                 : (localLedgerState ? 'Opening snapshot and local entries only' : 'Verified offline ledger unavailable')}</span>}
             </div>

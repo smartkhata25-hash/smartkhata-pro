@@ -96,7 +96,8 @@ export function OfflineReadBoundary({ children }) {
       if (!cancelled && status.enrolled && status.unlocked) return offlineRead.refresh(token());
       return null;
     }).catch((cause) => {
-      if (!cancelled && cause.code !== 'OFFLINE_READ_DISABLED') window.dispatchEvent(new CustomEvent('smartkhata-offline-read-status', { detail: cause.code }));
+      if (!cancelled && !['OFFLINE_READ_DISABLED', 'OFFLINE_SERVICE_UNAVAILABLE'].includes(cause.code) &&
+          !['OFFLINE_READ_DISABLED', 'OFFLINE_SERVICE_UNAVAILABLE'].includes(cause.reason)) window.dispatchEvent(new CustomEvent('smartkhata-offline-read-status', { detail: cause.code }));
     }).finally(() => {
       if (!cancelled) window.dispatchEvent(new Event('smartkhata-offline-read-changed'));
     });
@@ -106,7 +107,7 @@ export function OfflineReadBoundary({ children }) {
   const execution = resolveTradingExecution(pathname, { online: online && !provisionalActive,
     writer: development ? !writerRestored : provisionalActive });
   const shared = provisional && (
-    ['/dashboard', '/offline', '/offline-read', '/create-sale', '/purchase-invoice'].includes(pathname) ||
+    ['/dashboard', '/offline', '/offline-read', '/create-sale', '/sales', '/purchase-invoice'].includes(pathname) ||
     (pathname === '/accounts' && /^(\?correct=[a-f0-9-]{36})?$/.test(search)) || (['/customers', '/suppliers', '/parties', '/add-product'].includes(pathname) && !search.includes('correct=')) ||
     (['/accounts/cash', '/accounts/bank'].includes(pathname) && /^(\?accountId=[a-f0-9]{24})?$/.test(search)) ||
     (pathname === '/inventory' && !search) ||

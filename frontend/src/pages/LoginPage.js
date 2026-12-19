@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { getDefaultWorkspacePath } from '../utils/moduleNavigation';
 import AuthSubmitButton from '../components/AuthSubmitButton';
 import { offlineRead } from '../offline/client';
+import { describeRequestError } from '../utils/requestErrors';
 
 const readStoredUser = () => {
   try {
@@ -68,10 +69,10 @@ export default function LoginPage() {
         alert(res.msg || t('alerts.loginFailed'));
       }
     } catch (err) {
-      console.error('Login error:', err);
+      console.error('Login error:', err?.response?.status ?? err?.code ?? err?.name);
 
-      const msg = err?.response?.data?.msg;
-      alert(msg || t('alerts.loginFailed'));
+      // The message states what really failed: credentials, a blocked account, the internet or the server.
+      alert(describeRequestError(err, { login: true }).message);
     } finally {
       inFlightRef.current = false;
       setLoading(false);

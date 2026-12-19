@@ -32,10 +32,22 @@ const reasons = {
   WRITER_RECOVERY_REQUIRED: ['The current offline computer still has entries to sync. Sync and restore online on that computer before choosing another one.', 'موجودہ آف لائن کمپیوٹر میں ابھی ہم آہنگی کے اندراجات باقی ہیں۔ دوسرا کمپیوٹر چننے سے پہلے اسی کمپیوٹر پر ہم آہنگی کر کے آن لائن موڈ بحال کریں۔'],
   PROVISIONAL_RECOVERY_REQUIRED: ['Earlier offline entries must be synced and reviewed before new offline work.', 'نئے آف لائن کام سے پہلے پچھلے آف لائن اندراجات کی ہم آہنگی اور جانچ ضروری ہے۔'],
   PASSPHRASE_LENGTH: ['Use a passphrase of at least 12 characters.', 'کم از کم 12 حروف کا پاس فریز استعمال کریں۔'],
+  NETWORK_UNAVAILABLE: ['There is no connection to the server. Your saved data is safe; it will sync when you are online.', 'سرور سے رابطہ نہیں ہے۔ آپ کا محفوظ ڈیٹا محفوظ ہے، آن لائن ہوتے ہی ہم آہنگ ہو جائے گا۔'],
+  NETWORK_UNREACHABLE: ['The server could not be reached. Check your internet connection and try again.', 'سرور سے رابطہ نہیں ہو سکا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔'],
+  NETWORK_TIMEOUT: ['The server took too long to respond. Try again in a moment.', 'سرور نے جواب دینے میں بہت دیر لگائی۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔'],
+  SERVER_FAILURE: ['The server had a problem. Your data and sign-in are not the cause. Try again shortly.', 'سرور میں خرابی ہے۔ آپ کے ڈیٹا یا لاگ اِن کا قصور نہیں۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔'],
+  RATE_LIMITED: ['Too many requests. Wait a few minutes and try again.', 'بہت زیادہ درخواستیں۔ چند منٹ انتظار کر کے دوبارہ کوشش کریں۔'],
+  OFFLINE_READ_DISABLED: ['Offline is not turned on for this business. Ask your administrator to enable it.', 'اس کاروبار کے لیے آف لائن آن نہیں ہے۔ ایڈمن سے اسے فعال کروائیں۔'],
+  OFFLINE_SERVICE_UNAVAILABLE: ['The offline service is not ready on the server right now. This is not a problem with your account, and online features are not affected. Contact your administrator if it continues.', 'سرور پر آف لائن سروس ابھی تیار نہیں۔ یہ آپ کے اکاؤنٹ کا مسئلہ نہیں اور آن لائن سہولیات متاثر نہیں۔ مسئلہ جاری رہے تو ایڈمن سے رابطہ کریں۔'],
+  DENIED: ['Access was denied. Sign in again; if it continues, ask your administrator.', 'رسائی نہیں دی گئی۔ دوبارہ لاگ اِن کریں؛ مسئلہ رہے تو ایڈمن سے پوچھیں۔'],
+  REFRESH_FAILED: ['The server could not complete the refresh. Try again shortly.', 'سرور ریفریش مکمل نہیں کر سکا۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔'],
+  LEDGER_INTEGRITY: ['The downloaded ledger history failed verification and was not used. It will be requested again.', 'ڈاؤن لوڈ کی گئی کھاتے کی تاریخ کی تصدیق ناکام رہی اور استعمال نہیں ہوئی۔ دوبارہ منگوائی جائے گی۔'],
+  LEDGER_TOO_LARGE: ['This ledger is too large to keep offline. Its history needs an online connection.', 'یہ کھاتہ آف لائن رکھنے کے لیے بہت بڑا ہے۔ اس کی تاریخ کے لیے انٹرنیٹ درکار ہے۔'],
 };
 
 export const reasonOf = (cause) => cause?.reason || cause?.code || cause?.error || 'UNAVAILABLE';
 export function explain(code) {
-  const pair = reasons[code] || ['Something went wrong. Check your connection and try again.', 'کچھ مسئلہ ہوا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔'];
+  // Unknown reasons are not blamed on the connection or the account: the raw code stays in the optional details.
+  const pair = reasons[code] || ['The request could not be completed. Your data is safe. Try again, and contact support if it continues.', 'درخواست مکمل نہیں ہو سکی۔ آپ کا ڈیٹا محفوظ ہے۔ دوبارہ کوشش کریں، مسئلہ رہے تو سپورٹ سے رابطہ کریں۔'];
   return text(...pair);
 }

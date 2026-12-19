@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { t } from '../i18n/i18n';
+import { describeRequestError } from '../utils/requestErrors';
 import AuthSubmitButton from '../components/AuthSubmitButton';
 
 export default function ForgotPassword() {
@@ -50,7 +51,7 @@ export default function ForgotPassword() {
         alert(data.msg || t('common.error'));
       }
     } catch (err) {
-      alert(t('common.serverError'));
+      alert(describeRequestError(err).message);
     } finally {
       inFlightRef.current = false;
       setLoading(false);

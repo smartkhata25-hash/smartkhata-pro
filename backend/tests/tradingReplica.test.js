@@ -1,4 +1,4 @@
-const assert = require("node:assert/strict");
+﻿const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const mongoose = require("mongoose");
 const { generateKeyPairSync, randomBytes } = require("node:crypto");
@@ -20,7 +20,7 @@ const Counter = require("../models/Counter");
 const { Authority } = require("../models/FinancialAuthority");
 const { ReplicaChange } = require("../models/FinancialSync");
 const { withConnectedFinancialExclusion } = require("../services/financialFence");
-const { offlineVerifier, publicDeviceKey } = require("../services/offlineReadTokens");
+const { offlineVerifier, offlineSigner, publicDeviceKey } = require("../services/offlineReadTokens");
 const { openProtectedDatabase } = require("../services/protectedDatabase");
 const { postingBaseline, accountingRecords, applyAccountingChanges, changesBetween } = require("../services/tradingReplicaProtocol");
 const { hashPayload } = require("../services/accountingCommand");
@@ -227,6 +227,34 @@ test("actual online Sale from a second installation advances a signed encrypted 
   assert.deepEqual(latest.state.products[untouched.id], baseline.state.products[untouched.id]);
   assert.equal(latest.state.accounts[account.id].balance, 20);
   assert.equal(latest.counters["sale.create"], 1501);
+  // The incremental packet also carries the document-series counters (online RCV-/PB-/R- continue from their own business floors).
+  assert.equal(latest.counters["receipt.create"], 1000);
+  assert.equal(latest.counters["pay-bill.create"], 1000);
+  assert.equal(latest.counters["sale-return.create"], 1000);
+  // A device prepared before the series counters existed holds an older cursor and stale counters: it receives them once, in a
+  // counters-only packet (no records), and its new cursor then continues incrementally with no further transfer.
+  {
+    const signer = offlineSigner(keyPair.privateKey.export({ type: "pkcs8", format: "pem" }));
+    const current = read();
+    const { floors, ...older } = signer.read(current.cursor);
+    assert.equal(floors, 2);
+    const stale = { ...current, cursor: signer.issue(older), records: { ...current.records,
+      metadata: { ...current.records.metadata, counters: { ...current.records.metadata.counters, "receipt.create": 0, "sale-return.create": 0 } } } };
+    delete stale.records.metadata.counters["pay-bill.create"];
+    db.transact(db.metadata().revision, (tx) => tx.put("accounting-checkpoint", Buffer.from(JSON.stringify(stale))));
+    accountingPages = 0;
+    const repaired = await measure("v2_legacy_cursor_counters", () => client.refresh(windows));
+    assert.equal(repaired.changed, 0);
+    assert.equal(accountingPages, 1);
+    const counters = read().records.metadata.counters;
+    assert.equal(counters["receipt.create"], 1000);
+    assert.equal(counters["pay-bill.create"], 1000);
+    assert.equal(counters["sale-return.create"], 1000);
+    assert.equal(signer.read(read().cursor).floors, 2);
+    accountingPages = 0;
+    assert.equal((await measure("v2_after_counters", () => client.refresh(windows))).changed, 0);
+    assert.equal(accountingPages, 0);
+  }
   const legacySale = await measure("v1_sale_two_products", () => legacyRefresh(legacyCheckpoint));
   assert.equal(wireVerifier.read(legacySale.token).type, "trading-accounting-page");
   assert.equal((await client.refresh(windows)).changed, 0);
@@ -314,3 +342,4 @@ test("actual online Sale from a second installation advances a signed encrypted 
     }
   });
 });
+

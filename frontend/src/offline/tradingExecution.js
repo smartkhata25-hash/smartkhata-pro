@@ -18,7 +18,12 @@ const routeOperations = {
   '/add-product': ['product.create', 'product.update'],
 };
 
-export function resolveTradingExecution(pathname, { online, writer }) {
+// The Sale Invoice form is mounted on two routes (the Dashboard and the Sales menu open /sales); both are the same page.
+const routeAliases = { '/sales': '/create-sale' };
+export const canonicalTradingRoute = (pathname) => (Object.hasOwn(routeAliases, pathname) ? routeAliases[pathname] : pathname);
+
+export function resolveTradingExecution(rawPathname, { online, writer }) {
+  const pathname = canonicalTradingRoute(rawPathname);
   const operations = Object.hasOwn(routeOperations, pathname) ? routeOperations[pathname] : null;
   if (writer && operations) return { mode: 'windows-writer', operations };
   return { mode: online ? 'cloud' : 'read-only' };
@@ -32,7 +37,8 @@ export const offlineEntryRoutes = Object.entries(routeOperations)
 const localPages = new Set(['/dashboard', '/offline', '/create-sale', '/purchase-invoice', '/accounts', '/accounts/cash', '/accounts/bank',
   '/customers', '/suppliers', '/parties', '/add-product', '/inventory', '/receive-payments/new', '/pay-bills/new', '/inventory-adjust',
   '/add-expense', '/journal-entries', '/purchase-returns/new', '/refunds/new']);
-export function worksOffline(pathname) {
+export function worksOffline(rawPathname) {
+  const pathname = canonicalTradingRoute(rawPathname);
   return localPages.has(pathname) || Object.hasOwn(routeOperations, pathname) || /^\/(product|customer|supplier)-ledger(?:\/[a-f0-9]{24})?$/.test(pathname);
 }
 

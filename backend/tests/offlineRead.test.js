@@ -99,7 +99,10 @@ test("offline read endpoints use enrolled devices and permission-filtered snapsh
   await t.test("only fresh successful online login and a valid private-key proof can enroll", async () => {
     const old = jwt.sign({ id: actorId }, secret);
     assert.equal((await request("/challenge", old, enrollment)).status, 403);
-    assert.equal((await request("/status", ownerToken, undefined, "GET", "/disabled")).status, 403);
+    // A host without a signing key is a service fault (503, its own code), not an account decision (403): devices must keep their data.
+    const unconfigured = await request("/status", ownerToken, undefined, "GET", "/disabled");
+    assert.equal(unconfigured.status, 503);
+    assert.equal(unconfigured.body.code, "OFFLINE_SERVICE_UNAVAILABLE");
     assert.equal((await request("/status", null)).status, 401);
     const { body: { challenge } } = await request("/challenge", token, enrollment);
     assert.ok(challenge);

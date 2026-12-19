@@ -8,6 +8,7 @@ const { windowsReadStore, guardFinancialWork } = require("./offlineReadStore");
 const { withRuntimeKey } = require("./runtimeKey");
 const { isRuntimeSender } = require("./runtimeIpc");
 const { createAccountingReplicaClient } = require("./tradingReplicaClient");
+const { createLedgerHistoryClient } = require("./tradingLedgerClient");
 const { createTradingProvisionalClient } = require("./tradingProvisionalClient");
 const { invoiceHtml } = require("../backend/services/tradingInvoicePrint");
 const { renderTradingInvoice } = require("./tradingInvoiceWindow");
@@ -68,6 +69,21 @@ function windowsAccountingStore(runtime, safeStorage, readStore) {
           (tx) => tx.put(batchId, Buffer.from(JSON.stringify(value)))) });
       });
     },
+    // Complete ledger history: separate encrypted records next to the accounting checkpoint (never part of its digest).
+    async ledger(owner, action) {
+      const installed = await readStore.load();
+      if (installed?.binding?.id !== owner.binding.id || installed.identity.id !== owner.identity.id) {
+        throw Object.assign(new Error("The offline profile changed during the ledger update."), { code: "LOCAL_SCOPE_REQUIRED" });
+      }
+      return withDatabase(owner, false, (database) => {
+        if (!read(database)) return null;
+        return action({
+          get: (id) => { const content = database.readRecord(id); return content ? JSON.parse(content.toString()) : undefined; },
+          put: (entries) => database.transact(database.metadata().revision,
+            (tx) => { for (const [id, value] of entries) tx.put(id, Buffer.from(JSON.stringify(value))); }),
+        });
+      });
+    },
     async publish(owner, checkpoint, previous) {
       const installed = await readStore.load();
       if (installed?.binding?.id !== owner.binding.id || installed.identity.id !== owner.identity.id) {
@@ -97,17 +113,24 @@ function registerTradingReplica(ipcMain, getWindow, runtime, safeStorage, Browse
   const anchor = process.env.SMARTKHATA_OFFLINE_READ_PUBLIC_KEY;
   const target = process.env.SMARTKHATA_OFFLINE_READ_API;
   let client;
+  let ledgerHistory;
   let provisional;
   if (runtime && process.platform === "win32" && target && /^[\w-]{87}$/.test(anchor || "")) {
     try {
       const store = windowsAccountingStore(runtime, safeStorage, windowsReadStore(runtime, safeStorage));
       const api = offlineApi(target);
       client = createAccountingReplicaClient({ anchor, api, store });
+      ledgerHistory = createLedgerHistoryClient({ anchor, api, store });
       const writerApi = offlineApi(target, async (url, options) => {
-        const response = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
+        const response = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) }).catch((cause) => {
+          throw Object.assign(new Error("The server could not be reached."),
+            { code: cause?.name === "TimeoutError" || cause?.name === "AbortError" ? "NETWORK_TIMEOUT" : "NETWORK_UNAVAILABLE" });
+        });
         if (!response.ok) {
           const body = await response.json().catch(() => null);
-          const code = /^[A-Z_]{4,48}$/.test(body?.code || "") ? body.code : "DENIED";
+          // A reply that states no reason is classified by its status: a server fault is never reported as denied access.
+          const fallback = response.status >= 500 ? "SERVER_FAILURE" : response.status === 429 ? "RATE_LIMITED" : response.status === 401 ? "LOGIN_REQUIRED" : "DENIED";
+          const code = /^[A-Z_]{4,48}$/.test(body?.code || "") ? body.code : fallback;
           throw Object.assign(new Error("The server rejected the provisional request."), { code });
         }
         return response;
@@ -128,6 +151,8 @@ function registerTradingReplica(ipcMain, getWindow, runtime, safeStorage, Browse
     try {
       const result = await client.refresh(token, initial);
       lastError = null;
+      // Historical ledgers follow the verified copy in the background; a failure never changes the copy's own status.
+      if (result.state === "data-ready") void ledgerHistory?.refresh(token).catch(() => {});
       return result;
     } catch (error) {
       lastError = /^[A-Z_]{4,48}$/.test(error.code || "") ? error.code : "REFRESH_FAILED";

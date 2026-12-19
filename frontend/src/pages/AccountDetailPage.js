@@ -139,10 +139,11 @@ const AccountDetailPage = () => {
   const loadLocalAccount = useCallback(async (account) => {
     const result = await tradingLocal('accountLedger', account._id, { from: '', through: '' });
     const asOf = new Date(result.asOf).toISOString().slice(0, 10);
+    // With the downloaded history the ledger starts at its first real entry; without it, at the verified balance.
     setTransactions([
-      { _id: 'verified-' + account._id, date: asOf, billNo: '', description: t('offline.verifiedBalance'), debit: 0, credit: 0,
-        runningBalance: result.openingBalance },
-      ...result.ledger.map((row) => ({ ...row, description: t('offline.savedOnComputer'), runningBalance: row.balance })),
+      ...(result.historyComplete ? [] : [{ _id: 'verified-' + account._id, date: asOf, billNo: '', description: t('offline.verifiedBalance'),
+        debit: 0, credit: 0, runningBalance: result.openingBalance }]),
+      ...result.ledger.map((row) => ({ ...row, description: row.type ? t('offline.savedOnComputer') : row.description, runningBalance: row.balance })),
     ]);
     setSelectedAccount({ ...account, balance: result.account.balance, actualBalance: result.account.balance });
   }, []);

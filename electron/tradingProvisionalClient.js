@@ -87,6 +87,17 @@ function journalLedger(batch, accountId, account, carried, range, history, showR
 const renewBefore = 6 * 3600000; // renew a prepared grant once less than half of its 12-hour window remains
 const renewEvery = 120000; // at most one renewal attempt every two minutes
 
+// The ordinary number the next entry of `type` receives: the verified counter floor, plus the entries already queued in
+// the same printed series. Types that share one series (OB) share one sequence. Undefined when no verified counter exists.
+function expectedNumber(baseline, batch, type) {
+  const floor = baseline.numberingVersion === 1 ? baseline.counters?.[type] : undefined;
+  if (!Number.isSafeInteger(floor)) return undefined;
+  const series = (kind) => finalPrefix[kind] ?? kind;
+  const number = floor + 1 + batch.entries.filter(({ draft }) => series(draft.type) === series(type)).length;
+  if (!Number.isSafeInteger(number)) return undefined;
+  return type === "purchase.create" ? "PUR-" + number : Object.hasOwn(finalPrefix, type) ? `${finalPrefix[type]}-${number}` : String(number);
+}
+
 function createTradingProvisionalClient({ api, anchor, store, refreshAccounting, clock = Date.now }) {
   const verifier = offlineVerifier(publicDeviceKey(anchor));
   let token;
@@ -401,6 +412,23 @@ function createTradingProvisionalClient({ api, anchor, store, refreshAccounting,
       try { await refreshAccounting(token, true); } catch (error) { lastError = error.code || "NETWORK_UNAVAILABLE"; }
       return { state: "transferred" };
     }); },
+    // Read-only: the number the next entry of each type will receive. Nothing is reserved or consumed, and
+    // a type whose verified counter is unavailable is omitted rather than guessed.
+    // Print settings and company details of the verified local copy (for non-posting drafts).
+    async printContext() {
+      const { owner, batch } = await load();
+      authorized(owner, batch);
+      if (!['prepared', 'active'].includes(batch.phase)) reject('OFFLINE_NOT_READY', 'Offline posting is unavailable.');
+      const baseline = data(batch);
+      return { company: baseline.company, printing: baseline.printing };
+    },
+    async nextNumbers() {
+      const { owner, batch } = await load();
+      authorized(owner, batch);
+      if (!["prepared", "active"].includes(batch.phase)) reject("OFFLINE_NOT_READY", "Offline posting is unavailable.");
+      const baseline = data(batch);
+      return Object.fromEntries(Object.keys(operations).map((type) => [type, expectedNumber(baseline, batch, type)]).filter(([, number]) => number));
+    },
     async draft() { return { commandId: randomUUID(), documentId: randomBytes(12).toString("hex"), businessDate: getBusinessDateKey(new Date(clock())) }; },
     async reentry(id) {
       const { owner, batch } = await load();
@@ -443,15 +471,9 @@ function createTradingProvisionalClient({ api, anchor, store, refreshAccounting,
       const base = { commandId: identity.commandId, documentId: identity.documentId, businessDate: identity.businessDate, type, payload,
         idempotencyKey: identity.commandId, module: "trading", protocolVersion: 1, schemaVersion: 1, ruleVersion: operations[type],
         localSequence: batch.entries.length + 1, ...(identity.reentryOf && { reentryOf: identity.reentryOf }) };
-      const floor = baseline.numberingVersion === 1 ? baseline.counters[type] : undefined;
-      if (Number.isSafeInteger(floor)) {
-        // Types that share one printed series (OB) share one sequence.
-        const series = (kind) => finalPrefix[kind] ?? kind;
-        const number = floor + 1 + batch.entries.filter(({ draft }) => series(draft.type) === series(type)).length;
-        // Customer prints carry the ordinary expected number (never the internal provisional reference).
-        if (Number.isSafeInteger(number)) base.expectedDisplayNumber = type === "purchase.create" ? "PUR-" + number :
-          Object.hasOwn(finalPrefix, type) ? `${finalPrefix[type]}-${number}` : String(number);
-      }
+      // Customer prints carry the ordinary expected number (never the internal provisional reference).
+      const expected = expectedNumber(baseline, batch, type);
+      if (expected) base.expectedDisplayNumber = expected;
       const draft = { ...base, expectedVersions: local.expectedVersions(base, baseline.state) };
       const { batchId, epoch } = batch.grant.data;
       const command = provisionalCommand(draft, scope(owner, batch.generation, batchId, epoch), draft.localSequence);

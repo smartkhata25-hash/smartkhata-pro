@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentLanguage, t } from '../i18n/i18n';
-import { localInvoiceOptions, renderSavedLocalInvoice, saveLocalInvoice, useTradingLocal, useInvoiceCorrection, submitInvoiceCorrection, InvoiceCorrectionNotice, useLocalInvoicePreview } from '../offline/tradingData';
+import { localInvoiceOptions, localNextNumber, saveLocalInvoice, tradingLocal, useTradingLocal, useInvoiceCorrection, submitInvoiceCorrection, InvoiceCorrectionNotice, useLocalInvoicePreview } from '../offline/tradingData';
 import { getPrintSettings, updatePrintSettings } from '../services/printSettingService';
 import { resetPrintSettings } from '../services/printSettingService';
 import {
@@ -85,6 +85,8 @@ const InvoiceForm = ({
   const [editingInvoiceFromAPI, setEditingInvoiceFromAPI] = useState(null);
 
   const [billNo, setBillNo] = useState('Auto');
+  // Offline only: the number the next invoice will receive, read from the verified local counters (nothing is reserved).
+  const [localBill, setLocalBill] = useState('');
 
   const [invoiceDate, setInvoiceDate] = useState('');
   const [invoiceTime, setInvoiceTime] = useState('');
@@ -477,7 +479,11 @@ const InvoiceForm = ({
           setInvoiceTime(getBusinessTimeInputValue());
         }
 
-        if (local) return;
+        if (local) {
+          const expected = await localNextNumber('sale.create').catch(() => '');
+          if (!cancelled) setLocalBill(expected);
+          return;
+        }
         try {
           const lastBillNo = await getLastInvoiceNo(token);
 
@@ -1368,6 +1374,7 @@ const InvoiceForm = ({
     }
 
     setBillNo('Auto');
+    void refreshLocalBill();
 
     setCustomerName('');
     setCustomerPhone('');
@@ -1442,6 +1449,28 @@ const InvoiceForm = ({
         uom: product?.unit || '', rate: line.price, cost: product?.unitCost ?? 0, amount: line.price * line.quantity };
     }));
   }, [correctionDraft]);
+
+  const refreshLocalBill = async () => {
+    if (!local) return;
+    setLocalBill(await localNextNumber('sale.create').catch(() => ''));
+  };
+
+  // Preview, Print and PDF always show the document that was just saved: its id (and so its number) comes from the
+  // save result itself, never from the form values captured before saving. Offline documents are opened by
+  // handleSubmit through the same print page, so nothing remains to do for them here.
+  const showSavedDocument = async (saved, mode) => {
+    if (!saved || local) return;
+
+    if (!saved._id) {
+      alert(t('alerts.invoiceSaved'));
+      return;
+    }
+
+    navigate(`/print/sale/${saved._id}`, {
+      replace: true,
+      state: { autoPrint: mode === 'print', returnTo: '/create-sale' },
+    });
+  };
 
   const handleSubmit = async (e, mode = 'close', skipOverpayCheck = false) => {
     e.preventDefault();
@@ -1575,6 +1604,8 @@ const InvoiceForm = ({
       formData.append('isOpening', true);
     }
 
+    let savedDocument = null;
+
     try {
       if (local) {
         if (editingInvoiceFromAPI || onlineUncertain.current) {
@@ -1589,6 +1620,7 @@ const InvoiceForm = ({
         const issued = await saveLocalInvoice(offlineTicket, formData, false);
         savedLocalId.current = issued.source.id;
         setBillNo(issued.source.number);
+        void refreshLocalBill();
         const options = await localInvoiceOptions().catch(() => null);
         if (options) {
           setProducts(options.products);
@@ -1597,18 +1629,20 @@ const InvoiceForm = ({
         }
         if (mode === 'print' || mode === 'preview') {
           clear();
-          if (mode === 'preview') await localPreview.open(savedLocalId.current);
-          else await renderSavedLocalInvoice(savedLocalId.current, getCurrentLanguage(), true);
+          await localPreview.open(savedLocalId.current, { autoPrint: mode === 'print', returnTo: '/create-sale' });
           return false;
         }
       } else if (editingInvoiceFromAPI) {
         await updateInvoice(editingInvoiceFromAPI._id, formData, token);
+        savedDocument = { _id: editingInvoiceFromAPI._id, billNo: editingInvoiceFromAPI.billNo };
 
         sessionStorage.removeItem(`sale_edit_preview_draft_${editingInvoiceFromAPI._id}`);
       } else {
         onlineUncertain.current = true;
         const response = await createInvoice(formData, token);
         onlineUncertain.current = false;
+
+        savedDocument = { _id: response?.invoice?._id, billNo: response?.invoice?.billNo };
 
         if (response?.invoice?.billNo) {
           setBillNo(response.invoice.billNo);
@@ -1639,6 +1673,7 @@ const InvoiceForm = ({
         setActiveQuotationId('');
         setActiveQuotationNo('');
         setBillNo('Auto');
+        void refreshLocalBill();
         setInvoiceDate(getBusinessDateInputValue());
         setInvoiceTime(getBusinessTimeInputValue());
 
@@ -1687,7 +1722,7 @@ const InvoiceForm = ({
 
         navigate('/create-sale', { replace: true });
 
-        return true;
+        return savedDocument || {};
       }
 
       if (mode === 'new') {
@@ -1769,7 +1804,7 @@ const InvoiceForm = ({
                 <input
                   type="text"
                   placeholder={t('billNo')}
-                  value={billNo || 'Auto'}
+                  value={(local ? localBill : billNo) || 'Auto'}
                   readOnly
                   className="border px-2 py-1 h-8 w-full text-sm bg-gray-100"
                 />
@@ -2228,53 +2263,8 @@ const InvoiceForm = ({
                           onClick={async (e) => {
                             if (saveLoading) return;
 
-                            const previewItems = items
-                              .filter((i) => i.productId && i.quantity > 0)
-                              .map((i) => ({
-                                productId: i.productId,
-                                name: i.name,
-                                description: i.description,
-                                uom: i.uom,
-                                quantity: i.quantity,
-                                price: i.rate,
-                                total: i.amount,
-                              }));
-
-                            const previewData = {
-                              lang: localStorage.getItem('lang'),
-                              invoiceDate,
-                              invoiceTime,
-                              billNo,
-                              customerName: customerName || '-',
-                              customerPhone: customerPhone || '',
-                              by,
-                              items: previewItems,
-                              totalAmount,
-                              discountAmount: finalDiscount,
-                              grandTotal,
-                              paidAmount: numericPaidAmount,
-                              paymentType,
-                              customerTotalBalance: editingInvoiceFromAPI
-                                ? customerBalance -
-                                  ((editingInvoiceFromAPI.totalAmount || 0) -
-                                    (editingInvoiceFromAPI.paidAmount || 0)) +
-                                  (grandTotal - numericPaidAmount)
-                                : customerBalance + (grandTotal - numericPaidAmount),
-                            };
-
-                            const saved = await handleSubmit(e, 'preview');
-
-                            if (!saved) return;
-
-                            navigate(`/print/sale/preview`, {
-                              replace: true,
-                              state: {
-                                autoPrint: false,
-                                isPreview: true,
-                                type: 'sale',
-                                invoiceData: previewData,
-                              },
-                            });
+                            // Preview shows the saved document, so the number is the authoritative saved one.
+                            await showSavedDocument(await handleSubmit(e, 'preview'), 'preview');
                           }}
                           className={`text-white px-4 py-2 rounded text-sm shadow-md ${
                             saveLoading
@@ -2292,54 +2282,8 @@ const InvoiceForm = ({
                           onClick={async (e) => {
                             if (saveLoading) return;
 
-                            // ✅ پہلے print data تیار کریں
-                            const previewItems = items
-                              .filter((i) => i.productId && i.quantity > 0)
-                              .map((i) => ({
-                                productId: i.productId,
-                                name: i.name,
-                                description: i.description,
-                                uom: i.uom,
-                                quantity: i.quantity,
-                                price: i.rate,
-                                total: i.amount,
-                              }));
-
-                            const printData = {
-                              lang: localStorage.getItem('lang'),
-                              invoiceDate,
-                              invoiceTime,
-                              billNo,
-                              customerName: customerName || '-',
-                              customerPhone: customerPhone || '',
-                              by,
-                              items: previewItems,
-                              totalAmount,
-                              discountAmount: finalDiscount,
-                              grandTotal,
-                              paidAmount: numericPaidAmount,
-                              paymentType,
-                              customerTotalBalance: editingInvoiceFromAPI
-                                ? customerBalance -
-                                  ((editingInvoiceFromAPI.totalAmount || 0) -
-                                    (editingInvoiceFromAPI.paidAmount || 0)) +
-                                  (grandTotal - numericPaidAmount)
-                                : customerBalance + (grandTotal - numericPaidAmount),
-                            };
-
-                            const saved = await handleSubmit(e, 'print');
-
-                            if (!saved) return;
-
-                            navigate(`/print/sale/preview`, {
-                              replace: true,
-                              state: {
-                                autoPrint: true,
-                                isPreview: true,
-                                type: 'sale',
-                                invoiceData: printData,
-                              },
-                            });
+                            // Print opens the saved document, never a copy captured before the save.
+                            await showSavedDocument(await handleSubmit(e, 'print'), 'print');
                           }}
                           className={`text-white px-4 py-2 rounded text-sm shadow-md ${
                             saveLoading
@@ -2354,10 +2298,13 @@ const InvoiceForm = ({
                           type="button"
                           disabled={pdfLoading}
                           onClick={async () => {
+                            // Download PDF never saves or posts anything. A saved invoice uses its own id; an unsaved
+                            // one is a draft (offline drafts are rendered locally, without any request).
                             try {
                               setPdfLoading(true);
                               const token = localStorage.getItem('token');
-                              let res;
+                              const draftNumber = (local ? localBill : billNo) || '';
+                              const printedNumber = draftNumber === 'Auto' ? '' : draftNumber;
 
                               const previewItems = items
                                 .filter((i) => i.productId && i.quantity > 0)
@@ -2375,7 +2322,7 @@ const InvoiceForm = ({
                                 lang: localStorage.getItem('lang'),
                                 invoiceDate,
                                 invoiceTime,
-                                billNo,
+                                billNo: printedNumber,
                                 customerName: customerName || '-',
                                 customerPhone: customerPhone || '',
                                 by,
@@ -2393,32 +2340,47 @@ const InvoiceForm = ({
                                   : customerBalance + (grandTotal - numericPaidAmount),
                               };
 
-                              if (editingInvoiceFromAPI?._id) {
-                                res = await fetch(
-                                  `${API}/api/print/sale-pdf/${editingInvoiceFromAPI._id}`,
-                                  {
+                              let blob;
+
+                              if (local) {
+                                if (previewItems.length === 0) {
+                                  alert('Please add at least one item');
+                                  return;
+                                }
+                                blob = new Blob([await tradingLocal('renderDraft', payload, getCurrentLanguage())], {
+                                  type: 'application/pdf',
+                                });
+                              } else {
+                                let res;
+
+                                if (editingInvoiceFromAPI?._id) {
+                                  res = await fetch(
+                                    `${API}/api/print/sale-pdf/${editingInvoiceFromAPI._id}`,
+                                    {
+                                      headers: {
+                                        Authorization: `Bearer ${token}`,
+                                      },
+                                    }
+                                  );
+                                } else {
+                                  res = await fetch(`${API}/api/print/sale-pdf`, {
+                                    method: 'POST',
                                     headers: {
+                                      'Content-Type': 'application/json',
                                       Authorization: `Bearer ${token}`,
                                     },
-                                  }
-                                );
-                              } else {
-                                res = await fetch(`${API}/api/print/sale-pdf`, {
-                                  method: 'POST',
-                                  headers: {
-                                    'Content-Type': 'application/json',
-                                    Authorization: `Bearer ${token}`,
-                                  },
-                                  body: JSON.stringify(payload),
-                                });
+                                    body: JSON.stringify(payload),
+                                  });
+                                }
+
+                                blob = await res.blob();
                               }
 
-                              const blob = await res.blob();
                               const url = window.URL.createObjectURL(blob);
 
                               const a = document.createElement('a');
                               a.href = url;
-                              a.download = `Invoice-${billNo || 'Preview'}.pdf`;
+                              a.download = `Invoice-${editingInvoiceFromAPI?.billNo || printedNumber || 'Draft'}.pdf`;
 
                               document.body.appendChild(a);
                               a.click();
@@ -2572,59 +2534,8 @@ const InvoiceForm = ({
                     setShowOverpayModal(false);
                     setPendingOverpayAction(null);
 
-                    if (action === 'print') {
-                      const previewItems = items
-                        .filter((i) => i.productId && i.quantity > 0)
-                        .map((i) => ({
-                          productId: i.productId,
-                          name: i.name,
-                          description: i.description,
-                          uom: i.uom,
-                          quantity: i.quantity,
-                          price: i.rate,
-                          total: i.amount,
-                        }));
-
-                      const printData = {
-                        lang: localStorage.getItem('lang'),
-                        invoiceDate,
-                        invoiceTime,
-                        billNo,
-                        customerName: customerName || '-',
-                        customerPhone: customerPhone || '',
-                        by,
-                        items: previewItems,
-                        totalAmount,
-                        discountAmount: finalDiscount,
-                        grandTotal,
-                        paidAmount: numericPaidAmount,
-                        paymentType,
-                        customerTotalBalance: editingInvoiceFromAPI
-                          ? customerBalance -
-                            ((editingInvoiceFromAPI.totalAmount || 0) -
-                              (editingInvoiceFromAPI.paidAmount || 0)) +
-                            (grandTotal - numericPaidAmount)
-                          : customerBalance + (grandTotal - numericPaidAmount),
-                      };
-
-                      const saved = await handleSubmit(e, 'print', true);
-
-                      if (!saved) return;
-
-                      navigate(`/print/sale/preview`, {
-                        replace: true,
-                        state: {
-                          autoPrint: true,
-                          isPreview: true,
-                          type: 'sale',
-                          invoiceData: printData,
-                        },
-                      });
-
-                      return;
-                    }
-
-                    await handleSubmit(e, action, true);
+                    const saved = await handleSubmit(e, action, true);
+                    if (['print', 'preview'].includes(action)) await showSavedDocument(saved, action);
                   }}
                   className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"
                 >

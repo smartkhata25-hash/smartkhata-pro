@@ -1293,7 +1293,7 @@ const PurchaseInvoiceForm = () => {
 
   const handlePrint = async () => {
     if (local) {
-      try { await localPreview.open(savedLocalId.current); }
+      try { await localPreview.open(savedLocalId.current, { autoPrint: true }); }
       catch (error) { alert(error.message); }
       return;
     }

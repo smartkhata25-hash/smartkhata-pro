@@ -5,6 +5,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, session } = require("electron");
 const { invoiceHtml } = require("../backend/services/tradingInvoicePrint");
+const { renderTradingInvoice } = require("./tradingInvoiceWindow");
 
 const fixtures = JSON.parse(fs.readFileSync(0, "utf8"));
 const documents = fixtures.flatMap((fixture) => {
@@ -22,7 +23,7 @@ async function run() {
   const { getDocument, OPS } = await import(pathToFileURL(module).href);
   try {
     for (const [index, { invoice, lang, pagesAtLeast, heading, localLogo, company, expectedSize }] of documents.entries()) {
-      const html = invoiceHtml(invoice, lang, { localLogo });
+      const html = invoiceHtml(invoice, lang, { localLogo, pdf: true });
       await window.loadURL(`data:text/html;base64,${Buffer.from(html).toString("base64")}`);
       const rendered = await window.webContents.executeJavaScript(`(async () => {
         await document.fonts.ready;
@@ -39,16 +40,17 @@ async function run() {
       if (localLogo) assert.ok(rendered.logoWidth > 0);
       if (invoice.source.originalNumber) assert.ok(rendered.invoiceText.includes(invoice.source.originalNumber));
       assert.ok(rendered.totals > 0);
-      if (lang === "ur") assert.ok(rendered.fontReady);
-      const result = await window.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true });
+      // The PDF comes from the production renderer; documents use the online template's Arial (no Urdu font override).
+      assert.ok(!/Nastaliq|SmartKhataUrdu/.test(html));
+      const result = await renderTradingInvoice(BrowserWindow, null, html, "pdf");
       const pdf = await getDocument({ data: new Uint8Array(result), useSystemFonts: false, isEvalSupported: false }).promise;
       try {
         assert.ok(pdf.numPages >= pagesAtLeast);
         const first = await pdf.getPage(1);
         const last = await pdf.getPage(pdf.numPages);
         const [, , width, height] = first.view;
-        assert.ok(width >= 220 && width <= 850 && height >= 350 && height <= 1200);
-        if (expectedSize) assert.ok(Math.abs(width - expectedSize[0]) <= 2 && Math.abs(height - expectedSize[1]) <= 2,
+        assert.ok(width >= 220 && width <= 850 && height >= (width < 240 ? 150 : 350) && height <= (width < 240 ? 6000 : 1200));
+        if (expectedSize) assert.ok(Math.abs(width - expectedSize[0]) <= 2 && (expectedSize[1] === null || Math.abs(height - expectedSize[1]) <= 2),
           `PDF page measured ${width} × ${height} points; expected ${expectedSize.join(" × ")}`);
         if (localLogo) {
           const graphic = await first.getOperatorList();

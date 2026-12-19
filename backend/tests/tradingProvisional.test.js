@@ -156,12 +156,21 @@ test("provisional Sale and Purchase reconcile through authenticated HTTP and the
   assert.equal((await windows.status("en")).operationalState, "ready");
   disconnected = true;
   await windows.startOffline();
+  // The expected next numbers are read-only: asking repeatedly neither reserves nor consumes a number.
+  const firstNext = await windows.nextNumbers();
+  assert.equal(firstNext["sale.create"], "301");
+  assert.equal(firstNext["purchase.create"], "PUR-1001");
+  assert.deepEqual(await windows.nextNumbers(), firstNext);
+  assert.equal(firstNext["customer.create"], undefined);
   const saleDraft = await windows.draft();
   const sale = await windows.save("sale.create", saleDraft, { partyId: buyer.id, items: [{ productId: item.id, quantity: 2, price: 12 }] });
   const purchase = await windows.save("purchase.create", await windows.draft(), { partyId: vendor.id, supplierReference: "NEW-REF",
     items: [{ productId: item.id, quantity: 3, price: 4, salePrice: 12 }] });
   assert.equal(sale.source.number, "301");
   assert.equal(purchase.source.number, "PUR-1001");
+  const secondNext = await windows.nextNumbers();
+  assert.equal(secondNext["sale.create"], "302");
+  assert.equal(secondNext["purchase.create"], "PUR-1002");
   for (const record of [sale, purchase]) assert.match(record.provisionalNumber, /^PROVISIONAL-/);
   const buyerLedger = await windows.partyLedger("customer", buyer.id, { from: "", through: "" });
   assert.equal(buyerLedger.ledger[0].debit, 24);

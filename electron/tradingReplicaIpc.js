@@ -12,6 +12,8 @@ const { createLedgerHistoryClient } = require("./tradingLedgerClient");
 const { createTradingProvisionalClient } = require("./tradingProvisionalClient");
 const { invoiceHtml } = require("../backend/services/tradingInvoicePrint");
 const { renderTradingInvoice } = require("./tradingInvoiceWindow");
+const { createPrintLogoCache } = require("./printLogoCache");
+const { draftInvoice } = require("./tradingDraftInvoice");
 
 const channel = "smart-khata:trading-replica:";
 const recordId = "accounting-checkpoint";
@@ -115,6 +117,7 @@ function registerTradingReplica(ipcMain, getWindow, runtime, safeStorage, Browse
   let client;
   let ledgerHistory;
   let provisional;
+  const logos = runtime ? createPrintLogoCache({ directory: localPath(path.join(runtime, "print-logos")), isOnline: () => require("electron").net.isOnline() }) : null;
   if (runtime && process.platform === "win32" && target && /^[\w-]{87}$/.test(anchor || "")) {
     try {
       const store = windowsAccountingStore(runtime, safeStorage, windowsReadStore(runtime, safeStorage));
@@ -216,7 +219,7 @@ function registerTradingReplica(ipcMain, getWindow, runtime, safeStorage, Browse
     });
   }
   const limits = { prepare: 1, hold: 0, status: 1, startOffline: 0, save: 3, draft: 0, invoices: 1, open: 1,
-    catalogue: 1, sync: 0, reconnect: 0, restoreOnline: 0, render: 3, conflicts: 0, reviewEntry: 1, resolveEntry: 2, reentry: 1, invoiceOptions: 0, recoverExpired: 0, searchInvoices: 3, partyLedger: 3, accountLedger: 2, productLedger: 2, returnSource: 2 };
+    catalogue: 1, sync: 0, reconnect: 0, restoreOnline: 0, render: 3, conflicts: 0, reviewEntry: 1, resolveEntry: 2, reentry: 1, invoiceOptions: 0, recoverExpired: 0, searchInvoices: 3, partyLedger: 3, accountLedger: 2, productLedger: 2, returnSource: 2, nextNumbers: 0, renderDraft: 2 };
   for (const [method, limit] of Object.entries(limits)) {
     ipcMain.handle("smart-khata:trading-provisional:" + method, async (event, ...args) => {
       if (!isRuntimeSender(event, getWindow()) || args.length !== limit || JSON.stringify(args).length > 24000 || !provisional ||
@@ -228,12 +231,23 @@ function registerTradingReplica(ipcMain, getWindow, runtime, safeStorage, Browse
           return { value: { available, operationalState, locked: true } };
         }
         if (!unlocked && method !== "reconnect") return { error: "LOCKED" };
+        if (method === "renderDraft") {
+          const [draft, language] = args;
+          if (!["en", "ur"].includes(language)) return { error: "DENIED" };
+          const { company, printing } = await provisional.printContext();
+          const invoice = draftInvoice(draft, company, printing);
+          const header = printing?.sales?.header;
+          const localLogo = header?.showLogo ? await logos?.logo(header.logoUrl) : "";
+          return { value: await renderTradingInvoice(BrowserWindow, getWindow(), invoiceHtml(invoice, language, { localLogo, pdf: true }), "pdf") };
+        }
         if (method === "render") {
           const [id, language, format] = args;
           if (!["en", "ur"].includes(language) || !["print", "pdf", "preview"].includes(format)) return { error: "DENIED" };
           const invoice = await provisional.open(id);
           if (!invoice || invoice.state === "rejected") return { error: "DENIED" };
-          const html = invoiceHtml(invoice, language);
+          const header = invoice.printing?.[["purchase.create", "purchase-return.create", "pay-bill.create"].includes(invoice.source.type) ? "purchase" : "sales"]?.header;
+          const localLogo = header?.showLogo ? await logos?.logo(header.logoUrl) : "";
+          const html = invoiceHtml(invoice, language, { localLogo, pdf: format !== "preview" });
           if (format === "preview") return { value: html };
           return { value: await renderTradingInvoice(BrowserWindow, getWindow(), html, format) };
         }

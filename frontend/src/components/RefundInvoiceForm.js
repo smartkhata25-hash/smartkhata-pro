@@ -705,7 +705,7 @@ const RefundInvoiceForm = ({
         returnTicket.current = null;
         handleClear();
         if (action === 'close') navigate('/dashboard');
-        else await localPreview.open(result.source.id).catch(() => alert(t('alerts.invoiceSaved')));
+        else await localPreview.open(result.source.id, { autoPrint: action === 'print', returnTo: '/refunds/new' }).catch(() => alert(t('alerts.invoiceSaved')));
       } catch (error) {
         alert(error.message || t('sales.offlineReturnScope'));
       } finally {
@@ -1379,44 +1379,25 @@ shadow-md hover:shadow-lg"
             <button
               type="button"
               onClick={async () => {
-                const previewItems = items
-                  .filter((i) => i.productId && i.quantity > 0)
-                  .map((i) => ({
-                    productId: i.productId,
-                    name: i.name,
-                    quantity: i.quantity,
-                    price: i.price,
-                    total: i.total,
-                  }));
-                const printData = {
-                  lang: localStorage.getItem('lang') || 'en',
-                  invoiceDate,
-                  invoiceTime,
-                  billNo,
-                  customerName,
-                  customerPhone,
-                  items: previewItems,
-                  totalAmount,
-                  paidAmount: refundMethod === 'cash' ? totalAmount : 0,
-                  paymentType: refundMethod === 'cash' ? paymentType : 'credit',
-
-                  customerTotalBalance: refundCustomerTotalBalance,
-                };
-
                 const saved = await handleSubmit('print');
 
                 if (!saved) return;
 
-                navigate('/print/refund/preview', {
+                // Offline documents were already opened by handleSubmit (shared print page).
+                if (local) return;
+
+                // The printed refund is the saved one: its id comes from the save result, not from the form.
+                const savedId = saved?.refundInvoice?._id || saved?.refund?._id || id;
+
+                if (!savedId) {
+                  alert(t('alerts.invoiceSaved'));
+                  return;
+                }
+
+                navigate(`/print/refund/${savedId}`, {
                   replace: true,
-                  state: {
-                    autoPrint: true,
-                    isPreview: true,
-                    type: 'refund',
-                    invoiceData: printData,
-                  },
-                });
-              }}
+                  state: { autoPrint: true, returnTo: '/create-sale' },
+                });              }}
               className="flex items-center gap-1 px-2 md:px-3 py-1.5 md:py-2 rounded-lg md:rounded-xl
 bg-gradient-to-r from-gray-800 to-gray-600
 text-white

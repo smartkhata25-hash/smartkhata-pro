@@ -1,6 +1,6 @@
 {
   "name": "smartkhata-desktop",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "main": "electron/main.js",
   "scripts": {
     "electron": "electron .",
@@ -35,6 +35,9 @@
       "electron/tradingProvisionalClient.js",
       "electron/tradingLedgerClient.js",
       "electron/tradingInvoiceWindow.js",
+      "electron/printLogoCache.js",
+      "electron/tradingDraftInvoice.js",
+      "electron/assets/smart-khata.ico",
       "backend/services/localDatabase.js",
       "backend/services/protectedDatabase.js",
       "backend/services/accountingCommand.js",
@@ -66,7 +69,7 @@
       "backend/utils/money.js",
       "backend/utils/purchaseAccounting.js",
       "backend/utils/referenceDisplay.js",
-      "frontend/src/fonts/NotoNastaliqUrdu-VariableFont_wght.ttf",
+      "frontend/src/fonts/noto-sans-arabic/OFL-NotoSansArabic.txt",
       "frontend/src/offline/replica.mjs",
       "frontend/src/offline/refreshReplica.js",
       "frontend/build/index.html",
@@ -74,7 +77,6 @@
       "frontend/build/manifest.json",
       "frontend/build/static/**/*",
       "!frontend/build/static/**/*.map",
-      "frontend/src/fonts/OFL-NotoNastaliqUrdu.txt",
       "!node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**",
       "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{darwin-*,linux*,win32-arm64.node}",
       "!**/.env*",
@@ -82,6 +84,7 @@
       "package.json"
     ],
     "win": {
+      "icon": "electron/assets/smart-khata.ico",
       "forceCodeSigning": true,
       "signExts": [
         ".node"
@@ -96,6 +99,9 @@
       ]
     },
     "nsis": {
+      "installerIcon": "electron/assets/smart-khata.ico",
+      "uninstallerIcon": "electron/assets/smart-khata.ico",
+      "installerHeaderIcon": "electron/assets/smart-khata.ico",
       "deleteAppDataOnUninstall": false,
       "include": "electron/installer.nsh"
     }

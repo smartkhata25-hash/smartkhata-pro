@@ -1,5 +1,5 @@
 .sk-admin, .sk-admin-dialog { --navy:#142744; --ink:#172b47; --muted:#53647b; --line:#dce4ee; --canvas:#f3f6fb; color:var(--ink); font-family:Inter,'Segoe UI',sans-serif; font-size:14px; }
-.sk-admin[dir=rtl], .sk-admin-dialog[dir=rtl] { font-family:'Noto Nastaliq Urdu','Segoe UI',sans-serif; line-height:1.8; }
+.sk-admin[dir=rtl], .sk-admin-dialog[dir=rtl] { font-family:'Noto Sans Arabic',sans-serif; line-height:1.8; }
 .sk-admin *, .sk-admin-dialog * { box-sizing:border-box; }
 .sk-admin { min-height:100dvh; background:var(--canvas); display:grid; grid-template-columns:218px minmax(0,1fr); }
 .sk-admin a { text-decoration:none; }

@@ -1,26 +1,22 @@
 /* ✅ TAILWIND SETUP */
+/* Noto Sans Arabic (400/500/600) - bundled locally, no external font request. */
+@import url('./fonts/noto-sans-arabic/noto-sans-arabic.css');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-@font-face {
-  font-family: 'Noto Nastaliq Urdu';
-  src: url('./fonts/NotoNastaliqUrdu-VariableFont_wght.ttf') format('truetype');
-  font-weight: 400 700;
-  font-display: swap;
-}
 
 /* 🌐 Base App Styles */
 body {
   margin: 0;
   background-color: #f9fafb;
   color: #111827;
-  font-family: system-ui, 'Segoe UI', sans-serif;
+  font-family: 'Noto Sans Arabic', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 body.urdu-mode {
-  font-family: 'Noto Nastaliq Urdu', 'Segoe UI', sans-serif;
+  font-family: 'Noto Sans Arabic', sans-serif;
 }
 
 code {

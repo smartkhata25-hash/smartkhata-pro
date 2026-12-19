@@ -83,7 +83,7 @@ function createTradingDevelopmentHost({ outbox, posting, numbering, worker, gran
       if (!manualMode) throw Object.assign(new Error(), { code: "OFFLINE_NOT_READY" });
       return manualMode.restore();
     },
-    html: (id, language) => invoiceHtml(posting.printData(id), language, { localLogo }),
+    html: (id, language, options) => invoiceHtml(posting.printData(id), language, { localLogo, ...options }),
     start() { if (manualMode) manualMode.start(); else worker.start(); backup?.start(); },
     stop() { manualMode?.stop(); worker.stop(); backup?.stop(); },
   });
@@ -93,7 +93,7 @@ function createTradingDevelopmentHost({ outbox, posting, numbering, worker, gran
 
 function registerTradingDevelopment(ipcMain, BrowserWindow, getWindow, host) {
   if (!hosts.has(host)) throw new TypeError("A trusted development writer host is required.");
-  const render = (id, language, format) => renderTradingInvoice(BrowserWindow, getWindow(), host.html(id, language), format);
+  const render = (id, language, format) => renderTradingInvoice(BrowserWindow, getWindow(), host.html(id, language, { pdf: true }), format);
   const handlers = { status: host.status, catalogue: host.catalogue, invoices: host.invoices, open: host.open, draft: host.draft,
     save: host.save, sync: host.sync, reconnect: host.reconnect, startOffline: host.startOffline, restoreOnline: host.restoreOnline,
     conflicts: host.conflicts, reviewConflict: host.reviewConflict, render };

@@ -1674,7 +1674,7 @@ test("Windows encrypted outbox and loopback MongoDB financial synchronization", 
     const company = "Synthetic Trading Company";
     const localLogo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     await verifyElectron("tradingInvoicePrintSmoke.js", [
-      ...[["standard", [595, 842]], ["narrow", [420, 595]], ["wide", [842, 595]], ["thermal", [227, 842]]]
+      ...[["standard", [595, 842]], ["narrow", [420, 595]], ["wide", [842, 595]], ["thermal", [227, null]]]
         .map(([pageWidth, expectedSize]) => ({ invoice: { ...salePrint, printing: { sales: {
           header: { showLogo: true, companyName: company }, layout: { pageWidth },
         } } }, lang: "en", pagesAtLeast: 1, heading: "Business Asset Sale", company, localLogo, expectedSize })),

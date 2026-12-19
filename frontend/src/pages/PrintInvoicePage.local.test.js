@@ -1,0 +1,57 @@
+﻿import { render, screen, waitFor, act } from '@testing-library/react';
+import PrintInvoicePage from './PrintInvoicePage';
+
+const mockNavigate = jest.fn();
+let mockState = {};
+jest.mock('react-router-dom', () => ({
+  useParams: () => ({ type: 'local', id: 'doc-1' }),
+  useLocation: () => ({ search: '', state: mockState }),
+  useNavigate: () => mockNavigate,
+}), { virtual: true });
+jest.mock('../utils/documentShare', () => ({ sharePdfDocument: jest.fn() }));
+
+const html = '<html><head><style>@page{size:A4}</style></head><body><div id="doc">Bill No: 1234</div></body></html>';
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  mockNavigate.mockClear();
+  global.fetch = jest.fn();
+  window.print = jest.fn();
+  window.smartKhataTradingProvisional = { render: jest.fn(async () => ({ value: html })) };
+});
+afterEach(() => {
+  jest.useRealTimers();
+  delete window.smartKhataTradingProvisional;
+});
+
+test('an offline document previews through the shared print page without printing or contacting the server', async () => {
+  mockState = { autoPrint: false, returnTo: '/create-sale' };
+  render(<PrintInvoicePage />);
+  await waitFor(() => expect(document.getElementById('doc').textContent).toBe('Bill No: 1234'));
+  act(() => { jest.advanceTimersByTime(5000); });
+  expect(window.print).not.toHaveBeenCalled();
+  expect(window.smartKhataTradingProvisional.render).toHaveBeenCalledTimes(1);
+  expect(window.smartKhataTradingProvisional.render.mock.calls[0].slice(0, 1)).toEqual(['doc-1']);
+  expect(window.smartKhataTradingProvisional.render.mock.calls[0][2]).toBe('preview');
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+
+test('Print shows the document and opens exactly one print dialog, then returns to the form', async () => {
+  mockState = { autoPrint: true, returnTo: '/create-sale' };
+  render(<PrintInvoicePage />);
+  await waitFor(() => expect(document.getElementById('doc')).not.toBeNull());
+  act(() => { jest.advanceTimersByTime(5000); });
+  expect(window.print).toHaveBeenCalledTimes(1);
+  act(() => { window.dispatchEvent(new Event('afterprint')); });
+  expect(mockNavigate).toHaveBeenCalledWith('/create-sale', { replace: true });
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+
+test('a document that cannot be opened shows an error and never prints', async () => {
+  mockState = { autoPrint: true, returnTo: '/create-sale' };
+  window.smartKhataTradingProvisional.render = jest.fn(async () => ({ error: 'DENIED' }));
+  render(<PrintInvoicePage />);
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  act(() => { jest.advanceTimersByTime(5000); });
+  expect(window.print).not.toHaveBeenCalled();
+});

@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { getCurrentLanguage, t } from '../i18n/i18n';
-import PrintPreviewModal from '../components/print/PrintPreviewModal';
 import { feedbackText } from './tradingFeedback';
 
 export const TradingMode = createContext(false);
@@ -71,13 +70,17 @@ export async function saveLocalInvoice(ticket, form, purchase) {
   return issued;
 }
 
-export async function renderSavedLocalInvoice(id, language, print = false) {
+// The ordinary number the next entry of this type will receive, from the verified local counters (read-only: nothing is
+// reserved or consumed, no request is made). Empty when no verified counter exists, so a number is never invented.
+export async function localNextNumber(type) {
+  const numbers = await tradingLocal('nextNumbers');
+  return typeof numbers?.[type] === 'string' ? numbers[type] : '';
+}
+
+// PDF copy of a saved offline document (the printed copy and the preview use the shared print page, see useLocalInvoicePreview).
+export async function renderSavedLocalInvoice(id, language) {
   if (!id) throw new Error('Save the offline invoice before printing.');
-  const result = await tradingLocal('render', id, language, print ? 'print' : 'pdf');
-  if (print) {
-    if (!result) throw new Error('Printing was cancelled or the printer was unavailable.');
-    return;
-  }
+  const result = await tradingLocal('render', id, language, 'pdf');
   const blob = new Blob([result], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -87,7 +90,6 @@ export async function renderSavedLocalInvoice(id, language, print = false) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
 // A conflicted offline entry opens in its own original form (?correct=<commandId>) with the verified catalogue.
 export function useEntryCorrection(type) {
   const local = useTradingLocal();
@@ -181,27 +183,18 @@ export function settlementFormValues(draft) {
     entries: payload.entries.map(({ accountId, amount, tender }) => ({ account: accountId, amount, paymentType: label[tender] || 'Cash' })) };
 }
 
+// Offline documents use the same print page as online ones (/print/<type>/<id>): `open` shows the preview and, with
+// autoPrint, opens the single system print dialog once the document is shown. Nothing is requested from the server.
 export function useLocalInvoicePreview() {
-  const [preview, setPreview] = useState(null);
-  const [error, setError] = useState('');
-  async function open(id) {
-    setError('');
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  async function open(id, { autoPrint = false, returnTo } = {}) {
     if (!id) throw new Error('Save the offline invoice before opening print preview.');
-    const html = await tradingLocal('render', id, getCurrentLanguage(), 'preview');
-    setPreview({ id, html });
+    navigate(`/print/local/${encodeURIComponent(id)}`, { state: { autoPrint, returnTo: returnTo || pathname + search } });
   }
 
-  const modal = preview && <PrintPreviewModal onClose={() => setPreview(null)}
-    onPrint={() => renderSavedLocalInvoice(preview.id, getCurrentLanguage(), true).catch((cause) => setError(cause.message))}>
-    {error && <p role="alert">{error}</p>}
-    <button type="button" className="btn" onClick={() =>
-      renderSavedLocalInvoice(preview.id, getCurrentLanguage()).catch((cause) => setError(cause.message))}>{t('pdf.download')}</button>
-    <iframe title={t('printPreview')} sandbox="" srcDoc={preview.html} className="block h-[68dvh] w-[75vw] border-0" />
-  </PrintPreviewModal>;
-
-  return { open, modal };
+  return { open, modal: null };
 }
-
 export async function saveLocalParty(ticket, kind, form, record) {
   if (Number(form.openingBalance) || (record && !record.editable)) throw new Error(t('offline.partyProfileScope'));
   // A party's role is chosen once offline; changing it later changes its account type and stays online.

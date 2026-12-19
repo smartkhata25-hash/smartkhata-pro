@@ -1,6 +1,6 @@
-import { localInvoicePayload, saveLocalInvoice, saveLocalSettlement } from './tradingData';
+import { localInvoicePayload, localNextNumber, saveLocalInvoice, saveLocalSettlement } from './tradingData';
 
-jest.mock('react-router-dom', () => ({ useLocation: () => ({ search: '' }) }), { virtual: true });
+jest.mock('react-router-dom', () => ({ useLocation: () => ({ search: '' }), useNavigate: () => () => {} }), { virtual: true });
 const day = '2026-12-13';
 function invoice(fields = {}) {
   const form = new FormData();
@@ -62,5 +62,19 @@ test('the receipt form maps multiple tenders and keeps unsupported cheque entrie
     form.set('paymentEntries', JSON.stringify([{ account: 'bank', amount: 10, paymentType: 'Cheque' }]));
     await expect(saveLocalSettlement(ticket, form, false)).rejects.toThrow();
     expect(bridge.save).toHaveBeenCalledTimes(1);
+  } finally { delete window.smartKhataTradingProvisional; }
+});
+
+test('the next offline number is read without reserving it and is never invented', async () => {
+  const bridge = { nextNumbers: jest.fn(async () => ({ value: { 'sale.create': '1002', 'purchase.create': 'PUR-7' } })) };
+  window.smartKhataTradingProvisional = bridge;
+  try {
+    expect(await localNextNumber('sale.create')).toBe('1002');
+    expect(await localNextNumber('purchase.create')).toBe('PUR-7');
+    expect(await localNextNumber('receipt.create')).toBe('');
+    expect(await localNextNumber('sale.create')).toBe('1002');
+    expect(bridge.nextNumbers).toHaveBeenCalledTimes(4);
+    bridge.nextNumbers = jest.fn(async () => ({ error: 'OFFLINE_NOT_READY' }));
+    await expect(localNextNumber('sale.create')).rejects.toThrow();
   } finally { delete window.smartKhataTradingProvisional; }
 });

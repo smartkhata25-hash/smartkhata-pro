@@ -3,6 +3,8 @@ import { useParams, useLocation } from 'react-router-dom';
 import { t } from '../i18n/i18n';
 import { useNavigate } from 'react-router-dom';
 import { sharePdfDocument } from '../utils/documentShare';
+import { getCurrentLanguage } from '../i18n/i18n';
+import { tradingLocal } from '../offline/tradingData';
 const API = process.env.REACT_APP_API_BASE_URL;
 
 const PrintInvoicePage = () => {
@@ -14,7 +16,10 @@ const PrintInvoicePage = () => {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const navigate = useNavigate();
+  // An offline document (type "local") is the same page: its markup comes from the protected local store, not the API.
+  const isLocal = type === 'local';
   const returnTo =
     location.state?.returnTo ||
     (type === 'quotation' && id ? `/create-sale?quotationId=${id}` : '/create-sale');
@@ -24,6 +29,11 @@ const PrintInvoicePage = () => {
   useEffect(() => {
     const fetchHtml = async () => {
       try {
+        if (isLocal) {
+          setHtml(await tradingLocal('render', id, getCurrentLanguage(), 'preview'));
+          return;
+        }
+
         const token = localStorage.getItem('token');
 
         /* ================= PREVIEW MODE (Unsaved Invoice) ================= */
@@ -88,13 +98,14 @@ const PrintInvoicePage = () => {
         }
       } catch (err) {
         console.error('Print HTML load error:', err);
+        if (isLocal) setLoadError(err.message || t('alerts.pdfFailed'));
       } finally {
         setLoading(false);
       }
     };
 
     fetchHtml();
-  }, [id, type, isPreview, location.state]);
+  }, [id, type, isPreview, isLocal, location.state]);
 
   useEffect(() => {
     if (!html || !autoPrint) return;
@@ -103,11 +114,11 @@ const PrintInvoicePage = () => {
       const handleAfterPrint = () => {
         window.removeEventListener('afterprint', handleAfterPrint);
 
-        navigate(type === 'quotation' ? returnTo : '/create-sale', {
+        navigate(type === 'quotation' || isLocal ? returnTo : '/create-sale', {
           replace: true,
         });
 
-        if (type !== 'quotation') window.location.reload();
+        if (type !== 'quotation' && !isLocal) window.location.reload();
       };
 
       window.addEventListener('afterprint', handleAfterPrint);
@@ -116,10 +127,23 @@ const PrintInvoicePage = () => {
     }, 700);
 
     return () => clearTimeout(timer);
-  }, [html, autoPrint, navigate, returnTo, type]);
+  }, [html, autoPrint, navigate, returnTo, type, isLocal]);
 
   if (loading) {
     return <div className="p-6 text-center text-gray-600">{t('print.preparingPreview')}</div>;
+  }
+
+  if (isLocal && (loadError || !html)) {
+    return (
+      <div className="p-6 text-center text-red-700" role="alert">
+        {loadError}
+        <div className="mt-4">
+          <button type="button" onClick={() => navigate(returnTo, { replace: true })} className="rounded border border-gray-300 px-5 py-2 text-gray-700">
+            {t('common.back')}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -158,6 +182,20 @@ const PrintInvoicePage = () => {
           onClick={async () => {
             try {
               setPdfLoading(true);
+
+              if (isLocal) {
+                const bytes = await tradingLocal('render', id, getCurrentLanguage(), 'pdf');
+                const number = (await tradingLocal('open', id))?.source?.number || id;
+                const localUrl = window.URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+                const localLink = document.createElement('a');
+                localLink.href = localUrl;
+                localLink.download = `Invoice-${number}.pdf`;
+                document.body.appendChild(localLink);
+                localLink.click();
+                localLink.remove();
+                window.URL.revokeObjectURL(localUrl);
+                return;
+              }
 
               const token = localStorage.getItem('token');
               let res;
@@ -244,6 +282,7 @@ const PrintInvoicePage = () => {
           {pdfLoading ? `⏳ ${t('pdf.preparing')}` : `📄 ${t('pdf.download')}`}
         </button>
 
+        {!isLocal && (
         <button
           disabled={shareLoading}
           onClick={async () => {
@@ -311,6 +350,7 @@ const PrintInvoicePage = () => {
         >
           {shareLoading ? `Preparing ${t('pdf.download')}` : t('pdf.share')}
         </button>
+        )}
       </div>
 
       {/* HTML Render */}

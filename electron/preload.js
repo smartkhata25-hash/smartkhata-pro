@@ -13,7 +13,7 @@ if (process.isMainFrame && location.href.split("#", 1)[0] === "app://smart-khata
     ["watch", "prepare", "status", "lock"].map((method) => [method, (...args) => ipcRenderer.invoke(`smart-khata:trading-replica:${method}`, ...args)]),
   )));
   contextBridge.exposeInMainWorld("smartKhataTradingProvisional", Object.freeze(Object.fromEntries(
-    ["prepare", "hold", "status", "startOffline", "save", "draft", "invoices", "open", "catalogue", "sync", "reconnect", "restoreOnline", "render", "conflicts", "reviewEntry", "resolveEntry", "reentry", "invoiceOptions", "recoverExpired", "searchInvoices", "partyLedger", "accountLedger", "productLedger", "returnSource"]
+    ["prepare", "hold", "status", "startOffline", "save", "draft", "invoices", "open", "catalogue", "sync", "reconnect", "restoreOnline", "render", "conflicts", "reviewEntry", "resolveEntry", "reentry", "invoiceOptions", "recoverExpired", "searchInvoices", "partyLedger", "accountLedger", "productLedger", "returnSource", "nextNumbers", "renderDraft"]
       .map((method) => [method, (...args) => ipcRenderer.invoke(`smart-khata:trading-provisional:${method}`, ...args)]),
   )));
   if (process.argv.includes("--smartkhata-development-trading")) {
@@ -26,7 +26,7 @@ if (process.isMainFrame && location.href.split("#", 1)[0] === "app://smart-khata
     const banner = document.createElement("div");
     banner.setAttribute("role", "status");
     banner.style.cssText = "position:fixed;bottom:12px;inset-inline-start:12px;z-index:9999;max-width:min(32rem,calc(100vw - 24px));" +
-      "color:#fff;padding:6px 14px;border-radius:999px;font:600 13px/1.4 system-ui,'Noto Nastaliq Urdu';pointer-events:none;" +
+      "color:#fff;padding:6px 14px;border-radius:999px;font:600 13px/1.4 'Noto Sans Arabic',sans-serif;pointer-events:none;" +
       "box-shadow:0 8px 24px -10px rgba(15,23,42,.6);";
     banner.hidden = true;
     document.body.append(banner);

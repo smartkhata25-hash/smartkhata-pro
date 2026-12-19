@@ -1,5 +1,3 @@
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
 const { buildSaleInvoicePrint, buildPurchaseInvoicePrint } = require("./printBuilder");
 const generateInvoiceHtml = require("../templates/saleInvoiceTemplate");
 const { parseBusinessDateTime } = require("../utils/businessDate");
@@ -8,7 +6,6 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
 const image = /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i;
 const defaults = { showHeader: true, showFooter: true, showUOM: true, showDescription: false, showPaid: true, showStatus: true,
   showPaymentType: true, showNetTotal: true, showBalance: true };
-let font;
 
 const operationTitles = {
   "receipt.create": ["Receive Payment", "رقم وصولی"], "pay-bill.create": ["Pay Bill", "سپلائر کی ادائیگی"],
@@ -21,7 +18,7 @@ const operationTitles = {
   "opening.account": ["Opening Balance", "ابتدائی بیلنس"], "asset.sell": ["Business Asset Sale", "کاروباری اثاثے کی فروخت"],
 };
 
-function invoiceHtml({ expectedNumber, source, state, products, company, printing, tenders = [] }, language = "en", { localLogo } = {}) {
+function invoiceHtml({ expectedNumber, source, state, products, company, printing, tenders = [] }, language = "en", { localLogo, pdf = false } = {}) {
   const lang = language === "ur" ? "ur" : "en";
   const purchase = ["purchase.create", "purchase-return.create", "pay-bill.create"].includes(source.type);
   const docType = purchase ? "purchase" : "sales";
@@ -75,12 +72,11 @@ function invoiceHtml({ expectedNumber, source, state, products, company, printin
   if (!expectedNumber && /^PROVISIONAL-/.test(String(source.number))) built.documentInfo.localStatus = ["accepted", "resolved"].includes(state) ? (lang === "ur" ? "مقامی طور پر جاری کردہ" : "Locally issued") :
     state === "quarantined" ? (lang === "ur" ? "مقامی بل، جائزہ درکار" : "Locally issued · Review required") :
       (lang === "ur" ? "مقامی بل، ہم آہنگی باقی ہے" : "Locally issued · Pending synchronization");
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'">`;
-  if (lang === "ur") font ??= readFileSync(path.join(__dirname, "../../frontend/src/fonts/NotoNastaliqUrdu-VariableFont_wght.ttf")).toString("base64");
-  const typography = lang === "ur" ? `<style>@font-face{font-family:SmartKhataUrdu;src:url(data:font/ttf;base64,${font}) format('truetype')}html body{font-family:SmartKhataUrdu,Arial,sans-serif}</style>` : "";
+  // Printed output is the online template unchanged (Arial, online margins and page sizes). The preview markup is
+  // injected into the application page like the online preview; only the hidden PDF window needs its own CSP.
+  const csp = pdf ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'">` : "";
   built.lang = lang;
-  built.page = { ...built.page, isPdf: true };
-  return generateInvoiceHtml(built, { localResources: csp + typography, thermalPageSize: "80mm 297mm" });
+  built.page = { ...built.page, isPdf: pdf };
+  return generateInvoiceHtml(built, { localResources: csp });
 }
-
 module.exports = { invoiceHtml };

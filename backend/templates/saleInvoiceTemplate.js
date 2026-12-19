@@ -144,7 +144,7 @@ const generateSaleInvoiceHTML = (data, { localResources = "", thermalPageSize } 
       : page?.pageWidth === "wide"
         ? "A4 landscape"
         : page?.pageWidth === "thermal"
-          ? thermalPageSize ?? "auto"
+          ? thermalPageSize ?? "80mm auto"
           : "A4";
 
   const pageMaxWidth =

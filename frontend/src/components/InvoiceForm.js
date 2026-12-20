@@ -50,7 +50,6 @@ const API = process.env.REACT_APP_API_BASE_URL;
 
 const InvoiceForm = ({
   token,
-  onSuccess,
   onHistoryReset,
   editingInvoice = null,
   invoiceId,
@@ -64,6 +63,7 @@ const InvoiceForm = ({
   const correctionDraft = correction.draft;
   const offlineTicket = useRef(null);
   const savedLocalId = useRef(null);
+  const submitLock = useRef(false);
   const localPreview = useLocalInvoicePreview();
   const onlineUncertain = useRef(false);
   const printRef = useRef();
@@ -1455,6 +1455,53 @@ const InvoiceForm = ({
     setLocalBill(await localNextNumber('sale.create').catch(() => ''));
   };
 
+  const saveBlobAs = (blob, fileName) => {
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  };
+
+  // PDF of the invoice that was just saved offline, rendered locally from the saved document. If rendering fails the saved
+  // document opens in the print page, where PDF can be retried without saving again.
+  const downloadLocalPdf = async (savedId, number) => {
+    try {
+      const bytes = await tradingLocal('render', savedId, getCurrentLanguage(), 'pdf');
+      saveBlobAs(new Blob([bytes], { type: 'application/pdf' }), `Invoice-${number}.pdf`);
+    } catch (error) {
+      alert(t('alerts.pdfFailed'));
+      await localPreview.open(savedId, { autoPrint: false, returnTo: '/create-sale' });
+    }
+  };
+
+  // PDF of the invoice that was just saved online: its authoritative id and number come from the save result. If the PDF
+  // cannot be produced the saved invoice opens in the print page, where PDF can be retried without saving again.
+  const downloadSavedPdf = async (saved) => {
+    if (!saved || local) return;
+
+    if (!saved._id) {
+      alert(t('alerts.invoiceSaved'));
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API}/api/print/sale-pdf/${saved._id}?lang=${encodeURIComponent(getCurrentLanguage())}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      });
+      if (!res.ok) throw new Error('PDF could not be generated');
+      const blob = await res.blob();
+      if (!blob.size || (blob.type && blob.type !== 'application/pdf')) throw new Error('Invalid PDF');
+      saveBlobAs(blob, `Invoice-${saved.billNo || saved._id}.pdf`);
+    } catch (error) {
+      alert(t('alerts.pdfFailed'));
+      navigate(`/print/sale/${saved._id}`, { replace: true, state: { autoPrint: false, returnTo: '/create-sale' } });
+    }
+  };
+
   // Preview, Print and PDF always show the document that was just saved: its id (and so its number) comes from the
   // save result itself, never from the form values captured before saving. Offline documents are opened by
   // handleSubmit through the same print page, so nothing remains to do for them here.
@@ -1472,8 +1519,20 @@ const InvoiceForm = ({
     });
   };
 
+  // Save, Preview, Print and PDF share one lock, so an invoice can never be submitted twice at the same time.
   const handleSubmit = async (e, mode = 'close', skipOverpayCheck = false) => {
     e.preventDefault();
+    if (submitLock.current) return false;
+    submitLock.current = true;
+
+    try {
+      return await submitInvoice(e, mode, skipOverpayCheck);
+    } finally {
+      submitLock.current = false;
+    }
+  };
+
+  const submitInvoice = async (e, mode, skipOverpayCheck) => {
 
     if (editingInvoiceFromAPI && !canEditSales) {
       alert('You do not have permission to edit sales invoices');
@@ -1632,6 +1691,11 @@ const InvoiceForm = ({
           await localPreview.open(savedLocalId.current, { autoPrint: mode === 'print', returnTo: '/create-sale' });
           return false;
         }
+        if (mode === 'pdf') {
+          clear();
+          await downloadLocalPdf(savedLocalId.current, issued.source.number);
+          return false;
+        }
       } else if (editingInvoiceFromAPI) {
         await updateInvoice(editingInvoiceFromAPI._id, formData, token);
         savedDocument = { _id: editingInvoiceFromAPI._id, billNo: editingInvoiceFromAPI.billNo };
@@ -1650,21 +1714,17 @@ const InvoiceForm = ({
       }
 
       if (!local && !isOpeningInvoice) {
+        // The cached products are invalidated at once, so every later read is fresh; the new stock figures load in the
+        // background instead of holding the saved invoice (and its print) back. The history panel is reset below, so it is not refetched.
         invalidateInvoiceFormOptionsSections(['products']);
 
-        try {
-          const refreshedOptions = await fetchInvoiceFormOptions();
-
-          if (Array.isArray(refreshedOptions?.products)) {
-            setProducts(refreshedOptions.products);
-          }
-        } catch (error) {
-          console.error('Product stock refresh failed:', error);
-        }
-      }
-
-      if (!local && onSuccess) {
-        await onSuccess();
+        void fetchInvoiceFormOptions()
+          .then((refreshedOptions) => {
+            if (Array.isArray(refreshedOptions?.products)) {
+              setProducts(refreshedOptions.products);
+            }
+          })
+          .catch((error) => console.error('Product stock refresh failed:', error));
       }
 
       clear();
@@ -1713,7 +1773,7 @@ const InvoiceForm = ({
         }
       };
 
-      if (mode === 'print' || mode === 'preview') {
+      if (mode === 'print' || mode === 'preview' || mode === 'pdf') {
         resetSavedInvoiceForm();
 
         setEditingInvoiceFromAPI(null);
@@ -2259,9 +2319,9 @@ const InvoiceForm = ({
                       <>
                         <button
                           type="button"
-                          disabled={saveLoading}
+                          disabled={saveLoading || pdfLoading}
                           onClick={async (e) => {
-                            if (saveLoading) return;
+                            if (saveLoading || pdfLoading) return;
 
                             // Preview shows the saved document, so the number is the authoritative saved one.
                             await showSavedDocument(await handleSubmit(e, 'preview'), 'preview');
@@ -2278,9 +2338,9 @@ const InvoiceForm = ({
                         {/* 🖨️ PRINT */}
                         <button
                           type="button"
-                          disabled={saveLoading}
+                          disabled={saveLoading || pdfLoading}
                           onClick={async (e) => {
-                            if (saveLoading) return;
+                            if (saveLoading || pdfLoading) return;
 
                             // Print opens the saved document, never a copy captured before the save.
                             await showSavedDocument(await handleSubmit(e, 'print'), 'print');
@@ -2296,99 +2356,14 @@ const InvoiceForm = ({
                         {/* 📄 PDF */}
                         <button
                           type="button"
-                          disabled={pdfLoading}
-                          onClick={async () => {
-                            // Download PDF never saves or posts anything. A saved invoice uses its own id; an unsaved
-                            // one is a draft (offline drafts are rendered locally, without any request).
+                          disabled={pdfLoading || saveLoading}
+                          onClick={async (e) => {
+                            if (pdfLoading || saveLoading) return;
+
+                            // Like Print: the invoice is saved exactly once, then its PDF is made from the saved invoice.
                             try {
                               setPdfLoading(true);
-                              const token = localStorage.getItem('token');
-                              const draftNumber = (local ? localBill : billNo) || '';
-                              const printedNumber = draftNumber === 'Auto' ? '' : draftNumber;
-
-                              const previewItems = items
-                                .filter((i) => i.productId && i.quantity > 0)
-                                .map((i) => ({
-                                  productId: i.productId,
-                                  name: i.name,
-                                  description: i.description,
-                                  uom: i.uom,
-                                  quantity: i.quantity,
-                                  price: i.rate,
-                                  total: i.amount,
-                                }));
-
-                              const payload = {
-                                lang: localStorage.getItem('lang'),
-                                invoiceDate,
-                                invoiceTime,
-                                billNo: printedNumber,
-                                customerName: customerName || '-',
-                                customerPhone: customerPhone || '',
-                                by,
-                                items: previewItems,
-                                totalAmount,
-                                discountAmount: finalDiscount,
-                                grandTotal,
-                                paidAmount: numericPaidAmount,
-                                paymentType,
-                                customerTotalBalance: editingInvoiceFromAPI
-                                  ? customerBalance -
-                                    ((editingInvoiceFromAPI.totalAmount || 0) -
-                                      (editingInvoiceFromAPI.paidAmount || 0)) +
-                                    (grandTotal - numericPaidAmount)
-                                  : customerBalance + (grandTotal - numericPaidAmount),
-                              };
-
-                              let blob;
-
-                              if (local) {
-                                if (previewItems.length === 0) {
-                                  alert('Please add at least one item');
-                                  return;
-                                }
-                                blob = new Blob([await tradingLocal('renderDraft', payload, getCurrentLanguage())], {
-                                  type: 'application/pdf',
-                                });
-                              } else {
-                                let res;
-
-                                if (editingInvoiceFromAPI?._id) {
-                                  res = await fetch(
-                                    `${API}/api/print/sale-pdf/${editingInvoiceFromAPI._id}`,
-                                    {
-                                      headers: {
-                                        Authorization: `Bearer ${token}`,
-                                      },
-                                    }
-                                  );
-                                } else {
-                                  res = await fetch(`${API}/api/print/sale-pdf`, {
-                                    method: 'POST',
-                                    headers: {
-                                      'Content-Type': 'application/json',
-                                      Authorization: `Bearer ${token}`,
-                                    },
-                                    body: JSON.stringify(payload),
-                                  });
-                                }
-
-                                blob = await res.blob();
-                              }
-
-                              const url = window.URL.createObjectURL(blob);
-
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = `Invoice-${editingInvoiceFromAPI?.billNo || printedNumber || 'Draft'}.pdf`;
-
-                              document.body.appendChild(a);
-                              a.click();
-                              a.remove();
-
-                              window.URL.revokeObjectURL(url);
-                            } catch (err) {
-                              alert(t('alerts.pdfFailed'));
+                              await downloadSavedPdf(await handleSubmit(e, 'pdf'));
                             } finally {
                               setPdfLoading(false);
                             }
@@ -2536,6 +2511,7 @@ const InvoiceForm = ({
 
                     const saved = await handleSubmit(e, action, true);
                     if (['print', 'preview'].includes(action)) await showSavedDocument(saved, action);
+                    if (action === 'pdf') await downloadSavedPdf(saved);
                   }}
                   className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"
                 >

@@ -157,8 +157,9 @@ function settlementPayload(form, purchase, advance, businessDate) {
 export async function saveLocalSettlement(ticket, form, purchase, advance = false) {
   ticket.current ??= await tradingLocal('draft');
   const payload = settlementPayload(form, purchase, advance, ticket.current.businessDate);
-  await tradingLocal('save', purchase ? 'pay-bill.create' : 'receipt.create', ticket.current, payload);
+  const saved = await tradingLocal('save', purchase ? 'pay-bill.create' : 'receipt.create', ticket.current, payload);
   ticket.current = null;
+  return saved;
 }
 
 // The corrected settlement keeps its identity and business date; the owner's reason is recorded with the amendment.

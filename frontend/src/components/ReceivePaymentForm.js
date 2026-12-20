@@ -1,5 +1,5 @@
 import { InvoiceCorrectionNotice, localInvoiceOptions, saveLocalSettlement, settlementFormValues, submitSettlementCorrection,
-  useEntryCorrection, useTradingLocal } from '../offline/tradingData';
+  tradingLocal, useEntryCorrection, useLocalInvoicePreview, useTradingLocal } from '../offline/tradingData';
 // src/components/ReceivePaymentForm.js
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
@@ -31,6 +31,8 @@ import './ReceivePaymentForm.css';
 
 const ReceivePaymentForm = () => {
   const local = useTradingLocal();
+  const localPreview = useLocalInvoicePreview();
+  const submitLock = useRef(false);
   const offlineTicket = useRef(null);
   const [customers, setCustomers] = useState([]);
   const [parties, setParties] = useState([]);
@@ -523,219 +525,146 @@ const ReceivePaymentForm = () => {
       setEditLoading(false);
     }
   };
-  const handlePrint = async () => {
-    if (id) {
-      const printWindow = window.open('', '_blank');
+  const failMessage = async (response, fallback) => {
+    let message = fallback;
 
-      if (!printWindow) {
-        alert('Please allow popups to print the receipt');
-        return;
-      }
-
-      try {
-        printWindow.document.write(
-          '<p style="font-family:Arial;padding:20px;">Preparing print...</p>'
-        );
-
-        const token = localStorage.getItem('token');
-
-        if (!token) {
-          printWindow.close();
-          alert('Login token not found. Please login again.');
-          return;
-        }
-
-        const response = await fetch(
-          `${process.env.REACT_APP_API_BASE_URL}/api/print/receive-payment/${id}/html?size=${printSize}&lang=${encodeURIComponent(
-            getCurrentLanguage()
-          )}`,
-          {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          }
-        );
-
-        if (!response.ok) {
-          let message = 'Failed to generate print';
-
-          try {
-            const errorData = await response.json();
-            message = errorData.message || errorData.error || message;
-          } catch {
-            const errorText = await response.text();
-            if (errorText) message = errorText;
-          }
-
-          throw new Error(message);
-        }
-
-        const html = await response.text();
-
-        printWindow.document.open();
-        printWindow.document.write(html);
-        printWindow.document.close();
-      } catch (error) {
-        printWindow.close();
-
-        console.error('❌ Receive Payment Print Error:', error);
-
-        alert(error.message || 'Failed to generate print');
-      }
-
-      return;
+    try {
+      const errorData = await response.json();
+      message = errorData.message || errorData.error || message;
+    } catch {
+      // the reply was not JSON; keep the generic message
     }
 
-    const lastBill =
-      customerLedger.filter((e) => e.billNo?.startsWith('RCV-')).slice(-1)[0]?.billNo || 'RCV-1000';
-
-    const lastNumber = Number(lastBill.replace('RCV-', ''));
-
-    const previewData = {
-      ...formData,
-
-      userId: localStorage.getItem('userId'),
-
-      billNo: `RCV-${lastNumber + 1}`,
-
-      discountAmount: Number(formData.discountAmount || 0),
-
-      previousBalance: Number(closingBalance || 0),
-
-      lang: getCurrentLanguage(),
-
-      customer: formData.customer,
-
-      customerName:
-        selectedCustomerType === 'party'
-          ? parties.find((p) => p._id === formData.partyId)?.name || ''
-          : customers.find((c) => c._id === formData.customer)?.name || '',
-
-      customerPhone:
-        selectedCustomerType === 'party'
-          ? parties.find((p) => p._id === formData.partyId)?.phone || ''
-          : customers.find((c) => c._id === formData.customer)?.phone || '',
-
-      paymentEntries: paymentEntries.map((p) => ({
-        ...p,
-        accountName: accounts.find((a) => a._id === p.account)?.name || '',
-      })),
-    };
-
-    const encoded = encodeURIComponent(JSON.stringify(previewData));
-
-    window.open(
-      `${process.env.REACT_APP_API_BASE_URL}/api/print/receive-payment/preview/html?size=${printSize}&data=${encoded}`,
-      '_blank'
-    );
+    return message;
   };
-  const handleExportPDF = async () => {
-    if (id) {
-      try {
-        const token = localStorage.getItem('token');
 
-        if (!token) {
-          alert('Login token not found. Please login again.');
-          return;
-        }
+  // Print and PDF of a SAVED receipt read the saved record only: nothing is posted. They return whether the output succeeded.
+  const printSavedReceipt = async (receiptId, openedWindow = null) => {
+    const printWindow = openedWindow || window.open('', '_blank');
 
-        const response = await fetch(
-          `${process.env.REACT_APP_API_BASE_URL}/api/print/receive-payment/${id}/pdf?size=${printSize}&lang=${encodeURIComponent(
-            getCurrentLanguage()
-          )}`,
-          {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          }
-        );
-        if (!response.ok) {
-          let message = 'Failed to generate PDF';
+    if (!printWindow) {
+      alert('Please allow popups to print the receipt');
+      return false;
+    }
 
-          try {
-            const errorData = await response.json();
-            message = errorData.message || errorData.error || message;
-          } catch {
-            const errorText = await response.text();
-            if (errorText) message = errorText;
-          }
+    try {
+      printWindow.document.write('<p style="font-family:Arial;padding:20px;">Preparing print...</p>');
 
-          throw new Error(message);
-        }
+      const token = localStorage.getItem('token');
 
-        const pdfBlob = await response.blob();
-        const pdfUrl = window.URL.createObjectURL(pdfBlob);
-
-        const contentDisposition = response.headers.get('content-disposition');
-
-        let fileName = 'Receive-Payment-Receipt.pdf';
-
-        const fileNameMatch = contentDisposition?.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-
-        if (fileNameMatch?.[1]) {
-          fileName = fileNameMatch[1].replace(/['"]/g, '').trim();
-        }
-
-        const downloadLink = document.createElement('a');
-
-        downloadLink.href = pdfUrl;
-        downloadLink.download = fileName;
-
-        document.body.appendChild(downloadLink);
-        downloadLink.click();
-        downloadLink.remove();
-
-        window.URL.revokeObjectURL(pdfUrl);
-      } catch (error) {
-        console.error('❌ Receive Payment PDF Error:', error);
-
-        alert(error.message || 'Failed to generate PDF');
+      if (!token) {
+        throw new Error('Login token not found. Please login again.');
       }
 
+      const response = await fetch(
+        `${process.env.REACT_APP_API_BASE_URL}/api/print/receive-payment/${receiptId}/html?size=${printSize}&lang=${encodeURIComponent(
+          getCurrentLanguage()
+        )}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(await failMessage(response, 'Failed to generate print'));
+      }
+
+      const html = await response.text();
+
+      printWindow.document.open();
+      printWindow.document.write(html);
+      printWindow.document.close();
+      return true;
+    } catch (error) {
+      printWindow.close();
+
+      console.error('❌ Receive Payment Print Error:', error);
+
+      alert(error.message || 'Failed to generate print');
+      return false;
+    }
+  };
+
+  const downloadSavedReceiptPdf = async (receiptId) => {
+    try {
+      const token = localStorage.getItem('token');
+
+      if (!token) {
+        throw new Error('Login token not found. Please login again.');
+      }
+
+      const response = await fetch(
+        `${process.env.REACT_APP_API_BASE_URL}/api/print/receive-payment/${receiptId}/pdf?size=${printSize}&lang=${encodeURIComponent(
+          getCurrentLanguage()
+        )}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(await failMessage(response, 'Failed to generate PDF'));
+      }
+
+      const pdfBlob = await response.blob();
+
+      if (!pdfBlob.size) throw new Error('Failed to generate PDF');
+
+      const pdfUrl = window.URL.createObjectURL(pdfBlob);
+
+      const contentDisposition = response.headers.get('content-disposition');
+
+      let fileName = 'Receive-Payment-Receipt.pdf';
+
+      const fileNameMatch = contentDisposition?.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
+
+      if (fileNameMatch?.[1]) {
+        fileName = fileNameMatch[1].replace(/['"]/g, '').trim();
+      }
+
+      const downloadLink = document.createElement('a');
+
+      downloadLink.href = pdfUrl;
+      downloadLink.download = fileName;
+
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      downloadLink.remove();
+
+      window.URL.revokeObjectURL(pdfUrl);
+      return true;
+    } catch (error) {
+      console.error('❌ Receive Payment PDF Error:', error);
+
+      alert(error.message || 'Failed to generate PDF');
+      return false;
+    }
+  };
+
+  // A saved record prints from its own id. A new receipt is saved exactly once (handleSubmit) and then output from that saved
+  // record: its number is the one the server (or the offline writer) issued, never one estimated from the customer's history.
+  const handlePrint = async (e) => {
+    if (id) {
+      await printSavedReceipt(id);
       return;
     }
 
-    const lastBill =
-      customerLedger.filter((e) => e.billNo?.startsWith('RCV-')).slice(-1)[0]?.billNo || 'RCV-1000';
+    await handleSubmit(e, 'print');
+  };
 
-    const lastNumber = Number(lastBill.replace('RCV-', ''));
+  const handleExportPDF = async (e) => {
+    if (id) {
+      await downloadSavedReceiptPdf(id);
+      return;
+    }
 
-    const previewData = {
-      ...formData,
-
-      userId: localStorage.getItem('userId'),
-
-      billNo: `RCV-${lastNumber + 1}`,
-
-      discountAmount: Number(formData.discountAmount || 0),
-
-      previousBalance: Number(closingBalance || 0),
-
-      lang: getCurrentLanguage(),
-
-      customer: formData.customer,
-
-      customerName:
-        selectedCustomerType === 'party'
-          ? parties.find((p) => p._id === formData.partyId)?.name || ''
-          : customers.find((c) => c._id === formData.customer)?.name || '',
-
-      customerPhone:
-        selectedCustomerType === 'party'
-          ? parties.find((p) => p._id === formData.partyId)?.phone || ''
-          : customers.find((c) => c._id === formData.customer)?.phone || '',
-
-      paymentEntries: paymentEntries.map((p) => ({
-        ...p,
-        accountName: accounts.find((a) => a._id === p.account)?.name || '',
-      })),
-    };
-
-    const encoded = encodeURIComponent(JSON.stringify(previewData));
-
-    window.location.href = `${process.env.REACT_APP_API_BASE_URL}/api/print/receive-payment/preview/pdf?size=${printSize}&data=${encoded}`;
+    await handleSubmit(e, 'pdf');
   };
 
   const formState = {
@@ -876,8 +805,56 @@ const ReceivePaymentForm = () => {
     ].slice(0, 10);
   }, [customerName, customers, parties]);
 
+  // Save, Print and PDF share one lock so a receipt can never be submitted twice at the same time.
   const handleSubmit = async (e, type = 'close') => {
     e.preventDefault();
+    if (submitLock.current) return;
+    submitLock.current = true;
+
+    try {
+      await submitReceipt(e, type);
+    } finally {
+      submitLock.current = false;
+    }
+  };
+
+  // Output of a receipt that has just been saved. Online it reads the saved record; offline it renders the saved local document.
+  const deliverSavedReceipt = async (kind, saved, printWindow) => {
+    if (!saved || (!saved.id && !saved.localId)) {
+      printWindow?.close();
+      alert('Receipt saved');
+      return false;
+    }
+
+    if (local) {
+      if (kind === 'print') {
+        await localPreview.open(saved.localId, { autoPrint: true, returnTo: '/dashboard' });
+        return true;
+      }
+
+      try {
+        const bytes = await tradingLocal('render', saved.localId, getCurrentLanguage(), 'pdf');
+        const url = window.URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Receive-Payment-${saved.number || saved.localId}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+        navigate('/dashboard');
+        return true;
+      } catch (error) {
+        console.error('❌ Receive Payment offline PDF Error:', error);
+        alert(error.message || 'Failed to generate PDF');
+        return false;
+      }
+    }
+
+    return kind === 'print' ? printSavedReceipt(saved.id, printWindow) : downloadSavedReceiptPdf(saved.id);
+  };
+
+  const submitReceipt = async (e, type) => {
 
     if (id && !canEditReceivePayments) {
       alert('You do not have permission to edit receive payments');
@@ -932,6 +909,27 @@ const ReceivePaymentForm = () => {
 
     data.append('discountAmount', formData.discountAmount || 0);
 
+    // Print opens its window now, while the click is still being handled, so the browser does not block it after saving.
+    if (correction.id && (type === 'print' || type === 'pdf')) {
+      alert('Save the correction first; the corrected receipt can then be printed from its saved record.');
+      return;
+    }
+
+    const outputKind = !id && (type === 'print' || type === 'pdf') ? type : null;
+    let printWindow = null;
+
+    if (outputKind === 'print' && !local) {
+      printWindow = window.open('', '_blank');
+
+      if (!printWindow) {
+        alert('Please allow popups to print the receipt');
+        return;
+      }
+    }
+
+    // Set once the receipt is really saved; output problems after that point never save again.
+    let savedReceipt = null;
+
     try {
       setLoading(true);
 
@@ -942,7 +940,8 @@ const ReceivePaymentForm = () => {
         return;
       } else if (local) {
         if (id || createRequestKey.current) throw new Error('Verify the online settlement before re-entering it.');
-        await saveLocalSettlement(offlineTicket, data, false, currentBalance <= 0 && discountAmount === 0);
+        const issued = await saveLocalSettlement(offlineTicket, data, false, currentBalance <= 0 && discountAmount === 0);
+        savedReceipt = { localId: issued?.source?.id, number: issued?.source?.number };
         clear();
       } else if (id) {
         await updateReceivePayment(id, data);
@@ -950,10 +949,27 @@ const ReceivePaymentForm = () => {
         alert(t('alerts.paymentUpdated'));
       } else {
         createRequestKey.current ||= Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
-        await createReceivePayment(data, createRequestKey.current);
+        const created = await createReceivePayment(data, createRequestKey.current);
         createRequestKey.current = null;
+        savedReceipt = { id: created?.data?._id, number: created?.data?.billNo };
 
         clear();
+      }
+
+      if (outputKind) {
+        const delivered = await deliverSavedReceipt(outputKind, savedReceipt, printWindow);
+        resetForm();
+
+        if (!delivered) {
+          // Saved but the output failed: open the saved record, where Print and PDF only read it and can be retried safely.
+          if (savedReceipt?.localId) await localPreview.open(savedReceipt.localId, { returnTo: '/dashboard' });
+          else if (savedReceipt?.id) navigate(`/receive-payments/edit/${savedReceipt.id}`, { replace: true });
+          else navigate('/dashboard');
+          return;
+        }
+
+        if (!local) navigate('/dashboard');
+        return;
       }
 
       if (type === 'new') {
@@ -976,6 +992,8 @@ const ReceivePaymentForm = () => {
         return;
       }
     } catch (err) {
+      if (printWindow && !savedReceipt) printWindow.close();
+
       if (err?.response?.data?.code === 'CONVERTED_HISTORICAL_RECORD') {
         alert('This is a historical record linked to a converted Customer or Party. Historical accounting cannot be edited. You can view, print or close this record.');
         return;
@@ -1323,7 +1341,8 @@ const ReceivePaymentForm = () => {
                   <button
                     type="button"
                     onClick={handlePrint}
-                    className="bg-gradient-to-r from-gray-700 to-gray-900 text-white px-3 py-2 rounded-xl shadow"
+                    disabled={loading || pdfLoading}
+                    className="bg-gradient-to-r from-gray-700 to-gray-900 text-white px-3 py-2 rounded-xl shadow disabled:opacity-50"
                   >
                     🖨
                   </button>
@@ -1332,11 +1351,11 @@ const ReceivePaymentForm = () => {
                 {canViewReceivePayments && (
                   <button
                     type="button"
-                    disabled={pdfLoading}
-                    onClick={async () => {
+                    disabled={pdfLoading || loading}
+                    onClick={async (e) => {
                       try {
                         setPdfLoading(true);
-                        await handleExportPDF();
+                        await handleExportPDF(e);
                       } finally {
                         setPdfLoading(false);
                       }
@@ -1374,7 +1393,7 @@ const ReceivePaymentForm = () => {
                 <>
                   <button
                     type="submit"
-                    disabled={loading}
+                    disabled={loading || pdfLoading}
                     className={`bg-gradient-to-r from-green-500 to-emerald-600 text-white px-3 py-1.5 rounded-xl shadow ${
                       loading ? 'opacity-50 cursor-not-allowed' : ''
                     }`}
@@ -1385,7 +1404,7 @@ const ReceivePaymentForm = () => {
                   <button
                     type="button"
                     onClick={(e) => handleSubmit(e, 'new')}
-                    disabled={loading}
+                    disabled={loading || pdfLoading}
                     className={`bg-gradient-to-r from-blue-500 to-indigo-600 text-white px-3 py-1.5 rounded-xl shadow ${
                       loading ? 'opacity-50 cursor-not-allowed' : ''
                     }`}

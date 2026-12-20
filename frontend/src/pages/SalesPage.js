@@ -73,10 +73,6 @@ export default function SalesPage() {
     [token, local]
   );
 
-  const refreshHistory = async () => {
-    await fetchSalesHistory(selectedCustomerId, selectedProductId);
-  };
-
   const resetSalesHistory = useCallback(() => {
     setSelectedCustomerId(null);
     setSelectedProductId(null);
@@ -185,7 +181,6 @@ export default function SalesPage() {
             invoiceId={invoiceId}
             onCustomerChange={handleCustomerChange}
             onProductChange={handleProductChange}
-            onSuccess={refreshHistory}
             onHistoryReset={resetSalesHistory}
             salesHistory={salesHistory}
             loadingHistory={loadingHistory}

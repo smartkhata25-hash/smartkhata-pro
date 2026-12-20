@@ -20,6 +20,13 @@ import InstallmentsDialog from './installments/InstallmentsDialog';
 import { InvoiceCorrectionNotice, localInvoiceOptions, submitEntryCorrection, tradingLocal, useEntryCorrection,
   useTradingLocal } from '../offline/tradingData';
 
+// The default payment account of a new expense, as in Receive Payment and Pay Bill: HANDCASH, otherwise the first cash account.
+// It is chosen only from the accounts this user may already pay from (the list the form loaded), so nothing unauthorized is picked.
+const pickDefaultCashAccount = (payable) =>
+  payable.find((account) => account.category === 'cash' && (String(account.code || '').toUpperCase() === 'HANDCASH' || String(account.name || '').replace(/\s+/g, '').toLowerCase() === 'handcash')) ||
+  payable.find((account) => account.category === 'cash') ||
+  null;
+
 const ExpenseForm = () => {
   const [requestKey, setRequestKey] = useState(() => window.crypto?.randomUUID?.() || `expense-${Date.now()}`);
   const [accounts, setAccounts] = useState([]);
@@ -123,6 +130,20 @@ const ExpenseForm = () => {
       ['cash', 'bank', 'online', 'cheque'].includes(a.category) &&
       a.isActive !== false
   );
+
+  const defaultCashAccount = useMemo(() => pickDefaultCashAccount(creditableAccounts), [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const defaultCashType = isInstallmentsExpenseView ? 'cash' : 'Cash';
+  const newCreditEntry = () => ({ account: defaultCashAccount?._id || '', amount: '', paymentType: defaultCashType });
+
+  // New expenses start with HANDCASH and Cash. An entry the user already touched, a saved expense and an offline correction are never replaced.
+  useEffect(() => {
+    if (id || correction.draft || !defaultCashAccount) return;
+    setCreditEntries((previous) =>
+      previous.length === 1 && !previous[0].account && !previous[0].amount
+        ? [{ ...previous[0], account: defaultCashAccount._id, paymentType: defaultCashType }]
+        : previous
+    );
+  }, [id, correction.draft, defaultCashAccount, defaultCashType]);
 
   useEffect(() => {
     let cancelled = false;
@@ -308,7 +329,7 @@ const ExpenseForm = () => {
       moduleScope: requestedModuleScope,
     });
 
-    setCreditEntries([{ account: '', amount: '', paymentType: 'Cash' }]);
+    setCreditEntries([newCreditEntry()]);
 
     setShowPreview(false);
 

@@ -1624,6 +1624,80 @@ const getWeavingLedgerSummary = async ({
   };
 };
 
+// Travel display only. A reversal is an internal entry and is never listed. Its financial effect is kept:
+//  - an original in the selected range is shown once with the reversal netted into it, and omitted when the pair cancels to nothing;
+//  - a reversal whose original lies outside the range (or is unknown) keeps its real amount as one neutral "adjustment" row carrying
+//    the original's description when known, so the running and closing balances stay exact and nothing is invented.
+// Only the presentation list changes: the journal records themselves are never modified.
+const isReversalJournal = (journal) => journal.isReversal === true || journal.sourceType === "reversal";
+
+const presentTravelEmployeeJournals = (journals = [], employeeAccountId, outsideOriginals = []) => {
+  const accountId = String(employeeAccountId || "");
+  const effectOn = (journal) =>
+    (journal.lines || []).reduce(
+      (sum, line) =>
+        String(line.account) !== accountId
+          ? sum
+          : sum + (line.type === "credit" ? 1 : -1) * Number(line.amount || 0),
+      0,
+    );
+  const outside = new Map(outsideOriginals.map((journal) => [String(journal._id), journal]));
+  const reversalsByOriginal = new Map();
+
+  journals.forEach((journal) => {
+    if (!isReversalJournal(journal) || !journal.reversalOf) return;
+    const key = String(journal.reversalOf);
+    reversalsByOriginal.set(key, [...(reversalsByOriginal.get(key) || []), journal]);
+  });
+
+  const attached = new Set();
+  const presented = [];
+
+  journals.forEach((journal, index) => {
+    if (isReversalJournal(journal)) return;
+    const reversals = reversalsByOriginal.get(String(journal._id)) || [];
+
+    if (!reversals.length) {
+      presented.push({ index, journal });
+      return;
+    }
+
+    reversals.forEach((reversal) => attached.add(String(reversal._id)));
+    const net = roundMoney(
+      reversals.reduce((sum, reversal) => sum + effectOn(reversal), effectOn(journal)),
+    );
+
+    if (Math.abs(net) <= 0.005) return;
+
+    const employeeLine = (journal.lines || []).find((line) => String(line.account) === accountId);
+    presented.push({
+      index,
+      journal: {
+        ...journal,
+        lines: [{ ...employeeLine, account: employeeLine?.account || accountId, type: net > 0 ? "credit" : "debit", amount: Math.abs(net) }],
+      },
+    });
+  });
+
+  journals.forEach((journal, index) => {
+    if (!isReversalJournal(journal) || attached.has(String(journal._id))) return;
+    const original = journal.reversalOf ? outside.get(String(journal.reversalOf)) : null;
+
+    presented.push({
+      index,
+      journal: {
+        ...journal,
+        isReversal: false,
+        sourceType: original?.sourceType || "adjustment",
+        description: original?.description || "Adjustment",
+        presentedAsAdjustment: true,
+      },
+    });
+  });
+
+  return presented.sort((left, right) => left.index - right.index).map(({ journal }) => journal);
+};
+
 const getEmployeeLedger = async ({
   userId,
   moduleScope,
@@ -1649,9 +1723,34 @@ const getEmployeeLedger = async ({
     ...buildBusinessDateRange({ startDate, endDate, field: "date" }),
   };
 
-  const journals = await JournalEntry.find(query)
+  const allJournals = await JournalEntry.find(query)
     .sort({ date: 1, time: 1, createdAt: 1 })
     .lean();
+  let journals = allJournals;
+
+  if (moduleScope === MODULE_SCOPES.TRAVEL) {
+    const loadedIds = new Set(allJournals.map((journal) => String(journal._id)));
+    const missingOriginalIds = [
+      ...new Set(
+        allJournals
+          .filter((journal) => isReversalJournal(journal) && journal.reversalOf)
+          .map((journal) => String(journal.reversalOf))
+          .filter((originalId) => !loadedIds.has(originalId)),
+      ),
+    ];
+    const outsideOriginals = missingOriginalIds.length
+      ? await JournalEntry.find({
+          _id: { $in: missingOriginalIds },
+          createdBy: userId,
+          employeeId: employee._id,
+          isDeleted: false,
+        })
+          .select("description sourceType")
+          .lean()
+      : [];
+
+    journals = presentTravelEmployeeJournals(allJournals, employee.account, outsideOriginals);
+  }
 
   const rows = [];
   let runningBalance = 0;
@@ -1679,7 +1778,9 @@ const getEmployeeLedger = async ({
         description: journal.description || "",
         originModule: journal.originModule || "",
         sourceType: journal.sourceType || "",
-        transactionType: getEmployeeTransactionType(journal, moduleScope),
+        transactionType: journal.presentedAsAdjustment
+          ? "adjustment"
+          : getEmployeeTransactionType(journal, moduleScope),
         billNo: journal.billNo || "",
         referenceId: journal.referenceId || journal.invoiceId || null,
         referenceModel: journal.originModule === getOriginsForScope(moduleScope).LOAN ||
@@ -1794,6 +1895,7 @@ module.exports = {
   getEmployeeFinancialSummary,
   getEmployeeLedgersSummary,
   getEmployeeLedger,
+  presentTravelEmployeeJournals,
   getModuleScopeFromRequest,
   getOriginsForScope,
   getOriginValuesForScope,

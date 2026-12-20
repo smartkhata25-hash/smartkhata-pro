@@ -28,6 +28,7 @@ import {
   updateEmployee,
 } from '../services/employeeService';
 import { hasPermission } from '../utils/permissionHelper';
+import { summarizeTravelEmployeeRows } from './travelEmployeeSummary';
 
 const EMPTY_EMPLOYEE_FORM = {
   name: '',
@@ -89,10 +90,11 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
     setPageError('');
 
     try {
+      // Travel cards come from the rows of the selected tab, so no separate summary request is made there.
       const [employeeRows, designationRows, summaryData] = await Promise.all([
         getEmployees({ moduleScope, search, status }),
         getEmployeeDesignations({ moduleScope }),
-        getEmployeeSummary({ moduleScope }),
+        isTravel ? null : getEmployeeSummary({ moduleScope }),
       ]);
 
       setEmployees(Array.isArray(employeeRows) ? employeeRows : []);
@@ -103,11 +105,24 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
     } finally {
       setLoading(false);
     }
-  }, [moduleScope, search, status]);
+  }, [moduleScope, search, status, isTravel]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const cards = useMemo(
+    () =>
+      isTravel
+        ? summarizeTravelEmployeeRows(employees)
+        : {
+            employeeCount: summary?.employeeCount || employees.length,
+            totalPayable: summary?.totalPayable || 0,
+            totalRecoverable: summary?.totalRecoverable || 0,
+            netPosition: summary?.netPosition || 0,
+          },
+    [isTravel, employees, summary]
+  );
 
   const designationOptions = useMemo(
     () =>
@@ -356,10 +371,10 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
     >
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          ['employees.summary.count', summary?.employeeCount || employees.length],
-          ['employees.summary.payable', formatTravelMoney(summary?.totalPayable || 0)],
-          ['employees.summary.recoverable', formatTravelMoney(summary?.totalRecoverable || 0)],
-          ['employees.summary.netPosition', formatTravelMoney(summary?.netPosition || 0)],
+          ['employees.summary.count', cards.employeeCount],
+          ['employees.summary.payable', formatTravelMoney(cards.totalPayable)],
+          ['employees.summary.recoverable', formatTravelMoney(cards.totalRecoverable)],
+          ['employees.summary.netPosition', formatTravelMoney(cards.netPosition)],
         ].map(([labelKey, value]) => (
           <div key={labelKey} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
             <p className="text-xs font-extrabold uppercase tracking-normal text-slate-400">{t(labelKey)}</p>

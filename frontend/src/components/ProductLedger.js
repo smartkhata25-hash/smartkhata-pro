@@ -1,3 +1,4 @@
+import { matchesProduct, prioritizeItemCode } from '../utils/productSearch';
 import React, { useEffect, useState } from 'react';
 import { fetchProductLedger } from '../services/productLedgerService';
 import { fetchProducts } from '../services/inventoryService';
@@ -234,7 +235,8 @@ const ProductLedger = ({ productId }) => {
                 }}
               >
                 {products
-                  ?.filter((p) => p.name.toLowerCase().includes(productSearch.toLowerCase()))
+                  ?.filter(p => matchesProduct(p, productSearch))
+                  .sort(prioritizeItemCode(productSearch))
                   .map((p) => (
                     <div
                       key={p._id}
@@ -248,7 +250,7 @@ const ProductLedger = ({ productId }) => {
                         borderBottom: '1px solid #eee',
                       }}
                     >
-                      {p.name}
+                      {p.name}{p.itemCode && <small className="ml-2">Code: {p.itemCode}</small>}
                     </div>
                   ))}
               </div>

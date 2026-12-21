@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { t } from '../i18n/i18n';
+import { matchesProduct, prioritizeItemCode } from '../utils/productSearch';
 
 const ProductDropdown = ({
   productList,
@@ -47,8 +48,8 @@ const ProductDropdown = ({
   // 🔍 Filter + Sort
   useEffect(() => {
     const matches = productList
-      .filter((p) => query.trim() === '' || p.name.toLowerCase().includes(query.toLowerCase()))
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter((p) => query.trim() === '' || matchesProduct(p, query))
+      .sort((a, b) => prioritizeItemCode(query)(a, b) || a.name.localeCompare(b.name))
       .slice(0, 100);
     setFiltered(matches);
   }, [query, productList]);
@@ -268,7 +269,7 @@ const ProductDropdown = ({
               >
                 <div className="flex min-w-0 justify-between items-center gap-3">
                   <div className="flex min-w-0 flex-col">
-                    <span className="font-medium break-words md:break-normal">{p.name}</span>
+                    <span className="font-medium break-words md:break-normal">{p.name}</span>{p.itemCode && <span className="text-xs ml-2">Code: {p.itemCode}</span>}
 
                     <span className="text-gray-500 text-xs">
                       {p.categoryId?.name || p.category || t('product.inventory')}

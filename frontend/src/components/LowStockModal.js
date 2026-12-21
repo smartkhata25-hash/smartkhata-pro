@@ -1,7 +1,7 @@
 import React from 'react';
 import { t } from '../i18n/i18n';
 import { useNavigate } from 'react-router-dom';
-const LowStockModal = ({ open, onClose, products }) => {
+const LowStockModal = ({ codeSettings, open, onClose, products }) => {
   const [isMobile, setIsMobile] = React.useState(window.innerWidth <= 768);
 
   React.useEffect(() => {
@@ -69,7 +69,7 @@ const LowStockModal = ({ open, onClose, products }) => {
             <table className="w-full border text-sm">
               <thead>
                 <tr className="bg-gray-100 text-center">
-                  <th className="border p-2">{t('inventory.product')}</th>
+                  {codeSettings?.enabled && <th className="border p-2">Code</th>}<th className="border p-2">{t('inventory.product')}</th>
                   {!isMobile && <th className="border p-2">{t('inventory.category')}</th>}
                   {!isMobile && <th className="border p-2">{t('inventory.rack')}</th>}
                   {!isMobile && <th className="border p-2">{t('inventory.unit')}</th>}
@@ -85,7 +85,7 @@ const LowStockModal = ({ open, onClose, products }) => {
                     className="text-center odd:bg-white even:bg-gray-50 cursor-pointer hover:bg-blue-50"
                     onDoubleClick={() => navigate(`/product-ledger/${p._id}`)}
                   >
-                    <td className="border p-2">{p.name}</td>
+                    {codeSettings?.enabled && <td className="border p-2">{p.itemCode}</td>}<td className="border p-2">{p.name}</td>
                     {!isMobile && <td className="border p-2">{p.categoryId?.name || '-'}</td>}
                     {!isMobile && <td className="border p-2">{p.rackNo || '-'}</td>}
                     {!isMobile && <td className="border p-2">{p.unit}</td>}

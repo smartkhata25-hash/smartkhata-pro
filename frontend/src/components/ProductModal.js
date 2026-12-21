@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import ProductForm from './ProductForm';
 import { t } from '../i18n/i18n';
 
-const ProductModal = ({ open, onClose, onAdd, editProduct, onUpdate, clearEdit }) => {
+const ProductModal = ({ codeSettings, open, onClose, onAdd, editProduct, onUpdate, clearEdit }) => {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
   useEffect(() => {
@@ -73,6 +73,7 @@ const ProductModal = ({ open, onClose, onAdd, editProduct, onUpdate, clearEdit }
           }}
         >
           <ProductForm
+            codeSettings={codeSettings}
             onAdd={onAdd}
             editProduct={editProduct}
             onUpdate={onUpdate}

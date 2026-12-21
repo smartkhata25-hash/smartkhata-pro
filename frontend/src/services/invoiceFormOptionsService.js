@@ -109,6 +109,14 @@ export const invalidateInvoiceFormOptionsSections = (sections = []) => {
   });
 };
 
+export const invalidateItemCodeOptions = (enabled) => {
+  const cache = getCache();
+  if (!cache) return;
+  if (!enabled) cache.data.products = cache.data.products.map(({ itemCode, ...product }) => product);
+  cache.versions.products = '';
+  saveCache(cache);
+};
+
 const requestInvoiceFormOptions = async ({ forceRefresh = false } = {}) => {
   const token = getToken();
 

@@ -50,7 +50,7 @@ const hasMeaningfulProductDraft = (product = {}) =>
 const shouldSaveBulkProductDraft = (rows) =>
   Array.isArray(rows) && rows.some(hasMeaningfulProductDraft);
 
-const MultipleProductForm = ({ onBulkAdd, onClose }) => {
+const MultipleProductForm = ({ codeSettings, onBulkAdd, onClose }) => {
   const [products, setProducts] = useState(() => createDefaultRows());
   const [categories, setCategories] = useState([]);
   const [allProducts, setAllProducts] = useState([]);
@@ -224,6 +224,7 @@ const MultipleProductForm = ({ onBulkAdd, onClose }) => {
         >
           <thead style={{ position: 'sticky', top: 0, zIndex: 5 }}>
             <tr style={{ background: '#f1f5f9' }}>
+              {codeSettings?.enabled && <th className="border p-2">Code</th>}
               <th
                 style={{
                   width: isMobile ? '50px' : '20%',
@@ -339,6 +340,7 @@ const MultipleProductForm = ({ onBulkAdd, onClose }) => {
           <tbody>
             {products.map((p, rowIndex) => (
               <tr key={rowIndex}>
+                {codeSettings?.enabled && <td className="border p-2">{codeSettings.lastUsed + rowIndex + 1}</td>}
                 {BULK_PRODUCT_FIELDS.map((field, colIndex) => (
                   <td key={colIndex}>
                     <HighlightWrapper

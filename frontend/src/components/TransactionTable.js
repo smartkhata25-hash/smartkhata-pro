@@ -1,3 +1,4 @@
+import { matchesProduct, prioritizeItemCode } from '../utils/productSearch';
 import React, { useRef, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -108,7 +109,7 @@ const TransactionTable = ({ transactions, products, onDelete }) => {
             onChange={(e) => {
               const name = e.target.value;
 
-              const found = products.find((p) => p.name.toLowerCase().includes(name.toLowerCase()));
+              const found = products.filter(p => matchesProduct(p, name)).sort(prioritizeItemCode(name))[0];
 
               setFilters({
                 ...filters,

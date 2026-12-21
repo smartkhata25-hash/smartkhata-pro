@@ -1,3 +1,4 @@
+const itemCodes = require("../services/itemCodeService");
 const Product = require("../models/Product");
 const InventoryTransaction = require("../models/InventoryTransaction");
 const {
@@ -40,30 +41,35 @@ exports.bulkCreateProducts = async (req, res) => {
         .status(400)
         .json({ error: `Duplicate products: ${existingNames.join(", ")}` });
     }
-    const created = await Product.insertMany(products);
+    let stockTransactions;
+    const created = await itemCodes.create(userId, products, async (docs, session) => {
+      const created = await Product.insertMany(docs, { session });
 
-    // ✅ Opening Stock Transactions
-    const stockTransactions = [];
+      // ✅ Opening Stock Transactions
+      stockTransactions = [];
 
-    created.forEach((product, index) => {
-      const stock = Number(req.body[index]?.stock || 0);
+      created.forEach((product, index) => {
+        const stock = Number(req.body[index]?.stock || 0);
 
-      if (stock > 0) {
-        stockTransactions.push({
-          productId: product._id,
-          type: "IN",
-          quantity: stock,
-          note: "Opening Stock",
-          userId: new mongoose.Types.ObjectId(userId),
-          date: new Date(),
-        });
+        if (stock > 0) {
+          stockTransactions.push({
+            productId: product._id,
+            type: "IN",
+            quantity: stock,
+            note: "Opening Stock",
+            userId: new mongoose.Types.ObjectId(userId),
+            date: new Date(),
+          });
+        }
+      });
+
+      // ✅ Bulk stock entries create
+      if (stockTransactions.length > 0) {
+        await InventoryTransaction.insertMany(stockTransactions, { session });
       }
-    });
 
-    // ✅ Bulk stock entries create
-    if (stockTransactions.length > 0) {
-      await InventoryTransaction.insertMany(stockTransactions);
-    }
+      return created;
+    });
 
     // 🔥 NEW: populate کر کے واپس بھیجو
     const populated = await Product.find({
@@ -124,7 +130,7 @@ exports.createProduct = async (req, res) => {
       };
     }
 
-    const product = new Product({
+    let product = new Product({
       name: req.body.name,
       rackNo: req.body.rackNo || "",
       description: req.body.description || "",
@@ -141,19 +147,23 @@ exports.createProduct = async (req, res) => {
       image: imageData || undefined,
     });
 
-    await product.save();
+    await itemCodes.create(userId, [product.toObject()], async ([doc], session) => {
+      product = new Product(doc);
+      await product.save({ session });
 
-    // ✅ اگر initialStock دیا گیا ہے
-    if (req.body.stock && Number(req.body.stock) > 0) {
-      await InventoryTransaction.create({
-        productId: product._id,
-        type: "IN",
-        quantity: Number(req.body.stock),
-        note: "Opening Stock",
-        userId: new mongoose.Types.ObjectId(userId),
-        date: new Date(), // 🔴 یہی اصل حل ہے
-      });
-    }
+      // ✅ اگر initialStock دیا گیا ہے
+      if (req.body.stock && Number(req.body.stock) > 0) {
+        await InventoryTransaction.create([{
+          productId: product._id,
+          type: "IN",
+          quantity: Number(req.body.stock),
+          note: "Opening Stock",
+          userId: new mongoose.Types.ObjectId(userId),
+          date: new Date(), // 🔴 یہی اصل حل ہے
+        }], { session });
+      }
+      return product;
+    });
 
     const populated = await Product.findById(product._id).populate(
       "categoryId",
@@ -197,9 +207,12 @@ exports.getProducts = async (req, res) => {
 
     const { search = "", page = 1, limit = 0 } = req.query;
 
+    const { enabled } = await itemCodes.settings(userId);
     const query = { userId, isDeleted: { $ne: true } };
     if (search) {
-      query.name = { $regex: search, $options: "i" };
+      const name = { $regex: search, $options: "i" };
+      if (enabled) query.$or = [{ name }, { itemCode: name }];
+      else query.name = name;
     }
 
     const cursor = Product.find(query)
@@ -268,6 +281,7 @@ exports.getProducts = async (req, res) => {
 
       return {
         ...p.toObject(),
+        itemCode: enabled ? p.itemCode : undefined,
         stock: currentStock,
         isLowStock,
         isNegativeStock,
@@ -414,29 +428,35 @@ exports.updateProduct = async (req, res) => {
 
     const difference = newStock - currentStock;
 
-    if (difference > 0) {
-      await InventoryTransaction.create({
-        productId,
-        type: "ADJUST_IN",
-        quantity: difference,
-        note: "Stock Edited From Product Form",
-        userId: new mongoose.Types.ObjectId(userId),
-        date: new Date(),
-      });
-    }
+    const writeStock = async (session) => {
+      if (difference > 0) {
+        await InventoryTransaction.create([{
+          productId,
+          type: "ADJUST_IN",
+          quantity: difference,
+          note: "Stock Edited From Product Form",
+          userId: new mongoose.Types.ObjectId(userId),
+          date: new Date(),
+        }], { session });
+      }
 
-    if (difference < 0) {
-      await InventoryTransaction.create({
-        productId,
-        type: "ADJUST_OUT",
-        quantity: Math.abs(difference),
-        note: "Stock Edited From Product Form",
-        userId: new mongoose.Types.ObjectId(userId),
-        date: new Date(),
-      });
-    }
+      if (difference < 0) {
+        await InventoryTransaction.create([{
+          productId,
+          type: "ADJUST_OUT",
+          quantity: Math.abs(difference),
+          note: "Stock Edited From Product Form",
+          userId: new mongoose.Types.ObjectId(userId),
+          date: new Date(),
+        }], { session });
+      }
+    };
+    const assigningCode = Boolean(req.body.itemCode && !existingProduct.itemCode);
+    if (!assigningCode) await writeStock();
 
-    const updated = await Product.findOneAndUpdate(
+    const updated = assigningCode
+      ? await itemCodes.assign(userId, productId, String(req.body.itemCode), updateData, writeStock)
+      : await Product.findOneAndUpdate(
       {
         _id: productId,
         userId,

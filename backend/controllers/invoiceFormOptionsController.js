@@ -1,3 +1,4 @@
+const itemCodes = require("../services/itemCodeService");
 const mongoose = require("mongoose");
 
 const Customer = require("../models/Customer");
@@ -162,7 +163,7 @@ const buildInvoiceOptionsVersions = async (userId) => {
     latestInventoryTransaction,
   );
 
-  const productsVersion = `${productMasterVersion}|${inventoryVersion}`;
+  const productsVersion = `${productMasterVersion}|${inventoryVersion}|${(await itemCodes.settings(userId)).enabled}`;
 
   const paymentAccountsVersion = buildSectionVersion(
     "a",
@@ -276,6 +277,7 @@ const getProducts = async (userId) => {
     .select(
       [
         "name",
+        "itemCode",
         "description",
         "unit",
         "uom",
@@ -299,6 +301,7 @@ const getProducts = async (userId) => {
     productIds,
   });
 
+  const { enabled } = await itemCodes.settings(userId);
   return products.map((product) => {
     const stock = stockMap.get(String(product._id)) || 0;
 
@@ -307,6 +310,7 @@ const getProducts = async (userId) => {
     return {
       _id: product._id,
       name: product.name || "",
+      itemCode: enabled ? product.itemCode : undefined,
       description: product.description || "",
       unit: product.unit || product.uom || "",
       uom: product.uom || product.unit || "",

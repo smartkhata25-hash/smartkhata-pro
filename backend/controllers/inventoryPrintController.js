@@ -67,10 +67,9 @@ const getFilteredProductsForPrint = async (req) => {
   const normalizedStockFilter = String(stockFilter || "").trim().toLowerCase();
 
   if (String(search).trim()) {
-    query.name = {
-      $regex: escapeRegex(search),
-      $options: "i",
-    };
+    const name = { $regex: escapeRegex(search), $options: "i" };
+    if ((await require("../services/itemCodeService").settings(userId)).enabled) query.$or = [{ name }, { itemCode: name }];
+    else query.name = name;
   }
 
   if (categoryId && mongoose.Types.ObjectId.isValid(categoryId)) {

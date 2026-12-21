@@ -473,27 +473,30 @@ const createProductInternal = async (data, userId) => {
       }
     }
     // ✅ Save product with categoryId
-    const product = await Product.create({
+    await require("../services/itemCodeService").create(userId, [{
       name,
       unitCost,
       salePrice,
       userId,
       categoryId,
+    }], async (docs, session) => {
+      const [product] = await Product.create(docs, { session });
+
+      console.log("✅ SAVED PRODUCT:", product);
+
+      // 📦 Opening stock
+      if (stock > 0) {
+        await InventoryTransaction.create([{
+          productId: product._id,
+          type: "IN",
+          quantity: stock,
+          rate: unitCost || 0,
+          userId,
+          note: "Opening stock import",
+        }], { session });
+      }
+      return product;
     });
-
-    console.log("✅ SAVED PRODUCT:", product);
-
-    // 📦 Opening stock
-    if (stock > 0) {
-      await InventoryTransaction.create({
-        productId: product._id,
-        type: "IN",
-        quantity: stock,
-        rate: unitCost || 0,
-        userId,
-        note: "Opening stock import",
-      });
-    }
 
     return { success: true };
   } catch (error) {

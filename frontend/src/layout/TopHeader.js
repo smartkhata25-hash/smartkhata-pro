@@ -24,6 +24,7 @@ import { t } from '../i18n/i18n';
 import axios from 'axios';
 import { FaBars, FaBell, FaCalculator, FaChevronDown, FaEllipsisV, FaSyncAlt, FaUserCircle } from 'react-icons/fa';
 import UniversalCalculator from '../components/shared/UniversalCalculator';
+import { useTradingLocal } from '../offline/tradingData';
 import { OfflineMenuLink } from '../offline/OfflineReadPage';
 import { clearOfflineRead } from '../offline/client';
 import './TradingMobile.css';
@@ -449,6 +450,7 @@ const TopHeader = ({
   const [noticeDownloading, setNoticeDownloading] = useState(false);
   const [showMessagePopup, setShowMessagePopup] = useState(false);
 
+  const localTrading = useTradingLocal();
   const token = localStorage.getItem('token');
   const user = JSON.parse(localStorage.getItem('user') || '{}');
   const hasResolvedModuleConfig = Boolean(
@@ -1038,6 +1040,7 @@ const TopHeader = ({
                 {t('whatsappSettings.menu')}
               </div>
 
+              {isOwner && !localTrading && activeWorkspace === MODULE_KEYS.TRADING && <div className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer" onClick={() => { navigate("/inventory?settings=true"); setShowUserMenu(false); }}>Inventory Settings</div>}
               <OfflineMenuLink
                 onOpen={() => {
                   navigate('/offline');

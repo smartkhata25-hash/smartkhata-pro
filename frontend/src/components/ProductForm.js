@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 
-import { createProduct, updateProduct, fetchProducts } from '../services/inventoryService';
+import { createProduct, updateProduct, fetchProducts, fetchItemCodeSettings } from '../services/inventoryService';
 
 import { getCategories, createCategory } from '../services/categoryService';
 
@@ -12,8 +12,15 @@ import ProductDropdown from './ProductDropdown';
 import { localInvoiceOptions, tradingLocal, useTradingLocal } from '../offline/tradingData';
 import CategoryDropdown from './CategoryDropdown';
 
-const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMobile }) => {
+const ProductForm = ({ codeSettings: parentCodeSettings, onAdd, editProduct, onUpdate, clearEdit, closeModal, isMobile }) => {
+  const [itemCode, setItemCode] = useState("");
+  useEffect(() => setItemCode(editProduct?.itemCode || ""), [editProduct]);
   const local = useTradingLocal();
+  const [directCodeSettings, setDirectCodeSettings] = useState(null);
+  const codeSettings = parentCodeSettings || directCodeSettings;
+  useEffect(() => {
+    if (!local && !parentCodeSettings) fetchItemCodeSettings().then(setDirectCodeSettings).catch(console.error);
+  }, [local, parentCodeSettings]);
   const ticket = useRef(null);
   const saving = useRef(false);
   const navigate = useNavigate();
@@ -177,6 +184,7 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
         formData.append('image', imageFile);
       }
 
+      if (!local && codeSettings?.enabled && editProduct && !editProduct.itemCode && itemCode) formData.append('itemCode', itemCode);
       formData.append('removeImage', removeImage);
 
       if (editProduct) {
@@ -201,6 +209,7 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
           setProducts((current) => [...current, created]);
         } else {
           created = await createProduct(formData);
+          if (!parentCodeSettings && !local) fetchItemCodeSettings().then(setDirectCodeSettings).catch(console.error);
         }
 
         // ✅ Quick Add return کے لیے
@@ -355,6 +364,7 @@ const ProductForm = ({ onAdd, editProduct, onUpdate, clearEdit, closeModal, isMo
         paddingRight: isMobile ? '2px' : '0',
       }}
     >
+      {!local && codeSettings?.enabled && <label className="text-sm">Item Code <input className="border rounded px-2 py-1 w-28" value={editProduct ? itemCode : codeSettings.lastUsed + 1} readOnly={!editProduct || Boolean(editProduct.itemCode)} onChange={e => setItemCode(e.target.value)} inputMode="numeric" /></label>}
       {/* ===============================
           MAIN FIELDS
       =============================== */}

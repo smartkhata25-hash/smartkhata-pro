@@ -1,3 +1,4 @@
+import { matchesProduct, prioritizeItemCode } from '../utils/productSearch';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { InvoiceCorrectionNotice, localInvoiceOptions, submitEntryCorrection, tradingLocal, useEntryCorrection,
   useTradingLocal } from '../offline/tradingData';
@@ -337,9 +338,7 @@ const InventoryAdjustPage = () => {
                   return;
                 }
 
-                const matches = products.filter((p) =>
-                  p.name.toLowerCase().includes(val.toLowerCase())
-                );
+                const matches = products.filter(p => matchesProduct(p, val)).sort(prioritizeItemCode(val));
 
                 setSingleSuggestions(matches);
                 setSingleSelectedIndex(0);
@@ -414,7 +413,7 @@ const InventoryAdjustPage = () => {
                       background: i === singleSelectedIndex ? '#eee' : '#fff',
                     }}
                   >
-                    {p.name}
+                    {p.name}{p.itemCode && <small className="ml-2">Code: {p.itemCode}</small>}
                   </li>
                 ))}
               </ul>
@@ -583,9 +582,7 @@ const InventoryAdjustPage = () => {
                           return;
                         }
 
-                        const matches = products.filter((p) =>
-                          p.name.toLowerCase().includes(val.toLowerCase())
-                        );
+                        const matches = products.filter(p => matchesProduct(p, val)).sort(prioritizeItemCode(val));
 
                         setBulkSuggestions((p) => ({ ...p, [index]: matches }));
                         setBulkSelectedIndex((p) => ({ ...p, [index]: 0 }));
@@ -625,7 +622,7 @@ const InventoryAdjustPage = () => {
                               background: i === bulkSelectedIndex[index] ? '#eee' : '#fff',
                             }}
                           >
-                            {p.name}
+                            {p.name}{p.itemCode && <small className="ml-2">Code: {p.itemCode}</small>}
                           </li>
                         ))}
                       </ul>

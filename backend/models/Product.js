@@ -8,6 +8,7 @@ const productSchema = new mongoose.Schema(
       trim: true,
     },
 
+    itemCode: { type: String },
     rackNo: {
       type: String,
       trim: true,
@@ -90,5 +91,7 @@ productSchema.index({ name: 1, userId: 1 }, { unique: true });
 productSchema.index({ userId: 1 });
 productSchema.index({ userId: 1, isDeleted: 1 });
 productSchema.index({ categoryId: 1 });
+
+productSchema.index({ userId: 1, itemCode: 1 }, { unique: true, partialFilterExpression: { itemCode: { $type: "string" } } });
 
 module.exports = mongoose.model("Product", productSchema);

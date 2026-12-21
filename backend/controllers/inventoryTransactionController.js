@@ -309,7 +309,7 @@ exports.getInventoryVersion = async (req, res) => {
     const latestTimestamp = Math.max(transactionTimestamp, productTimestamp);
 
     return res.json({
-      version: latestTimestamp || 0,
+      version: Math.max(latestTimestamp, (await require("../services/itemCodeService").settings(userId)).updatedAt),
     });
   } catch (error) {
     console.error("Inventory Version Error:", error);

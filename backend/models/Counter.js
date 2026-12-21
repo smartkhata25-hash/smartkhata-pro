@@ -15,6 +15,7 @@ const counterSchema = new mongoose.Schema(
       index: true,
     },
 
+    enabled: { type: Boolean },
     seq: {
       type: Number,
       default: 1000,

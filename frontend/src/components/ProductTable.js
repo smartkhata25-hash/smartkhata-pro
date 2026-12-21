@@ -13,7 +13,7 @@ import {
 
 const API = process.env.REACT_APP_API_BASE_URL;
 
-const ProductTable = ({ products, localInventory = false, onDelete, onEdit, onAddClick, onLowStockClick, onBulkClick, onDeletedItemsClick }) => {
+const ProductTable = ({ codeSettings, products, localInventory = false, onDelete, onEdit, onAddClick, onLowStockClick, onBulkClick, onDeletedItemsClick }) => {
   const [filters, setFilters] = useState({
     search: '',
     categoryId: '',
@@ -61,7 +61,7 @@ const ProductTable = ({ products, localInventory = false, onDelete, onEdit, onAd
   ];
 
   const filteredProducts = (products || []).filter((p) => {
-    const nameMatch = (p.name || '').toLowerCase().includes(filters.search.toLowerCase());
+    const nameMatch = (p.name || '').toLowerCase().includes(filters.search.toLowerCase()) || (!localInventory && codeSettings?.enabled && String(p.itemCode || '').includes(filters.search));
 
     const categoryMatch = filters.categoryId
       ? p.categoryId && typeof p.categoryId === 'object' && p.categoryId._id === filters.categoryId
@@ -396,6 +396,7 @@ const ProductTable = ({ products, localInventory = false, onDelete, onEdit, onAd
             }}
           >
             <tr className="bg-gray-100 text-center">
+              {!localInventory && codeSettings?.enabled && <th className="border p-2 no-print">Code</th>}
               <th className="border p-2 w-[380px]">{t('inventory.product')}</th>
 
               {!isMobile && <th className="border p-2 w-36">{t('inventory.category')}</th>}
@@ -431,6 +432,7 @@ const ProductTable = ({ products, localInventory = false, onDelete, onEdit, onAd
                   }
                 }}
               >
+                {!localInventory && codeSettings?.enabled && <td className="border p-2 no-print">{p.itemCode}</td>}
                 <td className={`border p-2 ${isMobile ? 'w-2/4' : 'w-[340px]'}`}>
                   <div className="flex items-center gap-2">
                     {p.image?.url ? (

@@ -1,7 +1,6 @@
 import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
 import {
   FaArrowLeft,

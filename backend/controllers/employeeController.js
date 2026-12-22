@@ -8,6 +8,8 @@ const WeavingDepartment = require("../models/WeavingDepartment");
 const WeavingShift = require("../models/WeavingShift");
 const WeavingUnit = require("../models/WeavingUnit");
 const JournalEntry = require("../models/JournalEntry");
+const { TRAVEL_EMPLOYEE_ORIGINS } = require("../utils/employeePayrollOrigins");
+const { extractBusinessTime } = require("../utils/businessDate");
 const { logActivity } = require("../utils/activityLogger");
 const { generatePdfFromHtml } = require("../services/pdfService");
 const { getLedgerPrintHeader } = require("../services/ledgerPrintHeaderService");
@@ -2223,9 +2225,14 @@ exports.updatePayroll = async (req, res) => {
 
       await reversePayrollRecoveries({ payroll, session });
 
+      let salaryTime = payload.salaryTime || payroll.salaryTime;
+      if (moduleScope === 'travel' && !salaryTime && payroll.journalEntryId) {
+        const original = await getSessionQuery(JournalEntry.findOne({ _id: payroll.journalEntryId, createdBy: userId }), session);
+        if (original) salaryTime = original.time || extractBusinessTime(original.date);
+      }
       const { businessDate, businessTime } = parseEntryDateTime({
         date: payload.salaryDate || payroll.salaryDate,
-        time: payload.salaryTime || payroll.salaryTime,
+        time: salaryTime,
         label: "payroll date",
       });
       const salaryJournal = await createSalaryJournal({
@@ -3039,13 +3046,78 @@ exports.createAdvanceLoan = async (req, res) => {
   }
 };
 
+const isTravelEmployeeRoute = (req) => String(req.originalUrl || '').startsWith('/api/travel/');
+
+const assertActiveTravelAdvanceJournal = async ({ advanceLoan, userId, expectedJournalId, expectedUpdatedAt, session }) => {
+  if (!expectedJournalId || String(advanceLoan.journalEntryId) !== String(expectedJournalId)) {
+    throw createHttpError('This transaction has changed. Reopen the original record.', 409);
+  }
+  if (expectedUpdatedAt && new Date(expectedUpdatedAt).getTime() !== advanceLoan.updatedAt?.getTime()) {
+    throw createHttpError('This record has changed. Reopen it before making changes.', 409);
+  }
+  const journal = await getSessionQuery(JournalEntry.findOne({
+    _id: expectedJournalId,
+    createdBy: userId,
+    employeeId: advanceLoan.employeeId,
+    $or: [{ referenceId: advanceLoan._id }, { referenceId: null, invoiceId: advanceLoan._id }],
+    sourceType: 'payment',
+    originModule: advanceLoan.kind === 'loan' ? TRAVEL_EMPLOYEE_ORIGINS.LOAN : TRAVEL_EMPLOYEE_ORIGINS.ADVANCE,
+    isDeleted: { $ne: true }, isReversed: { $ne: true }, isReversal: { $ne: true },
+  }), session);
+  if (!journal) throw createHttpError('This transaction is no longer active.', 409);
+  return journal;
+};
+
+exports.getTravelEmployeeTransactionSource = async (req, res) => {
+  try {
+    if (!isTravelEmployeeRoute(req) || getModuleScopeFromRequest(req) !== 'travel') {
+      throw createHttpError('Not found', 404);
+    }
+    const userId = getUserId(req);
+    const { referenceId, origin } = req.query;
+    const origins = TRAVEL_EMPLOYEE_ORIGINS;
+    const supported = [origins.LOAN, origins.ADVANCE, origins.SALARY_PAYMENT, origins.LOAN_RECOVERY, origins.ADVANCE_RECOVERY];
+    if (!supported.includes(origin) || !mongoose.isValidObjectId(referenceId) || !mongoose.isValidObjectId(req.params.journalId)) {
+      throw createHttpError('Invalid employee transaction source', 400);
+    }
+    const journal = await JournalEntry.findOne({
+      _id: req.params.journalId, createdBy: userId, originModule: origin, sourceType: 'payment',
+      $or: [{ referenceId }, { referenceId: null, invoiceId: referenceId }],
+      isDeleted: { $ne: true }, isReversed: { $ne: true }, isReversal: { $ne: true },
+    }).populate('lines.account', 'name category').lean();
+    if (!journal) throw createHttpError('Original transaction is no longer active or could not be found.', 404);
+    const salary = origin === origins.SALARY_PAYMENT;
+    const recovery = [origins.LOAN_RECOVERY, origins.ADVANCE_RECOVERY].includes(origin);
+    const kind = [origins.LOAN, origins.LOAN_RECOVERY].includes(origin) ? 'loan' : 'advance';
+    const query = { _id: referenceId, userId, moduleScope: 'travel', employeeId: journal.employeeId, isDeleted: { $ne: true }, status: { $ne: 'void' } };
+    const record = await (salary ? EmployeePayroll.findOne({ ...query, paymentJournalEntryIds: journal._id })
+      : EmployeeAdvanceLoan.findOne({ ...query, kind, ...(recovery ? { 'recoveryHistory.journalEntryId': journal._id } : { journalEntryId: journal._id }) }))
+      .populate('employeeId', 'name').populate('paymentAccountId', 'name code category').lean();
+    if (!record) throw createHttpError('Original employee record could not be found.', 404);
+    const history = salary ? record.paymentHistory?.find(entry => String(entry.journalEntryId) === String(journal._id))
+      : recovery ? record.recoveryHistory?.find(entry => String(entry.journalEntryId) === String(journal._id)) : null;
+    const paymentLine = journal.lines.find(line => line.type === (recovery ? 'debit' : 'credit') && line.paymentType);
+    if (!paymentLine || (recovery && (!history || history.payrollId))) throw createHttpError('Original cash or bank transaction could not be identified.', 404);
+    const principal = !salary && !recovery;
+    const hasRecoveries = Number(record.recoveredAmount || 0) > 0 || Boolean(record.recoveryHistory?.length);
+    return res.json({ data: {
+      record, origin, journalId: journal._id,
+      transaction: { date: journal.date, time: journal.time, amount: paymentLine.amount, accountName: paymentLine.account?.name, billNo: journal.billNo, description: history?.description || history?.note || record.description || journal.description },
+      canEdit: principal && !hasRecoveries,
+      canDelete: principal && !record.recoveryHistory?.some(entry => entry.payrollId),
+    } });
+  } catch (error) {
+    return sendError(res, error, 'Failed to open original employee transaction');
+  }
+};
+
 exports.updateAdvanceLoan = async (req, res) => {
   try {
     const userId = getUserId(req);
     const moduleScope = getModuleScopeFromRequest(req);
 
-    if (!isWeavingScope(moduleScope)) {
-      throw createHttpError("Employee finance edit is only available for Weaving.", 404);
+    if (!isWeavingScope(moduleScope) && !(moduleScope === "travel" && isTravelEmployeeRoute(req))) {
+      throw createHttpError("Employee finance edit is not available for this module.", 404);
     }
 
     let touchedAccountIds = [];
@@ -3064,6 +3136,10 @@ exports.updateAdvanceLoan = async (req, res) => {
         throw createHttpError("Advance/loan not found", 404);
       }
 
+      const activeTravelJournal = moduleScope === 'travel'
+        ? await assertActiveTravelAdvanceJournal({ advanceLoan, userId, expectedJournalId: req.body.expectedJournalId, expectedUpdatedAt: req.body.expectedUpdatedAt, session })
+        : null;
+      const savedTime = advanceLoan.time || (activeTravelJournal && (activeTravelJournal.time || extractBusinessTime(activeTravelJournal.date))) || '';
       const hasRecoveries =
         roundMoney(advanceLoan.recoveredAmount) > 0 ||
         (advanceLoan.recoveryHistory || []).length > 0;
@@ -3090,7 +3166,7 @@ exports.updateAdvanceLoan = async (req, res) => {
         req.body.recoveryFrequency ||
         req.body.frequency ||
         req.body.installmentAmount !== undefined;
-      const recoveryPlan = hasRecoveryPlanPayload
+      const recoveryPlan = isWeavingScope(moduleScope) && hasRecoveryPlanPayload
         ? buildWeavingRecoveryPlan({
             kind: advanceLoan.kind,
             payload: req.body,
@@ -3122,12 +3198,12 @@ exports.updateAdvanceLoan = async (req, res) => {
         if (req.body.date || req.body.time) {
           const currentDateTime = parseEntryDateTime({
             date: advanceLoan.date,
-            time: advanceLoan.time || "",
+            time: savedTime,
             label: "advance/loan date",
           });
           const requestedDateTime = parseEntryDateTime({
             date: req.body.date || advanceLoan.date,
-            time: req.body.time ?? advanceLoan.time ?? "",
+            time: moduleScope === "travel" ? req.body.time || savedTime : req.body.time ?? advanceLoan.time ?? "",
             label: "advance/loan date",
           });
 
@@ -3161,7 +3237,7 @@ exports.updateAdvanceLoan = async (req, res) => {
 
       const { businessDate, businessTime } = parseEntryDateTime({
         date: req.body.date || advanceLoan.date || new Date(),
-        time: req.body.time ?? advanceLoan.time ?? "",
+        time: moduleScope === "travel" ? req.body.time || savedTime : req.body.time ?? advanceLoan.time ?? "",
         label: "advance/loan date",
       });
       const paymentAccount = await validatePaymentAccount({
@@ -3172,7 +3248,7 @@ exports.updateAdvanceLoan = async (req, res) => {
       });
       const currentDateTime = parseEntryDateTime({
         date: advanceLoan.date,
-        time: advanceLoan.time || "",
+        time: savedTime,
         label: "advance/loan date",
       });
       const accountingChanged =
@@ -3352,6 +3428,9 @@ exports.voidAdvanceLoan = async (req, res) => {
         throw createHttpError("Advance/loan not found", 404);
       }
 
+      if (moduleScope === 'travel' && req.body.expectedJournalId) {
+        await assertActiveTravelAdvanceJournal({ advanceLoan, userId, expectedJournalId: req.body.expectedJournalId, expectedUpdatedAt: req.body.expectedUpdatedAt, session });
+      }
       const hasPayrollRecovery = (advanceLoan.recoveryHistory || []).some(
         (entry) => entry.payrollId,
       );
@@ -3444,7 +3523,7 @@ exports.printEmployeeLedger = async (req, res) => {
       rows: [
         ["Date", "Description", "Debit", "Credit", "Balance"],
         ...ledger.rows.map((row) => [
-          row.formattedDate,
+          moduleScope === "travel" && row.time ? row.formattedDate + " " + row.time : row.formattedDate,
           row.description,
           row.debit,
           row.credit,

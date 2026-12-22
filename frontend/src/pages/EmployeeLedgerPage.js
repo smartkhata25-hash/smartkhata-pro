@@ -218,7 +218,7 @@ const EmployeeLedgerPage = ({ moduleScope = 'trading' }) => {
                 <tbody>
                   {(ledger?.rows || []).map((row, index) => (
                     <tr key={`${row._id}-${index}`} className="odd:bg-white even:bg-slate-50/40">
-                      <td className="border-x border-slate-200 px-3 py-2.5">{row.formattedDate || '-'}</td>
+                      <td className="border-x border-slate-200 px-3 py-2.5">{row.formattedDate || '-'}{moduleScope === 'travel' && row.time ? ' ' + row.time : ''}</td>
                       {isWeaving && (
                         <td className="border-x border-slate-200 px-3 py-2.5">
                           <span className="inline-flex rounded-full bg-cyan-50 px-2 py-1 text-xs font-black text-cyan-700">

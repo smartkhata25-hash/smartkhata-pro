@@ -279,6 +279,12 @@ export const recoverAdvanceLoan = (advanceLoanId, data, options = {}) =>
 export const voidAdvanceLoan = (advanceLoanId, options = {}) =>
   post(`/advance-loans/${advanceLoanId}/void`, options.data || {}, options);
 
+export const getTravelEmployeeTransactionSource = ({ journalId, referenceId, origin }) =>
+  get('/transaction-source/' + encodeURIComponent(journalId), {
+    moduleScope: EMPLOYEE_MODULE_SCOPES.TRAVEL,
+    params: { referenceId, origin },
+  });
+
 export const getEmployeeLedger = (employeeId, options = {}) =>
   get(`/${employeeId}/ledger`, {
     moduleScope: options.moduleScope,

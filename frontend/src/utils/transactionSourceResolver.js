@@ -86,6 +86,14 @@ export const resolveTransactionSource = (
   }
 
   if (currentModule === 'travel') {
+    const employeeOrigins = ['travel_employee_loan', 'travel_employee_advance', 'travel_employee_salary_payment', 'travel_employee_loan_recovery', 'travel_employee_advance_recovery'];
+    if (employeeOrigins.includes(origin) && sourceType === 'payment') {
+      if (!allowed(permissionChecker, ['payroll.view'])) return { ...result, reason: TRANSACTION_SOURCE_REASONS.PERMISSION };
+      if (!referenceId || !journalId) return { ...result, reason: TRANSACTION_SOURCE_REASONS.MISSING_SOURCE };
+      const query = new URLSearchParams({ sourceOrigin: origin, referenceId, journalId });
+      if (origin !== 'travel_employee_salary_payment') query.set('tab', 'advance');
+      return { ...result, route: '/travel/payroll?' + query };
+    }
     if (origin === 'travel_receive_payment') {
       if (!allowed(permissionChecker, ['travel.payments', 'travel.bookings.edit'])) return { ...result, reason: TRANSACTION_SOURCE_REASONS.PERMISSION };
       return referenceId ? { ...result, route: `/travel/payments/receive?paymentId=${referenceId}` } : { ...result, reason: TRANSACTION_SOURCE_REASONS.MISSING_SOURCE };

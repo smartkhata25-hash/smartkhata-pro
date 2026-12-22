@@ -302,7 +302,12 @@ const AccountTransactionTable = ({
           : route.startsWith('/travel/') ? buildTravelRouteState(returnTo) : {};
         navigate(route, { state: { ...context, manualReturnTo: returnTo } });
       } else {
-        const returnTo = `${location.pathname}${location.search}`;
+        let returnTo = location.pathname + location.search;
+        if (currentModule === 'travel' && route.startsWith('/travel/payroll?') && /^[a-f0-9]{24}$/i.test(selectedAccount?._id || '')) {
+          const params = new URLSearchParams(location.search);
+          params.set('accountId', selectedAccount._id);
+          returnTo = location.pathname + '?' + params.toString();
+        }
         const context = currentModule === 'weaving'
           ? buildWeavingRouteState(returnTo)
           : currentModule === 'travel'

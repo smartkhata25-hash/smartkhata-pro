@@ -195,6 +195,12 @@ router.post(
 );
 
 router.get(
+  "/transaction-source/:journalId",
+  requirePermission(PERMISSIONS.PAYROLL.VIEW),
+  ctrl.getTravelEmployeeTransactionSource,
+);
+
+router.get(
   "/payments/:journalId/print",
   requirePermission(PERMISSIONS.PAYROLL.PRINT, PERMISSIONS.PAYROLL.VIEW),
   ctrl.printPayment,

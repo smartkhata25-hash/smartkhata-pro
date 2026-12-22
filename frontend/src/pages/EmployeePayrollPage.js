@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { FaDownload, FaEdit, FaEye, FaMoneyBillWave, FaPlus, FaPrint, FaRedo, FaTrash } from 'react-icons/fa';
 
 import { t } from '../i18n/i18n';
@@ -23,14 +23,17 @@ import {
   getEmployeeSummary,
   getEmployees,
   getPayrolls,
+  getTravelEmployeeTransactionSource,
   payPayroll,
   recoverAdvanceLoan,
   restorePayroll,
   updatePayroll,
+  updateAdvanceLoan,
   voidAdvanceLoan,
   voidPayroll,
 } from '../services/employeeService';
 import { hasPermission } from '../utils/permissionHelper';
+import { getBusinessDateInputValue, getBusinessTimeInputValue } from '../utils/localDateTime';
 
 const todayKey = () => new Date().toISOString().slice(0, 10);
 const currentPeriodKey = () => todayKey().slice(0, 7);
@@ -98,6 +101,15 @@ const downloadBlob = (blob, filename) => {
 
 const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isTravel = moduleScope === 'travel';
+  const sourceOrigin = isTravel ? searchParams.get('sourceOrigin') : null;
+  const sourceReferenceId = searchParams.get('referenceId');
+  const sourceJournalId = searchParams.get('journalId');
+  const [source, setSource] = useState(null);
+  const [sourceError, setSourceError] = useState('');
+  const [editingAdvance, setEditingAdvance] = useState(null);
   const [activeTab, setActiveTab] = useState(
     searchParams.get('tab') === 'advance' ? 'advance' : 'payroll'
   );
@@ -163,6 +175,27 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     setActiveTab(searchParams.get('tab') === 'advance' ? 'advance' : 'payroll');
   }, [searchParams]);
 
+  useEffect(() => {
+    if (!sourceOrigin) return undefined;
+    let active = true;
+    setSource(null);
+    setSourceError('');
+    getTravelEmployeeTransactionSource({ journalId: sourceJournalId, referenceId: sourceReferenceId, origin: sourceOrigin })
+      .then(data => { if (active) setSource(data); })
+      .catch(error => { if (active) setSourceError(error?.response?.data?.message || 'Could not open the original transaction.'); });
+    return () => { active = false; };
+  }, [sourceOrigin, sourceReferenceId, sourceJournalId]);
+
+  const returnToAccount = () => {
+    const returnTo = location.state?.returnTo;
+    navigate(typeof returnTo === 'string' && /^\/travel\/accounts(?:[/?]|$)/.test(returnTo) ? returnTo : '/travel/accounts');
+  };
+
+  const freshTravelDateTime = () => {
+    const now = new Date();
+    return { date: getBusinessDateInputValue(now), time: getBusinessTimeInputValue(now) };
+  };
+
   const changeActiveTab = (tab) => {
     setActiveTab(tab);
     const nextParams = new URLSearchParams(searchParams);
@@ -211,7 +244,10 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
 
   const openCreatePayroll = () => {
     setEditingPayroll(null);
-    setPayrollForm(EMPTY_PAYROLL_FORM);
+    if (isTravel) {
+      const { date, time } = freshTravelDateTime();
+      setPayrollForm({ ...EMPTY_PAYROLL_FORM, periodKey: date.slice(0, 7), salaryDate: date, salaryTime: time });
+    } else setPayrollForm(EMPTY_PAYROLL_FORM);
     setFormError('');
     setPayrollFormOpen(true);
   };
@@ -221,7 +257,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     setPayrollForm({
       employeeId: payroll.employeeId?._id || payroll.employeeId || '',
       periodKey: payroll.periodKey || currentPeriodKey(),
-      salaryDate: payroll.salaryDate ? new Date(payroll.salaryDate).toISOString().slice(0, 10) : todayKey(),
+      salaryDate: isTravel ? (payroll.salaryDate ? getBusinessDateInputValue(payroll.salaryDate) : '') : payroll.salaryDate ? new Date(payroll.salaryDate).toISOString().slice(0, 10) : todayKey(),
       salaryTime: payroll.salaryTime || '',
       baseSalary: payroll.baseSalary || '',
       additionType: payroll.additions?.[0]?.type || 'bonus',
@@ -307,10 +343,12 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
 
   const openPayForm = (payroll) => {
     setSelectedPayroll(payroll);
+    const now = isTravel ? freshTravelDateTime() : { date: todayKey(), time: EMPTY_PAY_FORM.paymentTime };
     setPayForm({
       ...EMPTY_PAY_FORM,
       amount: payroll.remainingDue || '',
-      paymentDate: todayKey(),
+      paymentDate: now.date,
+      paymentTime: now.time,
     });
     setFormError('');
     setPayFormOpen(true);
@@ -340,22 +378,43 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     }
   };
 
+  const openCreateAdvance = () => {
+    setEditingAdvance(null);
+    setAdvanceForm(isTravel ? { ...EMPTY_ADVANCE_FORM, ...freshTravelDateTime() } : EMPTY_ADVANCE_FORM);
+    if (isTravel) setFormError('');
+    setAdvanceFormOpen(true);
+  };
+
+  const openEditAdvance = (entry, journalId = entry.journalEntryId) => {
+    setEditingAdvance({ entry, journalId });
+    setAdvanceForm({
+      employeeId: entry.employeeId?._id || entry.employeeId,
+      kind: entry.kind,
+      amount: entry.amount,
+      paymentAccountId: entry.paymentAccountId?._id || entry.paymentAccountId,
+      date: getBusinessDateInputValue(entry.date),
+      time: entry.time || (source?.record?._id === entry._id ? source.transaction.time || getBusinessTimeInputValue(new Date(source.transaction.date)) : ''),
+      description: entry.description || '',
+    });
+    setFormError('');
+    setAdvanceFormOpen(true);
+  };
+
   const submitAdvanceLoan = async (event) => {
     event.preventDefault();
     setSaving(true);
     setFormError('');
 
     try {
-      await createAdvanceLoan(
-        {
-          ...advanceForm,
-          moduleScope,
-          amount: Number(advanceForm.amount || 0),
-        },
-        { moduleScope }
-      );
+      const payload = { ...advanceForm, moduleScope, amount: Number(advanceForm.amount || 0) };
+      if (editingAdvance) {
+        await updateAdvanceLoan(editingAdvance.entry._id, { ...payload, expectedJournalId: editingAdvance.journalId, expectedUpdatedAt: editingAdvance.entry.updatedAt }, { moduleScope });
+      } else {
+        await createAdvanceLoan(payload, { moduleScope });
+      }
       setAdvanceFormOpen(false);
-      await loadData();
+      if (sourceOrigin && editingAdvance) returnToAccount();
+      else await loadData();
     } catch (error) {
       setFormError(error?.response?.data?.message || t('payroll.advanceSaveFailed'));
     } finally {
@@ -365,10 +424,12 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
 
   const openRecoveryForm = (entry) => {
     setSelectedAdvanceLoan(entry);
+    const now = isTravel ? freshTravelDateTime() : { date: todayKey(), time: EMPTY_RECOVERY_FORM.time };
     setRecoveryForm({
       ...EMPTY_RECOVERY_FORM,
       amount: entry.outstandingAmount || '',
-      date: todayKey(),
+      date: now.date,
+      time: now.time,
     });
     setFormError('');
     setRecoveryFormOpen(true);
@@ -429,6 +490,23 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     if (!window.confirm(`${t('payroll.voidConfirm')}: ${entry.employeeId?.name || '-'}`)) return;
     await voidAdvanceLoan(entry._id, { moduleScope });
     await loadData();
+  };
+
+  const deleteSourceAdvance = async () => {
+    if (!source?.canDelete || !canDelete || saving) return;
+    const hasRecoveries = Boolean(source.record.recoveryHistory?.length);
+    const message = hasRecoveries ? 'Cancel this loan/advance and reverse its cash or bank recoveries?' : t('payroll.voidConfirm');
+    if (!window.confirm(message)) return;
+    setSaving(true);
+    setSourceError('');
+    try {
+      await voidAdvanceLoan(source.record._id, { moduleScope, data: { expectedJournalId: source.journalId, expectedUpdatedAt: source.record.updatedAt } });
+      returnToAccount();
+    } catch (error) {
+      setSourceError(error?.response?.data?.message || t('payroll.saveFailed'));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const payrollColumns = [
@@ -530,6 +608,11 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
       labelKey: 'travel.common.actions',
       render: (entry) => (
         <div className="flex flex-wrap gap-1.5">
+          {isTravel && canEdit && entry.journalEntryId && !Number(entry.recoveredAmount || 0) && !entry.recoveryHistory?.length && (
+            <TravelActionButton icon={FaEdit} variant="secondary" onClick={() => openEditAdvance(entry)}>
+              {t('travel.common.edit')}
+            </TravelActionButton>
+          )}
           {canPay && Number(entry.outstandingAmount || 0) > 0 && (
             <TravelActionButton icon={FaMoneyBillWave} variant="success" onClick={() => openRecoveryForm(entry)}>
               {t('payroll.recover')}
@@ -551,7 +634,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
       { name: 'periodKey', labelKey: 'payroll.fields.period', type: 'month', required: true },
     ] : []),
     { name: 'salaryDate', labelKey: 'payroll.fields.salaryDate', type: 'date', required: true },
-    { name: 'salaryTime', labelKey: 'payroll.fields.salaryTime', type: 'time' },
+    { name: 'salaryTime', labelKey: 'payroll.fields.salaryTime', type: 'time', required: isTravel && !editingPayroll },
     { name: 'baseSalary', labelKey: 'employees.fields.baseSalary', type: 'number', min: 0, step: '0.01', required: true },
     {
       name: 'additionType',
@@ -589,7 +672,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
             </TravelActionButton>
           )}
           {canCreate && (
-            <TravelActionButton icon={FaPlus} variant="secondary" onClick={() => { setAdvanceForm(EMPTY_ADVANCE_FORM); setAdvanceFormOpen(true); }}>
+            <TravelActionButton icon={FaPlus} variant="secondary" onClick={openCreateAdvance}>
               {t('payroll.addAdvanceLoan')}
             </TravelActionButton>
           )}
@@ -690,6 +773,38 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
         />
       )}
 
+      {sourceOrigin && !advanceFormOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-lg rounded-lg border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black text-slate-950">{sourceOrigin === 'travel_employee_salary_payment' ? t('payroll.paySalary') : sourceOrigin.endsWith('_recovery') ? t(sourceOrigin.includes('_loan_') ? 'payroll.kind.loan' : 'payroll.kind.advance') + ' - ' + t('payroll.recover') : t(sourceOrigin.endsWith('_loan') ? 'payroll.kind.loan' : 'payroll.kind.advance')}</h2>
+                {source && <p className="text-sm font-semibold text-slate-500">{source.record.employeeId?.name || '-'} {source.transaction.billNo}</p>}
+              </div>
+              <TravelActionButton variant="secondary" onClick={returnToAccount} disabled={saving}>{t('travel.common.close')}</TravelActionButton>
+            </div>
+            {sourceError && <p className="my-3 text-sm font-semibold text-rose-700" role="alert">{sourceError}</p>}
+            {!source && !sourceError && <p className="my-3">{t('travel.common.loading')}</p>}
+            {source && <>
+              <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                <TravelCardLine labelKey="payroll.columns.amount" value={formatTravelMoney(source.transaction.amount)} />
+                <TravelCardLine labelKey="payroll.fields.paymentAccount" value={source.transaction.accountName || '-'} />
+                <TravelCardLine labelKey="payroll.columns.date" value={getBusinessDateInputValue(new Date(source.transaction.date))} />
+                <TravelCardLine labelKey="payroll.fields.paymentTime" value={source.transaction.time || getBusinessTimeInputValue(new Date(source.transaction.date))} />
+                {source.record.periodKey && <TravelCardLine labelKey="payroll.columns.period" value={source.record.periodKey} />}
+                {source.record.kind && <TravelCardLine labelKey="payroll.columns.type" value={t('payroll.kind.' + source.record.kind)} />}
+                {source.record.kind && <TravelCardLine labelKey="payroll.columns.outstanding" value={formatTravelMoney(source.record.outstandingAmount || 0)} />}
+              </div>
+              <p className="mt-3 text-sm text-slate-600">{source.transaction.description}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {source.canEdit && canEdit && <TravelActionButton icon={FaEdit} variant="secondary" disabled={saving} onClick={() => openEditAdvance(source.record, source.journalId)}>{t('travel.common.edit')}</TravelActionButton>}
+                {source.canDelete && canDelete && <TravelActionButton icon={FaTrash} variant="danger" disabled={saving} onClick={deleteSourceAdvance}>{t('travel.common.delete')}</TravelActionButton>}
+              </div>
+            </>}
+          </div>
+        </div>
+      )}
+
       <TravelFormModal
         open={payrollFormOpen}
         titleKey="payroll.formTitle"
@@ -716,7 +831,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
           { name: 'amount', labelKey: 'payroll.fields.amount', type: 'number', min: 0, step: '0.01', required: true },
           { name: 'paymentAccountId', labelKey: 'payroll.fields.paymentAccount', type: 'select', required: true, placeholderKey: 'payroll.placeholders.paymentAccount', options: paymentAccountOptions },
           { name: 'paymentDate', labelKey: 'payroll.fields.paymentDate', type: 'date', required: true },
-          { name: 'paymentTime', labelKey: 'payroll.fields.paymentTime', type: 'time' },
+          { name: 'paymentTime', labelKey: 'payroll.fields.paymentTime', type: 'time', required: isTravel },
         ]}
         values={payForm}
         onChange={(name, value) => setPayForm((current) => ({ ...current, [name]: value }))}
@@ -751,13 +866,14 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
       <TravelFormModal
         open={advanceFormOpen}
         titleKey="payroll.advanceLoanFormTitle"
+        modeKey={editingAdvance ? 'travel.common.edit' : undefined}
         fields={[
-          { name: 'employeeId', labelKey: 'employees.fields.name', type: 'select', required: true, placeholderKey: 'payroll.placeholders.employee', options: employeeOptions },
-          { name: 'kind', labelKey: 'payroll.fields.type', type: 'select', options: [{ value: 'advance', labelKey: 'payroll.kind.advance' }, { value: 'loan', labelKey: 'payroll.kind.loan' }] },
+          { name: 'employeeId', hidden: Boolean(editingAdvance), labelKey: 'employees.fields.name', type: 'select', required: true, placeholderKey: 'payroll.placeholders.employee', options: employeeOptions },
+          { name: 'kind', hidden: Boolean(editingAdvance), labelKey: 'payroll.fields.type', type: 'select', options: [{ value: 'advance', labelKey: 'payroll.kind.advance' }, { value: 'loan', labelKey: 'payroll.kind.loan' }] },
           { name: 'amount', labelKey: 'payroll.fields.amount', type: 'number', min: 0, step: '0.01', required: true },
           { name: 'paymentAccountId', labelKey: 'payroll.fields.paymentAccount', type: 'select', required: true, placeholderKey: 'payroll.placeholders.paymentAccount', options: paymentAccountOptions },
           { name: 'date', labelKey: 'payroll.columns.date', type: 'date', required: true },
-          { name: 'time', labelKey: 'payroll.fields.paymentTime', type: 'time' },
+          { name: 'time', labelKey: 'payroll.fields.paymentTime', type: 'time', required: isTravel && !editingAdvance },
           { name: 'description', labelKey: 'employees.fields.notes', type: 'textarea', fullWidth: true },
         ]}
         values={advanceForm}
@@ -775,7 +891,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
           { name: 'amount', labelKey: 'payroll.fields.amount', type: 'number', min: 0, step: '0.01', required: true },
           { name: 'paymentAccountId', labelKey: 'payroll.fields.paymentAccount', type: 'select', required: true, placeholderKey: 'payroll.placeholders.paymentAccount', options: paymentAccountOptions },
           { name: 'date', labelKey: 'payroll.columns.date', type: 'date', required: true },
-          { name: 'time', labelKey: 'payroll.fields.paymentTime', type: 'time' },
+          { name: 'time', labelKey: 'payroll.fields.paymentTime', type: 'time', required: isTravel },
           { name: 'description', labelKey: 'employees.fields.notes', type: 'textarea', fullWidth: true },
         ]}
         values={recoveryForm}

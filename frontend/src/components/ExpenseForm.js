@@ -1,3 +1,4 @@
+import { getTravelAccountReturnTo } from '../utils/travelContext';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { formatMoneyDisplay } from '../utils/money';
 
@@ -107,14 +108,14 @@ const ExpenseForm = () => {
     : isWeavingExpenseView
     ? '/weaving/expenses'
     : isTravelExpenseView
-      ? '/travel/expenses'
+      ? getTravelAccountReturnTo(location, '/travel/expenses')
       : '/dashboard';
   const listPath = isInstallmentsExpenseView
     ? '/installments/expenses'
     : isWeavingExpenseView
     ? '/weaving/expenses'
     : isTravelExpenseView
-      ? '/travel/expenses'
+      ? getTravelAccountReturnTo(location, '/travel/expenses')
       : '/expenses';
   const scopedExpenseOptions = useMemo(
     () => (requestedModuleScope === 'trading' ? {} : { moduleScope: requestedModuleScope }),

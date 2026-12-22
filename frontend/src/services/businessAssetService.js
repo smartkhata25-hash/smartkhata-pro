@@ -252,6 +252,13 @@ export const sellBusinessAsset = async (assetId, saleData, options = {}) => {
   }
 };
 
+export const fetchTravelAssetTransactionSource = async journalId => {
+  try {
+    const response = await axios.get(BASE_URL + '/api/business-assets/transaction-source/' + encodeURIComponent(journalId), { ...getAuthConfig(), params: { moduleScope: 'travel' } });
+    return response.data;
+  } catch (error) { throw new Error(getErrorMessage(error, 'Could not open the original asset transaction.')); }
+};
+
 export const fetchBusinessAssetHistory = async (assetId, options = {}) => {
   try {
     const response = await axios.get(`${BASE_URL}/api/business-assets/${assetId}/history`, {

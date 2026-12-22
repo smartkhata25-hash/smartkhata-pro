@@ -33,6 +33,8 @@ router.get(
   controller.getAssets,
 );
 
+router.get('/transaction-source/:journalId', authMiddleware, requirePermission(PERMISSIONS.BUSINESS_ASSETS.VIEW), controller.getTravelAssetTransactionSource);
+
 // Single Asset
 router.get(
   "/:id",

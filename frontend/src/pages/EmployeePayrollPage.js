@@ -107,6 +107,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
   const sourceOrigin = isTravel ? searchParams.get('sourceOrigin') : null;
   const sourceReferenceId = searchParams.get('referenceId');
   const sourceJournalId = searchParams.get('journalId');
+  const sourceAccountId = searchParams.get('sourceAccountId');
   const [source, setSource] = useState(null);
   const [sourceError, setSourceError] = useState('');
   const [editingAdvance, setEditingAdvance] = useState(null);
@@ -180,11 +181,11 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     let active = true;
     setSource(null);
     setSourceError('');
-    getTravelEmployeeTransactionSource({ journalId: sourceJournalId, referenceId: sourceReferenceId, origin: sourceOrigin })
+    getTravelEmployeeTransactionSource({ journalId: sourceJournalId, referenceId: sourceReferenceId, origin: sourceOrigin, accountId: sourceAccountId })
       .then(data => { if (active) setSource(data); })
       .catch(error => { if (active) setSourceError(error?.response?.data?.message || 'Could not open the original transaction.'); });
     return () => { active = false; };
-  }, [sourceOrigin, sourceReferenceId, sourceJournalId]);
+  }, [sourceOrigin, sourceReferenceId, sourceJournalId, sourceAccountId]);
 
   const returnToAccount = () => {
     const returnTo = location.state?.returnTo;
@@ -333,7 +334,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
       }
 
       setPayrollFormOpen(false);
-      await loadData();
+      if (sourceOrigin && editingPayroll) returnToAccount(); else await loadData();
     } catch (error) {
       setFormError(error?.response?.data?.message || t('payroll.saveFailed'));
     } finally {
@@ -773,12 +774,12 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
         />
       )}
 
-      {sourceOrigin && !advanceFormOpen && (
+      {sourceOrigin && !advanceFormOpen && !payrollFormOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-lg rounded-lg border border-slate-200 bg-white p-5 shadow-xl">
             <div className="flex justify-between gap-3">
               <div>
-                <h2 className="text-lg font-black text-slate-950">{sourceOrigin === 'travel_employee_salary_payment' ? t('payroll.paySalary') : sourceOrigin.endsWith('_recovery') ? t(sourceOrigin.includes('_loan_') ? 'payroll.kind.loan' : 'payroll.kind.advance') + ' - ' + t('payroll.recover') : t(sourceOrigin.endsWith('_loan') ? 'payroll.kind.loan' : 'payroll.kind.advance')}</h2>
+                <h2 className="text-lg font-black text-slate-950">{sourceOrigin === 'travel_employee_salary' ? t('payroll.formTitle') : sourceOrigin === 'travel_employee_adjustment' ? 'Employee Adjustment' : sourceOrigin === 'travel_employee_salary_payment' ? t('payroll.paySalary') : sourceOrigin.endsWith('_recovery') ? t(sourceOrigin.includes('_loan_') ? 'payroll.kind.loan' : 'payroll.kind.advance') + ' - ' + t('payroll.recover') : t(sourceOrigin.endsWith('_loan') ? 'payroll.kind.loan' : 'payroll.kind.advance')}</h2>
                 {source && <p className="text-sm font-semibold text-slate-500">{source.record.employeeId?.name || '-'} {source.transaction.billNo}</p>}
               </div>
               <TravelActionButton variant="secondary" onClick={returnToAccount} disabled={saving}>{t('travel.common.close')}</TravelActionButton>
@@ -796,7 +797,9 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
                 {source.record.kind && <TravelCardLine labelKey="payroll.columns.outstanding" value={formatTravelMoney(source.record.outstandingAmount || 0)} />}
               </div>
               <p className="mt-3 text-sm text-slate-600">{source.transaction.description}</p>
+              {source.restriction && <p className="mt-2 text-sm text-slate-600">{source.restriction}</p>}
               <div className="mt-4 flex flex-wrap gap-2">
+                {source.canEditPayroll && canEdit && <TravelActionButton icon={FaEdit} variant="secondary" disabled={saving} onClick={() => openEditPayroll(source.record)}>{t('travel.common.edit')}</TravelActionButton>}
                 {source.canEdit && canEdit && <TravelActionButton icon={FaEdit} variant="secondary" disabled={saving} onClick={() => openEditAdvance(source.record, source.journalId)}>{t('travel.common.edit')}</TravelActionButton>}
                 {source.canDelete && canDelete && <TravelActionButton icon={FaTrash} variant="danger" disabled={saving} onClick={deleteSourceAdvance}>{t('travel.common.delete')}</TravelActionButton>}
               </div>
@@ -812,7 +815,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
         fields={payrollFields}
         values={payrollForm}
         onChange={handlePayrollChange}
-        onClose={() => setPayrollFormOpen(false)}
+        onClose={() => { setPayrollFormOpen(false); if (sourceOrigin && editingPayroll) returnToAccount(); }}
         onSubmit={submitPayroll}
         submitting={saving}
         error={formError}
@@ -878,7 +881,7 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
         ]}
         values={advanceForm}
         onChange={(name, value) => setAdvanceForm((current) => ({ ...current, [name]: value }))}
-        onClose={() => setAdvanceFormOpen(false)}
+        onClose={() => { setAdvanceFormOpen(false); if (sourceOrigin && editingAdvance) returnToAccount(); }}
         onSubmit={submitAdvanceLoan}
         submitting={saving}
         error={formError}

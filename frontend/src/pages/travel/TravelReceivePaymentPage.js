@@ -1,5 +1,6 @@
+import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { FaEraser, FaFilePdf, FaHistory, FaPrint, FaSave, FaTimes, FaUsers } from 'react-icons/fa';
 
 import { t } from '../../i18n/i18n';
@@ -175,6 +176,8 @@ const inputClass =
 const TravelReceivePaymentPage = ({ modeActions = null }) => {
   const { showSuccess, showWarning } = useTravelModal();
   const navigate = useNavigate();
+  const accountReturnLocation = useLocation();
+  const returnPath = getTravelAccountReturnTo(accountReturnLocation, '/travel/payments/received');
   const [searchParams] = useSearchParams();
   const paymentId = searchParams.get('paymentId') || '';
   const [loadedPaymentId, setLoadedPaymentId] = useState('');
@@ -432,7 +435,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
       showSuccess(t('travel.payments.savedSuccess'));
 
       if (paymentId) {
-        navigate('/travel/payments/received');
+        navigate(returnPath);
         return;
       }
 
@@ -519,7 +522,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
             icon={FaHistory}
             title={t('travel.payments.receivedHistory.title')}
             variant="blue"
-            onClick={() => navigate('/travel/payments/received')}
+            onClick={() => navigate(returnPath)}
           />
 
           {!modeActions && (
@@ -734,7 +737,7 @@ const TravelReceivePaymentPage = ({ modeActions = null }) => {
                 {t('clear')}
               </TravelActionButton>
             )}
-            <TravelActionButton icon={FaTimes} variant="secondary" onClick={() => navigate('/travel/payments/received')} disabled={saving}>
+            <TravelActionButton icon={FaTimes} variant="secondary" onClick={() => navigate(returnPath)} disabled={saving}>
               {t('cancel')}
             </TravelActionButton>
             <TravelActionButton

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { t } from '../i18n/i18n';
 
@@ -25,7 +25,7 @@ import {
   getPresetComponents,
 } from '../services/businessValueService';
 
-import { fetchAssetTitles, fetchBusinessAssets } from '../services/businessAssetService';
+import { fetchAssetTitles, fetchBusinessAssets, fetchBusinessAssetById, fetchTravelAssetTransactionSource, formatAssetAmount } from '../services/businessAssetService';
 
 import {
   fetchBusinessAssetCategories,
@@ -35,10 +35,12 @@ import {
 
 import {
   fetchBusinessLiabilities,
+  fetchBusinessLiabilityById,
+  fetchLiabilityPaymentHistory,
   fetchLiabilityTitles,
 } from '../services/businessLiabilityService';
 
-import { fetchBusinessReceivableLoans } from '../services/businessReceivableLoanService';
+import { fetchBusinessReceivableLoans, fetchBusinessReceivableLoanById, fetchBusinessReceivableLoanPaymentHistory } from '../services/businessReceivableLoanService';
 
 import { hasPermission } from '../utils/permissionHelper';
 
@@ -74,7 +76,22 @@ const TRAVEL_PRESET_OPTIONS = [
 
 const BusinessValuePage = ({ moduleScope = '' }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const isTravelScope = moduleScope === BUSINESS_VALUE_MODULE_SCOPES.TRAVEL;
+  const assetJournalId = isTravelScope ? new URLSearchParams(location.search).get('assetJournalId') : null;
+  const historyAssetId = isTravelScope ? new URLSearchParams(location.search).get('historyAssetId') : null;
+  const historyTransactionId = isTravelScope ? new URLSearchParams(location.search).get('historyTransactionId') : null;
+  const businessSourceOrigin = isTravelScope ? new URLSearchParams(location.search).get('businessSourceOrigin') : null;
+  const sourceId = new URLSearchParams(location.search).get('sourceId');
+  const sourceJournalId = new URLSearchParams(location.search).get('sourceJournalId');
+  const [sourceHistoryAsset, setSourceHistoryAsset] = useState(null);
+  useEffect(() => {
+    setSourceHistoryAsset(null);
+    if (!historyAssetId) return undefined;
+    let active = true;
+    fetchBusinessAssetById(historyAssetId, { moduleScope: 'travel' }).then(asset => { if (active) setSourceHistoryAsset(asset?.asset || asset); }).catch(error => { if (active) alert(error.message); });
+    return () => { active = false; };
+  }, [historyAssetId]);
   const serviceScope = useMemo(
     () => moduleScope && moduleScope !== BUSINESS_VALUE_MODULE_SCOPES.TRADING
       ? { moduleScope }
@@ -646,6 +663,9 @@ const BusinessValuePage = ({ moduleScope = '' }) => {
             onEdit={openEditAssetForm}
             onDeleted={handleAssetDeleted}
             onChanged={handleAssetSaved}
+            sourceHistoryAsset={sourceHistoryAsset}
+            sourceHistoryTransactionId={historyTransactionId}
+            onCloseSourceHistory={() => navigate(location.state?.returnTo || '/travel/accounts')}
             moduleScope={serviceScope.moduleScope}
           />
         )}
@@ -676,6 +696,15 @@ const BusinessValuePage = ({ moduleScope = '' }) => {
           />
         )}
       </div>
+
+      {businessSourceOrigin && ((businessSourceOrigin === 'travel_business_liability_payment' && canViewLiabilities) || (businessSourceOrigin.startsWith('travel_business_receivable_loan') && canViewReceivableLoans)) && <TravelBusinessSource origin={businessSourceOrigin} sourceId={sourceId} journalId={sourceJournalId} onClose={() => {
+        const returnTo = location.state?.returnTo;
+        navigate(typeof returnTo === 'string' && /^\/travel\/accounts(?:[/?]|$)/.test(returnTo) ? returnTo : '/travel/accounts');
+      }} />}
+      {assetJournalId && canViewAssets && <TravelAssetSource journalId={assetJournalId} onClose={() => {
+        const returnTo = location.state?.returnTo;
+        navigate(typeof returnTo === 'string' && /^\/travel\/accounts(?:[/?]|$)/.test(returnTo) ? returnTo : '/travel/accounts');
+      }} onHistory={(assetId, transactionId) => navigate('/travel/business-value?tab=assets&historyAssetId=' + assetId + '&historyTransactionId=' + transactionId, { state: location.state })} />}
 
       <BusinessAssetForm
         isOpen={assetFormOpen}
@@ -888,3 +917,57 @@ const AccessDenied = () => {
 };
 
 export default BusinessValuePage;
+
+function TravelAssetSource({ journalId, onClose, onHistory }) {
+  const [source, setSource] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    fetchTravelAssetTransactionSource(journalId).then(value => { if (active) setSource(value); }).catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [journalId]);
+  return <div role="dialog" aria-modal="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4">
+    <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-2xl bg-white p-5 shadow-xl">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-bold">{source ? 'Asset ' + source.transaction.transactionType : 'Original Asset Transaction'}</h2><button onClick={onClose}>{t('travel.common.close')}</button></div>
+      {error && <p role="alert" className="my-3 text-red-700">{error}</p>}
+      {!source && !error && <p>{t('travel.common.loading')}</p>}
+      {source && <><h3 className="mt-3 font-semibold">{source.asset.name}</h3><dl className="my-3 grid grid-cols-2 gap-2 text-sm">
+        <dt>Date</dt><dd>{new Date(source.transaction.transactionDate).toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi' })}</dd>
+        <dt>Quantity</dt><dd>{source.transaction.quantity}</dd><dt>Unit amount</dt><dd>{formatAssetAmount(source.transaction.unitAmount)}</dd>
+        <dt>Total</dt><dd>{formatAssetAmount(source.transaction.totalAmount)}</dd><dt>Account</dt><dd>{source.transaction.paymentAccountId?.name || source.transaction.counterpartyAccountId?.name || '-'}</dd>
+        <dt>Payment method</dt><dd>{source.transaction.paymentMethod}</dd><dt>Notes</dt><dd>{source.transaction.notes || '-'}</dd>
+      </dl><p className="text-sm text-slate-600">{source.restriction}</p><button className="mt-4 rounded-lg border px-3 py-2" onClick={() => onHistory(source.asset._id, source.transaction._id)}>{t('businessValue.assetHistory')}</button></>}
+    </div>
+  </div>;
+}
+
+function TravelBusinessSource({ origin, sourceId, journalId, onClose }) {
+  const [source, setSource] = useState(null);
+  const [error, setError] = useState('');
+  const liability = origin === 'travel_business_liability_payment';
+  const repayment = origin === 'travel_business_receivable_loan_payment';
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const scope = { moduleScope: 'travel' };
+      if (liability || repayment) {
+        const result = await (liability ? fetchLiabilityPaymentHistory(sourceId, scope) : fetchBusinessReceivableLoanPaymentHistory(sourceId, scope));
+        const data = result.data || result;
+        const payment = (data.payments || []).find(row => String(row.journalEntryId?._id || row.journalEntryId) === journalId && !row.isReversed);
+        if (!payment) throw new Error('Original active payment could not be found in the saved history.');
+        return { title: (data.liability || data.loan)?.title, date: payment.paymentDate, amount: payment.amount, account: payment.accountId?.name, notes: payment.note };
+      }
+      const result = await fetchBusinessReceivableLoanById(sourceId, scope);
+      const loan = result.loan || result.data?.loan || result.data;
+      if (!loan || loan.isDeleted) throw new Error('Original receivable loan could not be found.');
+      return { title: loan.title, date: loan.startDate, amount: loan.originalAmount, notes: loan.notes, borrower: loan.borrowerName };
+    };
+    load().then(value => { if (active) setSource(value); }).catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [liability, repayment, sourceId, journalId]);
+  return <div role="dialog" aria-modal="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4"><div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
+    <div className="flex items-center justify-between"><h2 className="font-bold">{liability ? 'Liability Payment' : repayment ? 'Receivable Loan Repayment' : 'Receivable Loan'}</h2><button onClick={onClose}>{t('travel.common.close')}</button></div>
+    {error && <p role="alert" className="my-3 text-red-700">{error}</p>}{!source && !error && <p>{t('travel.common.loading')}</p>}
+    {source && <><h3 className="mt-3 font-bold">{source.title}</h3><dl className="my-3 grid grid-cols-2 gap-2 text-sm"><dt>Date</dt><dd>{new Date(source.date).toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi' })}</dd><dt>Amount</dt><dd>{formatAssetAmount(source.amount)}</dd>{source.account && <><dt>Account</dt><dd>{source.account}</dd></>}{source.borrower && <><dt>Borrower</dt><dd>{source.borrower}</dd></>}<dt>Notes</dt><dd>{source.notes || '-'}</dd></dl><p className="text-sm text-slate-600">Use the existing {liability ? 'liability payment history' : repayment ? 'receivable loan payment history' : 'receivable loan'} correction actions and applicable permissions.</p></>}
+  </div></div>;
+}

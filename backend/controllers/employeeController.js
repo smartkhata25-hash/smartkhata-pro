@@ -3070,45 +3070,71 @@ const assertActiveTravelAdvanceJournal = async ({ advanceLoan, userId, expectedJ
 
 exports.getTravelEmployeeTransactionSource = async (req, res) => {
   try {
-    if (!isTravelEmployeeRoute(req) || getModuleScopeFromRequest(req) !== 'travel') {
-      throw createHttpError('Not found', 404);
-    }
+    if (!isTravelEmployeeRoute(req) || getModuleScopeFromRequest(req) !== 'travel') throw createHttpError('Not found', 404);
     const userId = getUserId(req);
-    const { referenceId, origin } = req.query;
+    const { origin, accountId } = req.query;
     const origins = TRAVEL_EMPLOYEE_ORIGINS;
-    const supported = [origins.LOAN, origins.ADVANCE, origins.SALARY_PAYMENT, origins.LOAN_RECOVERY, origins.ADVANCE_RECOVERY];
-    if (!supported.includes(origin) || !mongoose.isValidObjectId(referenceId) || !mongoose.isValidObjectId(req.params.journalId)) {
+    const supported = [origins.LOAN, origins.ADVANCE, origins.SALARY, origins.SALARY_PAYMENT, origins.LOAN_RECOVERY, origins.ADVANCE_RECOVERY, origins.ADJUSTMENT];
+    if (!supported.includes(origin) || !mongoose.isValidObjectId(req.params.journalId) || (accountId && !mongoose.isValidObjectId(accountId))) {
       throw createHttpError('Invalid employee transaction source', 400);
     }
     const journal = await JournalEntry.findOne({
-      _id: req.params.journalId, createdBy: userId, originModule: origin, sourceType: 'payment',
-      $or: [{ referenceId }, { referenceId: null, invoiceId: referenceId }],
-      isDeleted: { $ne: true }, isReversed: { $ne: true }, isReversal: { $ne: true },
+      _id: req.params.journalId, createdBy: userId, originModule: origin,
+      sourceType: { $ne: 'reversal' }, isDeleted: { $ne: true }, isReversed: { $ne: true }, isReversal: { $ne: true },
     }).populate('lines.account', 'name category').lean();
     if (!journal) throw createHttpError('Original transaction is no longer active or could not be found.', 404);
-    const salary = origin === origins.SALARY_PAYMENT;
+    const salary = origin === origins.SALARY;
+    const salaryPayment = origin === origins.SALARY_PAYMENT;
+    const adjustment = origin === origins.ADJUSTMENT;
     const recovery = [origins.LOAN_RECOVERY, origins.ADVANCE_RECOVERY].includes(origin);
+    const principal = [origins.LOAN, origins.ADVANCE].includes(origin);
     const kind = [origins.LOAN, origins.LOAN_RECOVERY].includes(origin) ? 'loan' : 'advance';
-    const query = { _id: referenceId, userId, moduleScope: 'travel', employeeId: journal.employeeId, isDeleted: { $ne: true }, status: { $ne: 'void' } };
-    const record = await (salary ? EmployeePayroll.findOne({ ...query, paymentJournalEntryIds: journal._id })
-      : EmployeeAdvanceLoan.findOne({ ...query, kind, ...(recovery ? { 'recoveryHistory.journalEntryId': journal._id } : { journalEntryId: journal._id }) }))
-      .populate('employeeId', 'name').populate('paymentAccountId', 'name code category').lean();
-    if (!record) throw createHttpError('Original employee record could not be found.', 404);
-    const history = salary ? record.paymentHistory?.find(entry => String(entry.journalEntryId) === String(journal._id))
-      : recovery ? record.recoveryHistory?.find(entry => String(entry.journalEntryId) === String(journal._id)) : null;
-    const paymentLine = journal.lines.find(line => line.type === (recovery ? 'debit' : 'credit') && line.paymentType);
-    if (!paymentLine || (recovery && (!history || history.payrollId))) throw createHttpError('Original cash or bank transaction could not be identified.', 404);
-    const principal = !salary && !recovery;
+    const refs = [...new Set([journal.referenceId, journal.invoiceId].filter(Boolean).map(String))];
+    const base = { userId, moduleScope: 'travel', isDeleted: { $ne: true }, status: { $ne: 'void' }, ...(journal.employeeId ? { employeeId: journal.employeeId } : {}) };
+    let record;
+    if (adjustment) {
+      const employee = await Employee.findOne({ userId, moduleScope: 'travel', _id: { $in: journal.employeeId ? [journal.employeeId] : refs } }).select('name').lean();
+      if (!employee) throw createHttpError('The original employee for this adjustment could not be identified.', 404);
+      record = { employeeId: employee };
+    } else {
+      const Model = salary || salaryPayment ? EmployeePayroll : EmployeeAdvanceLoan;
+      const association = salary ? { journalEntryId: journal._id } : salaryPayment ? { $or: [{ paymentJournalEntryIds: journal._id }, { 'paymentHistory.journalEntryId': journal._id }] } : recovery ? { 'recoveryHistory.journalEntryId': journal._id } : { journalEntryId: journal._id };
+      const scope = { ...base, ...(salary || salaryPayment ? {} : { kind }) };
+      const populate = query => query.populate('employeeId', 'name').populate('paymentAccountId', 'name code category').lean();
+      const linked = await populate(Model.find({ ...scope, ...association }).limit(2));
+      if (linked.length > 1) throw createHttpError('More than one record refers to this journal. Contact support before correcting it.', 409);
+      record = linked[0];
+      if (!record && refs.length) {
+        const referenced = await populate(Model.find({ ...scope, _id: { $in: refs } }).limit(2));
+        if (referenced.length === 1) record = referenced[0];
+      }
+      if (!record) throw createHttpError('The saved employee source record could not be found.', 404);
+    }
+    const history = salaryPayment ? record.paymentHistory?.find(entry => String(entry.journalEntryId) === String(journal._id)) : recovery ? record.recoveryHistory?.find(entry => String(entry.journalEntryId) === String(journal._id)) : null;
+    const paymentAccountId = history?.paymentAccountId || (principal ? record.paymentAccountId?._id || record.paymentAccountId : null);
+    const direction = recovery || salary ? 'debit' : 'credit';
+    const line = accountId ? journal.lines.find(item => String(item.account?._id || item.account) === accountId)
+      : journal.lines.find(item => paymentAccountId && String(item.account?._id || item.account) === String(paymentAccountId))
+        || journal.lines.find(item => item.type === direction && item.paymentType)
+        || ((salary || adjustment) ? journal.lines.find(item => item.type === 'debit') : null);
+    if (!line) throw createHttpError('The selected account line was not found in the original journal.', 404);
+    const currentPrincipal = principal && String(record.journalEntryId) === String(journal._id) && journal.sourceType === 'payment' &&
+      String(journal.employeeId || '') === String(record.employeeId?._id || record.employeeId || '') &&
+      String(journal.referenceId || journal.invoiceId || '') === String(record._id);
     const hasRecoveries = Number(record.recoveredAmount || 0) > 0 || Boolean(record.recoveryHistory?.length);
-    return res.json({ data: {
-      record, origin, journalId: journal._id,
-      transaction: { date: journal.date, time: journal.time, amount: paymentLine.amount, accountName: paymentLine.account?.name, billNo: journal.billNo, description: history?.description || history?.note || record.description || journal.description },
-      canEdit: principal && !hasRecoveries,
-      canDelete: principal && !record.recoveryHistory?.some(entry => entry.payrollId),
+    const payrollRecovery = record.recoveryHistory?.some(entry => entry.payrollId);
+    const restriction = salaryPayment ? 'This is an individual salary payment. Individual payment reversal is not supported. Review the payroll payment history and contact support for a correction.'
+      : recovery ? 'This is an individual recovery. Individual recovery reversal is not supported. Review the original loan or advance history before any correction.'
+      : adjustment ? 'This employee adjustment is an accounting record. Use an authorized accounting correction through the employee ledger; direct journal deletion is not supported.'
+      : salary ? 'Open the original payroll to apply the supported salary correction. Existing payment and recovery safeguards apply.'
+      : !currentPrincipal ? 'The original record is linked by reference only. Financial edits require the current original journal link.'
+      : payrollRecovery ? 'A payroll recovery exists. Correct that payroll recovery before cancelling the loan or advance.'
+      : hasRecoveries ? 'Financial fields cannot be edited after recovery has started.' : '';
+    return res.json({ data: { record, origin, journalId: journal._id,
+      transaction: { date: journal.date, time: journal.time, amount: line.amount, accountName: line.account?.name, billNo: journal.billNo, description: history?.description || history?.note || record.description || journal.description },
+      canEdit: currentPrincipal && !hasRecoveries, canDelete: currentPrincipal && !payrollRecovery, canEditPayroll: salary && String(record.journalEntryId) === String(journal._id) && (record.additions || []).length <= 1 && (record.deductions || []).length <= 1 && !(record.recoveryApplications || []).length, restriction,
     } });
-  } catch (error) {
-    return sendError(res, error, 'Failed to open original employee transaction');
-  }
+  } catch (error) { return sendError(res, error, 'Failed to open original employee transaction'); }
 };
 
 exports.updateAdvanceLoan = async (req, res) => {

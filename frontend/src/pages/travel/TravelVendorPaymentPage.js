@@ -1,5 +1,6 @@
+import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FaEraser, FaFilePdf, FaHistory, FaMoneyBillWave, FaPrint, FaSave, FaTimes, FaUserTie } from 'react-icons/fa';
 
 import { t } from '../../i18n/i18n';
@@ -194,6 +195,8 @@ const BalanceBox = ({ balance }) => {
 const TravelVendorPaymentPage = ({ modeActions = null }) => {
   const { showSuccess, showWarning } = useTravelModal();
   const navigate = useNavigate();
+  const accountReturnLocation = useLocation();
+  const returnPath = getTravelAccountReturnTo(accountReturnLocation, '/travel/payments/vendors');
   const { id: routePaymentId = '' } = useParams();
   const [searchParams] = useSearchParams();
 
@@ -544,7 +547,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
       }
 
       if (paymentId) {
-        navigate('/travel/payments/vendors');
+        navigate(returnPath);
       } else {
         resetCreateForm();
       }
@@ -597,7 +600,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
           <TravelActionButton
             icon={FaHistory}
             variant="secondary"
-            onClick={() => navigate('/travel/payments/vendors')}
+            onClick={() => navigate(returnPath)}
             title={t('travel.payments.vendorHistory.title')}
           />
 
@@ -825,7 +828,7 @@ const TravelVendorPaymentPage = ({ modeActions = null }) => {
             <TravelActionButton icon={FaEraser} variant="secondary" onClick={resetCreateForm} disabled={saving}>
               {t('clear')}
             </TravelActionButton>
-            <TravelActionButton icon={FaTimes} variant="secondary" onClick={() => navigate('/travel/payments/vendors')} disabled={saving}>
+            <TravelActionButton icon={FaTimes} variant="secondary" onClick={() => navigate(returnPath)} disabled={saving}>
               {t('cancel')}
             </TravelActionButton>
             <TravelActionButton type="submit" icon={FaSave} disabled={saving || loading || (paymentId && loadedPaymentId !== paymentId)}>

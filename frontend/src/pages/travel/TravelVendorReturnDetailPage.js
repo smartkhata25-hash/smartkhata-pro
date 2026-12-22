@@ -1,3 +1,4 @@
+import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
 useNavigate, useParams } from 'react-router-dom';
@@ -51,6 +52,8 @@ const DetailLine = ({ labelKey, value }) => (
 const TravelVendorReturnDetailPage = () => {
   const { confirm: confirmTravel } = useTravelModal();
   const navigate = useNavigate();
+  const accountReturnLocation = useLocation();
+  const returnPath = getTravelAccountReturnTo(accountReturnLocation, '/travel/vendor-returns');
   const { id } = useParams();
   const [record, setRecord] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -117,7 +120,7 @@ const TravelVendorReturnDetailPage = () => {
       await deleteTravelVendorReturn(id, {
         reason: 'Travel vendor return reversed and archived by user',
       });
-      navigate('/travel/vendor-returns');
+      navigate(returnPath);
     } catch (error) {
       console.error('Travel vendor return delete failed:', error);
       setPageError(error?.response?.data?.message || t('travel.vendorReturns.deleteFailed'));
@@ -193,7 +196,7 @@ const TravelVendorReturnDetailPage = () => {
           <TravelActionButton
             icon={FaArrowLeft}
             variant="secondary"
-            onClick={() => navigate('/travel/vendor-returns')}
+            onClick={() => navigate(returnPath)}
           >
             {t('travel.vendorReturns.backToList')}
           </TravelActionButton>

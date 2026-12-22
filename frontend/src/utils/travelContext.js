@@ -30,3 +30,8 @@ export const buildTravelRouteState = (returnTo = '/travel/dashboard') => ({
   travelContext: true,
   returnTo,
 });
+
+export const getTravelAccountReturnTo = (location, fallback) => {
+  const returnTo = location?.state?.returnTo;
+  return typeof returnTo === 'string' && /^\/travel\/accounts(?:[/?]|$)/.test(returnTo) ? returnTo : fallback;
+};

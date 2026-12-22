@@ -1,3 +1,4 @@
+import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -742,6 +743,7 @@ const TravelBookingFormPage = () => {
   const { confirm: confirmTravel, showWarning } = useTravelModal();
   const navigate = useNavigate();
   const location = useLocation();
+  const accountReturnPath = getTravelAccountReturnTo(location, '');
   const { id } = useParams();
   const routePrefillAppliedRef = useRef(false);
   const lazyReferenceLoadedRef = useRef({});
@@ -3538,9 +3540,9 @@ const TravelBookingFormPage = () => {
           saved,
           options.targetWindow
         );
-        navigate(`/travel/bookings/${saved._id}/edit`, { replace: !isEditMode });
+        navigate(accountReturnPath || `/travel/bookings/${saved._id}/edit`, { replace: !isEditMode });
       } else {
-        navigate(`/travel/bookings/${saved._id}`);
+        navigate(accountReturnPath || `/travel/bookings/${saved._id}`);
       }
 
       pendingSubmitOptionsRef.current = null;
@@ -6671,7 +6673,7 @@ const TravelBookingFormPage = () => {
               <TravelActionButton
                 icon={FaTimes}
                 variant="secondary"
-                onClick={() => navigate('/travel/bookings')}
+                onClick={() => navigate(accountReturnPath || '/travel/bookings')}
               >
                 {t('travel.common.cancel')}
               </TravelActionButton>

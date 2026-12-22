@@ -1,5 +1,6 @@
+import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { formatDocumentReference, formatReferenceText } from '../../utils/referenceDisplay';
 import {
   FaArrowLeft,
@@ -1331,11 +1332,17 @@ const TravelBookingDetailPage = () => {
   const { id } = useParams();
 
   const navigate = useNavigate();
+  const accountReturnLocation = useLocation();
+  const returnPath = getTravelAccountReturnTo(accountReturnLocation, '/travel/bookings');
+  const sourcePaymentComponent = new URLSearchParams(accountReturnLocation.search).get('paymentComponentId');
   const outletContext = useOutletContext() || {};
   const openTravelReminderCenter = outletContext.openTravelReminderCenter;
   const fetchTravelReminderSummary = outletContext.fetchTravelReminderSummary;
 
   const [booking, setBooking] = useState(null);
+  useEffect(() => {
+    if (sourcePaymentComponent && booking) document.getElementById('source-payment-component')?.scrollIntoView({ block: 'center' });
+  }, [sourcePaymentComponent, booking]);
   const [bookingReminders, setBookingReminders] = useState([]);
 
   const [loading, setLoading] = useState(false);
@@ -1565,7 +1572,7 @@ const TravelBookingDetailPage = () => {
           : 'Travel booking archived by user',
       });
 
-      navigate('/travel/bookings');
+      navigate(returnPath);
     } catch (error) {
       console.error('Travel booking archive failed:', error);
 
@@ -2350,7 +2357,7 @@ const TravelBookingDetailPage = () => {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => navigate('/travel/bookings')}
+                    onClick={() => navigate(returnPath)}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
                     title={t('travel.booking.actions.backToList')}
                   >
@@ -2400,7 +2407,7 @@ const TravelBookingDetailPage = () => {
                   {canEdit && booking.status !== 'cancelled' && (
                     <button
                       type="button"
-                      onClick={() => navigate(`/travel/bookings/${id}/edit`)}
+                      onClick={() => navigate(`/travel/bookings/${id}/edit`, { state: accountReturnLocation.state })}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-100 bg-cyan-50 text-cyan-700 transition hover:bg-cyan-100"
                       title={t('travel.booking.actions.edit')}
                     >
@@ -2473,6 +2480,7 @@ const TravelBookingDetailPage = () => {
                   ).map((payment) => (
                     <div
                       key={payment.componentId}
+                      id={sourcePaymentComponent && String(payment.componentId) === sourcePaymentComponent ? 'source-payment-component' : undefined}
                       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-emerald-50/30 px-3 py-2"
                     >
                       <span className="truncate text-[11px] font-bold text-slate-600">
@@ -2511,7 +2519,8 @@ const TravelBookingDetailPage = () => {
                   ).map((payment) => (
                     <div
                       key={payment.componentId}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-amber-50/30 px-3 py-2"
+                      id={sourcePaymentComponent && String(payment.componentId) === sourcePaymentComponent ? 'source-payment-component' : undefined}
+                      className={'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-amber-50/30 px-3 py-2' + (sourcePaymentComponent && String(payment.componentId) === sourcePaymentComponent ? ' ring-2 ring-cyan-600' : '')}
                     >
                       <span className="truncate text-[11px] font-bold text-slate-600">
                         {getBookingVendor(payment)?.name || 'Vendor'} ·{' '}

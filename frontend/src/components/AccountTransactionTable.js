@@ -36,11 +36,12 @@ const AccountTransactionTable = ({
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [searchText, setSearchText] = useState('');
-  const [typeFilter, setTypeFilter] = useState('all');
-  const [quickPeriod, setQuickPeriod] = useState('all');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const accountFilters = new URLSearchParams(isTravelScoped ? location.search : '');
+  const [searchText, setSearchText] = useState(accountFilters.get('accountSearch') || '');
+  const [typeFilter, setTypeFilter] = useState(accountFilters.get('accountType') || 'all');
+  const [quickPeriod, setQuickPeriod] = useState(accountFilters.get('accountPeriod') || 'all');
+  const [startDate, setStartDate] = useState(accountFilters.get('accountFrom') || '');
+  const [endDate, setEndDate] = useState(accountFilters.get('accountTo') || '');
   const [navigationFeedback, setNavigationFeedback] = useState(null);
 
   const getSafeNumber = (value) => {
@@ -285,10 +286,18 @@ const AccountTransactionTable = ({
         : 'trading';
 
   const resolveTransaction = (txn) =>
-    resolveTransactionSource(txn, { currentModule, permissionChecker: hasPermission });
+    resolveTransactionSource(currentModule === 'travel' ? { ...txn, accountId: txn.accountId || selectedAccount?._id } : txn, { currentModule, permissionChecker: hasPermission });
 
   const getTransactionRoute = (txn) => resolveTransaction(txn).route || null;
 
+  const buildTravelAccountReturn = () => {
+    const params = new URLSearchParams(location.search);
+    if (/^[a-f0-9]{24}$/i.test(selectedAccount?._id || '')) params.set('accountId', selectedAccount._id);
+    for (const [key, value] of Object.entries({ accountSearch: searchText, accountType: typeFilter, accountPeriod: quickPeriod, accountFrom: startDate, accountTo: endDate })) {
+      if (value && value !== 'all') params.set(key, value); else params.delete(key);
+    }
+    return location.pathname + (params.size ? '?' + params.toString() : '');
+  };
   const handleTransactionClick = (txn) => {
     const resolution = resolveTransaction(txn);
     const route = resolution.route;
@@ -297,17 +306,12 @@ const AccountTransactionTable = ({
       if (resolution.manualType) {
         const params = new URLSearchParams(location.search);
         if (/^[a-f0-9]{24}$/i.test(selectedAccount?._id || '')) params.set('accountId', selectedAccount._id);
-        const returnTo = location.pathname + (params.size ? '?' + params.toString() : '');
+        const returnTo = currentModule === 'travel' ? buildTravelAccountReturn() : location.pathname + (params.size ? '?' + params.toString() : '');
         const context = route.startsWith('/weaving/') ? buildWeavingRouteState(returnTo)
           : route.startsWith('/travel/') ? buildTravelRouteState(returnTo) : {};
         navigate(route, { state: { ...context, manualReturnTo: returnTo } });
       } else {
-        let returnTo = location.pathname + location.search;
-        if (currentModule === 'travel' && route.startsWith('/travel/payroll?') && /^[a-f0-9]{24}$/i.test(selectedAccount?._id || '')) {
-          const params = new URLSearchParams(location.search);
-          params.set('accountId', selectedAccount._id);
-          returnTo = location.pathname + '?' + params.toString();
-        }
+        const returnTo = currentModule === 'travel' ? buildTravelAccountReturn() : location.pathname + location.search;
         const context = currentModule === 'weaving'
           ? buildWeavingRouteState(returnTo)
           : currentModule === 'travel'

@@ -79,6 +79,27 @@ exports.sellAsset = async (req, res) => {
   } catch (error) { respondError(res, "Sell Business Asset Error:", error); } finally { await session.endSession(); }
 };
 
+exports.getTravelAssetTransactionSource = async (req, res) => {
+  try {
+    const { userId } = ids(req);
+    const moduleScope = requireBusinessValueModuleScope(req);
+    if (moduleScope !== 'travel' || !mongoose.isValidObjectId(req.params.journalId)) return res.status(404).json({ message: 'Asset transaction not found.' });
+    const journal = await JournalEntry.findOne({ _id: req.params.journalId, createdBy: userId,
+      originModule: { $in: ['travel_business_asset_purchase', 'travel_business_asset_sale'] },
+      isDeleted: { $ne: true }, isReversed: { $ne: true }, isReversal: { $ne: true }, sourceType: { $ne: 'reversal' } }).lean();
+    if (!journal) return res.status(404).json({ message: 'Asset transaction is missing or already reversed.' });
+    const transactionType = journal.originModule.endsWith('_sale') ? 'sale' : 'purchase';
+    const query = { userId, moduleScope, transactionType, status: 'active' };
+    const candidates = await BusinessAssetTransaction.find({ ...query, journalEntryId: journal._id }).limit(2).populate('paymentAccountId counterpartyAccountId', 'name code').lean();
+    let transaction = candidates.length === 1 ? candidates[0] : null;
+    if (!candidates.length && journal.referenceId) transaction = await BusinessAssetTransaction.findOne({ ...query, _id: journal.referenceId, journalEntryId: null }).populate('paymentAccountId counterpartyAccountId', 'name code').lean();
+    if (!transaction) return res.status(404).json({ message: 'The original asset purchase or sale could not be identified.' });
+    const asset = await BusinessAsset.findOne(scopedQuery(transaction.assetId, userId, moduleScope, { isDeleted: false })).lean();
+    if (!asset) return res.status(404).json({ message: 'Original asset not found.' });
+    return res.json({ asset, transaction, restriction: transactionType === 'purchase' ? 'Financial purchase fields cannot be edited directly. Use the existing asset removal and re-entry workflow if a correction is required. Active sales must be reversed first.' : 'Use the existing asset history to reverse this exact sale before recording a corrected sale.' });
+  } catch (error) { respondError(res, 'Get Travel Asset Transaction Source Error:', error); }
+};
+
 exports.getAssetHistory = async (req, res) => { try { const { userId } = ids(req); const moduleScope = requireBusinessValueModuleScope(req); const asset = await BusinessAsset.findOne(scopedQuery(req.params.id, userId, moduleScope, { isDeleted: false })).lean(); if (!asset) return res.status(404).json({ success: false, message: "Asset not found." }); const transactions = await BusinessAssetTransaction.find({ userId, moduleScope, assetId: asset._id }).populate("paymentAccountId counterpartyAccountId", "name code").sort({ transactionDate: 1, createdAt: 1 }).lean(); res.json({ success: true, asset, transactions }); } catch (error) { respondError(res, "Get Asset History Error:", error); } };
 
 exports.reverseSale = async (req, res) => {

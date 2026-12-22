@@ -1,3 +1,4 @@
+import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
 useNavigate, useParams } from 'react-router-dom';
@@ -79,6 +80,8 @@ const TravelRefundDetailPage = () => {
   const { confirm: confirmTravel } = useTravelModal();
   const { id } = useParams();
   const navigate = useNavigate();
+  const accountReturnLocation = useLocation();
+  const returnPath = getTravelAccountReturnTo(accountReturnLocation, '/travel/refunds');
   const [refund, setRefund] = useState(null);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
@@ -130,7 +133,7 @@ const TravelRefundDetailPage = () => {
       await deleteTravelRefund(id, {
         reason: 'Travel refund reversed and archived by user',
       });
-      navigate('/travel/refunds');
+      navigate(returnPath);
     } catch (error) {
       console.error('Travel refund delete failed:', error);
       setPageError(error?.response?.data?.message || t('travel.refund.alerts.deleteFailed'));
@@ -206,7 +209,7 @@ const TravelRefundDetailPage = () => {
           <TravelActionButton
             icon={FaArrowLeft}
             variant="secondary"
-            onClick={() => navigate('/travel/refunds')}
+            onClick={() => navigate(returnPath)}
           >
             {t('travel.refund.actions.backToList')}
           </TravelActionButton>

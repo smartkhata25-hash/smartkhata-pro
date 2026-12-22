@@ -21,6 +21,9 @@ const BusinessAssetList = ({
   onChanged,
   onAdd,
   moduleScope,
+  sourceHistoryAsset = null,
+  sourceHistoryTransactionId = null,
+  onCloseSourceHistory,
 }) => {
   const [deletingId, setDeletingId] = useState('');
   const [search, setSearch] = useState('');
@@ -371,8 +374,8 @@ const BusinessAssetList = ({
       {saleAsset && (
         <AssetSaleModal asset={saleAsset} moduleScope={moduleScope} onClose={() => setSaleAsset(null)} onSaved={async () => { setSaleAsset(null); setFeedback({ type: 'success', message: 'Asset sale recorded successfully.' }); if (onChanged) await onChanged(); }} />
       )}
-      {historyAsset && (
-        <AssetHistoryModal asset={historyAsset} moduleScope={moduleScope} canReverse={canDelete} onClose={() => setHistoryAsset(null)} onChanged={onChanged} />
+      {(historyAsset || sourceHistoryAsset) && (
+        <AssetHistoryModal asset={historyAsset || sourceHistoryAsset} sourceTransactionId={historyAsset ? null : sourceHistoryTransactionId} moduleScope={moduleScope} canReverse={canDelete} onClose={() => { setHistoryAsset(null); if (sourceHistoryAsset) onCloseSourceHistory?.(); }} onChanged={onChanged} />
       )}
       {feedback && <FeedbackDialog {...feedback} onClose={() => setFeedback(null)} />}
     </section>
@@ -497,9 +500,9 @@ const AssetSaleModal = ({ asset, moduleScope, onClose, onSaved }) => {
   );
 };
 
-const AssetHistoryModal = ({ asset, moduleScope, canReverse, onClose, onChanged }) => {
+const AssetHistoryModal = ({ asset, sourceTransactionId, moduleScope, canReverse, onClose, onChanged }) => {
   const [rows, setRows] = useState([]); const [loading, setLoading] = useState(true); const [pending, setPending] = useState(null); const [error, setError] = useState(''); const [success, setSuccess] = useState('');
-  const load = React.useCallback(() => { setLoading(true); fetchBusinessAssetHistory(asset._id, { moduleScope }).then((result) => setRows(result.transactions || [])).catch((err) => setError(err.message)).finally(() => setLoading(false)); }, [asset._id, moduleScope]);
+  const load = React.useCallback(() => { setLoading(true); fetchBusinessAssetHistory(asset._id, { moduleScope }).then((result) => setRows((result.transactions || []).filter(row => !sourceTransactionId || String(row._id) === String(sourceTransactionId)))).catch((err) => setError(err.message)).finally(() => setLoading(false)); }, [asset._id, moduleScope, sourceTransactionId]);
   React.useEffect(load, [load]);
   const reverse = async () => { try { await reverseBusinessAssetSale(asset._id, pending._id, { moduleScope }); setPending(null); load(); setSuccess('Asset sale reversed successfully.'); if (onChanged) await onChanged(); } catch (err) { setPending(null); setError(err.message); } };
   return <div className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"><div className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"><div className="flex items-center justify-between bg-blue-700 px-5 py-4 text-white"><div><h2 className="font-black">{t('businessValue.assetHistory')}</h2><p className="text-xs text-white/75">{asset.name}</p></div><button type="button" onClick={onClose}>✕</button></div><div className="max-h-[65vh] overflow-auto p-3">{loading ? <p className="p-6 text-center">Loading…</p> : rows.length === 0 ? <p className="p-6 text-center text-gray-500">No transaction history.</p> : rows.map((row) => <div key={row._id} className="mb-2 grid grid-cols-[1fr_auto] gap-3 rounded-xl border p-3"><div><div className="font-bold capitalize">{row.transactionType} · {row.status}</div><div className="text-xs text-gray-500">{new Date(row.transactionDate).toLocaleDateString()} · Qty {row.quantity} · Remaining {row.remainingQuantity}</div><div className="mt-1 text-sm">Amount {formatAssetAmount(row.totalAmount)} · Carrying {formatAssetAmount(row.carryingValue)} {row.transactionType === 'sale' && `· ${row.gainLoss >= 0 ? 'Profit' : 'Loss'} ${formatAssetAmount(Math.abs(row.gainLoss))}`}</div></div>{canReverse && row.transactionType === 'sale' && row.status === 'active' && <button type="button" onClick={() => setPending(row)} className="h-8 rounded-lg bg-red-50 px-3 text-xs font-bold text-red-600">{t('businessValue.reverse')}</button>}</div>)}</div></div>{pending && <ConfirmDialog title="Reverse Sale" message="Reverse this exact asset sale and its accounting entry?" onCancel={() => setPending(null)} onConfirm={reverse} />}{error && <FeedbackDialog type="error" message={error} onClose={() => setError('')} />}{success && <FeedbackDialog type="success" message={success} onClose={() => setSuccess('')} />}</div>;

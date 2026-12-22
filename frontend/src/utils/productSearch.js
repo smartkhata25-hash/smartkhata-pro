@@ -1,4 +1,4 @@
-﻿export const matchesProduct = (product, query) =>
+export const matchesProduct = (product, query) =>
   (product.name || '').toLowerCase().includes(query.toLowerCase()) ||
   Boolean(product.itemCode && String(product.itemCode).includes(query.trim()));
 

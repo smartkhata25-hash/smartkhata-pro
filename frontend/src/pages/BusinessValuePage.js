@@ -35,7 +35,6 @@ import {
 
 import {
   fetchBusinessLiabilities,
-  fetchBusinessLiabilityById,
   fetchLiabilityPaymentHistory,
   fetchLiabilityTitles,
 } from '../services/businessLiabilityService';

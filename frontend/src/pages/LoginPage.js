@@ -5,7 +5,7 @@ import { t } from '../i18n/i18n';
 import { useEffect } from 'react';
 import { getDefaultWorkspacePath } from '../utils/moduleNavigation';
 import AuthSubmitButton from '../components/AuthSubmitButton';
-import { offlineRead } from '../offline/client';
+import { offlineRead, authorizeOfflineAccess } from '../offline/client';
 import { describeRequestError } from '../utils/requestErrors';
 
 const readStoredUser = () => {
@@ -49,7 +49,7 @@ export default function LoginPage() {
         localStorage.setItem('userId', res.user._id);
         localStorage.setItem('user', JSON.stringify(res.user));
         localStorage.setItem('mode', res.mode);
-        if (offlineRead && res.mode === 'online') void offlineRead.authorize(res.token).catch(() => {});
+        if (offlineRead && res.mode === 'online') void authorizeOfflineAccess(res.token).catch(() => {});
 
         window.dispatchEvent(new CustomEvent('smartkhata-login-success', { detail: t('alerts.loginSuccess') }));
 

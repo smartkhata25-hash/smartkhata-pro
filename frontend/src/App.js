@@ -12,8 +12,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import PermissionRoute from './components/PermissionRoute';
 import MainLayout from './layout/MainLayout';
 import { TravelModalProvider } from './components/travel/master/TravelMasterUI';
-import { LegacyOfflineRedirect, OfflineReadBoundary } from './offline/OfflineReadPage';
-import OfflineManagementPage from './offline/OfflineManagementPage';
+import { LegacyOfflineRedirect, OfflineReadBoundary, OfflineManagementRoute } from './offline/OfflineReadPage';
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const PersonalInfoForm = lazy(() => import('./pages/PersonalInfoForm'));
@@ -394,7 +393,7 @@ function App() {
             }
           >
             <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/offline" element={<OfflineManagementPage />} />
+            <Route path="/offline" element={<OfflineManagementRoute />} />
 
             <Route
               path="/installments/dashboard"

@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { FaShieldAlt, FaWifi } from 'react-icons/fa';
 import { getCurrentLanguage } from '../i18n/i18n';
-import { offlineRead, offlineStatus } from './client';
-import { offlineApi } from './replica.mjs';
+import { offlineRead, authorizeOfflineAccess, getOfflineSessionKey, getVerifiedOfflineEntitlement, subscribeOfflineEntitlement, noteOfflineAuthorizationFailure } from './client';
 import TradingDevelopmentPanel from './TradingDevelopmentPanel';
 import OfflineManagementPage from './OfflineManagementPage';
 import { OfflineFallback, TradingMode } from './tradingData';
@@ -41,17 +40,30 @@ function OfflineRouteNotice() {
   </div>;
 }
 
+const OfflineVisibility = createContext({ enabled: false, menu: false, recovery: false, checking: false });
+const isEnabled = entitlement => entitlement?.enabled === true &&
+  (!entitlement.package.expiresAt || new Date(entitlement.package.expiresAt).getTime() > Date.now());
+const pendingModes = ['active', 'frozen', 'verified', 'awaiting-sync', 'review-required', 'recovery-required'];
+
 export function OfflineReadBoundary({ children }) {
   const [online, setOnline] = useState(navigator.onLine);
-  const [writerRestored, setWriterRestored] = useState(false);
-  const [provisionalMode, setProvisionalMode] = useState(null);
+  const sessionKey = useSyncExternalStore(subscribeOfflineEntitlement, getOfflineSessionKey);
+  const entitlement = useSyncExternalStore(subscribeOfflineEntitlement, getVerifiedOfflineEntitlement);
+  const [checkedKey, setCheckedKey] = useState('');
+  const [writerState, setWriterState] = useState(null);
+  const [provisionalState, setProvisionalState] = useState(null);
   const { pathname, search } = useLocation();
   const development = window.smartKhataTradingDevelopment;
   const provisional = window.smartKhataTradingProvisional;
   const writer = development || provisional;
-  const signedIn = Boolean(token());
+  const session = token();
+  const enabled = Boolean(sessionKey && isEnabled(entitlement));
+  // An owner with a verified registration may still need to reconcile an already-open batch after
+  // the administrator turns Offline off. This permits explicit recovery only, never automatic mode.
+  const registeredOwner = Boolean(entitlement?.owner && entitlement.enrolled);
+  const inspectWriter = Boolean(sessionKey && (enabled || registeredOwner));
   useEffect(() => onlineChanged(() => setOnline(navigator.onLine)), []);
-  // Reconnection always resumes synchronization at once, whichever page is open.
+  // Keep the existing synchronization and reconnection mechanism, including pending batch recovery.
   useEffect(() => {
     if (!writer?.reconnect) return undefined;
     const reconnect = () => { void Promise.resolve(writer.reconnect()).catch(() => {}); };
@@ -59,53 +71,76 @@ export function OfflineReadBoundary({ children }) {
     return () => window.removeEventListener('online', reconnect);
   }, [writer]);
   useEffect(() => {
-    if (!online || !offlineRead?.heartbeat || !signedIn) return undefined;
-    const beat = () => { if (document.visibilityState === 'visible' && token()) void offlineRead.heartbeat(token()).catch(() => {}); };
+    if (!online || !offlineRead?.heartbeat || !sessionKey || !enabled) return undefined;
+    const beat = () => {
+      if (document.visibilityState === 'visible' && token() === session && getOfflineSessionKey() === sessionKey) {
+        void offlineRead.heartbeat(session).catch(cause => noteOfflineAuthorizationFailure(cause, session));
+      }
+    };
     beat();
     document.addEventListener('visibilitychange', beat);
     const timer = setInterval(beat, 180000);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', beat); };
-  }, [online, signedIn]);
+  }, [online, session, sessionKey, enabled]);
   useEffect(() => {
-    if (!writer) return undefined;
+    if (!writer || !inspectWriter) return undefined;
     let active = true;
     const verify = () => { void writer.status(getCurrentLanguage()).then(({ value }) => {
-      if (active && value?.operationalState === 'online-restored') setWriterRestored(true);
-    }).catch(() => {}); };
+      if (active && getOfflineSessionKey() === sessionKey) setWriterState({ key: sessionKey, value });
+    }).catch(() => { if (active) setWriterState({ key: sessionKey, value: null }); }); };
     verify();
     window.addEventListener('smartkhata-online-restored', verify);
     return () => { active = false; window.removeEventListener('smartkhata-online-restored', verify); };
-  }, [writer]);
+  }, [writer, inspectWriter, sessionKey]);
   useEffect(() => {
-    if (!provisional) return undefined;
+    if (!provisional || !inspectWriter) return undefined;
     let active = true;
     const refresh = () => { void provisional.status(getCurrentLanguage()).then(({ value }) => {
-      if (active) setProvisionalMode(value?.operationalState ?? null);
-    }).catch(() => {}); };
+      if (active && getOfflineSessionKey() === sessionKey) setProvisionalState({ key: sessionKey, value });
+    }).catch(() => { if (active) setProvisionalState({ key: sessionKey, value: null }); }); };
     refresh();
     const timer = setInterval(refresh, 3000);
     window.addEventListener('smartkhata-financial-mode', refresh);
     return () => { active = false; clearInterval(timer); window.removeEventListener('smartkhata-financial-mode', refresh); };
-  }, [provisional]);
-  // Authorization, the encrypted accounting watch and the read-copy refresh run after every sign-in and reconnection.
+  }, [provisional, inspectWriter, sessionKey]);
+  // Reuse the existing authorization request on sign-in and reconnect. Browser-only installations
+  // also need the existing server status before an Offline screen or menu can be displayed.
   useEffect(() => {
-    if (!online || !offlineRead || !signedIn) return;
+    if (!online || !sessionKey) return undefined;
     let cancelled = false;
-    offlineRead.authorize(token()).then((status) => {
-      if (!cancelled && status.tradingReplica) void window.smartKhataTradingReplica?.watch(token()).catch(() => {});
-      if (!cancelled && status.enrolled && status.unlocked) return offlineRead.refresh(token());
+    const current = () => !cancelled && getOfflineSessionKey() === sessionKey;
+    authorizeOfflineAccess(session).then(status => {
+      if (!current() || !status || !offlineRead) return null;
+      if (status.tradingReplica) void window.smartKhataTradingReplica?.watch(session).catch(() => {});
+      if (status.enrolled && status.unlocked) return offlineRead.refresh(session);
       return null;
-    }).catch((cause) => {
-      if (!cancelled && !['OFFLINE_READ_DISABLED', 'OFFLINE_SERVICE_UNAVAILABLE'].includes(cause.code) &&
-          !['OFFLINE_READ_DISABLED', 'OFFLINE_SERVICE_UNAVAILABLE'].includes(cause.reason)) window.dispatchEvent(new CustomEvent('smartkhata-offline-read-status', { detail: cause.code }));
+    }).catch(cause => {
+      if (current()) {
+        noteOfflineAuthorizationFailure(cause, session);
+        if (isEnabled(getVerifiedOfflineEntitlement()) && !['OFFLINE_READ_DISABLED', 'OFFLINE_SERVICE_UNAVAILABLE'].includes(cause.code) &&
+            !['OFFLINE_READ_DISABLED', 'OFFLINE_SERVICE_UNAVAILABLE'].includes(cause.reason)) {
+          window.dispatchEvent(new CustomEvent('smartkhata-offline-read-status', { detail: cause.code }));
+        }
+      }
     }).finally(() => {
-      if (!cancelled) window.dispatchEvent(new Event('smartkhata-offline-read-changed'));
+      if (current()) {
+        setCheckedKey(sessionKey);
+        window.dispatchEvent(new Event('smartkhata-offline-read-changed'));
+      }
     });
     return () => { cancelled = true; };
-  }, [online, signedIn]);
+  }, [online, session, sessionKey]);
+  const currentWriter = writerState?.key === sessionKey ? writerState.value : null;
+  const currentProvisional = provisionalState?.key === sessionKey ? provisionalState.value : null;
+  const provisionalMode = currentProvisional?.operationalState;
   const provisionalActive = ['active', 'frozen', 'verified', 'awaiting-sync'].includes(provisionalMode);
-  const execution = resolveTradingExecution(pathname, { online: online && !provisionalActive,
-    writer: development ? !writerRestored : provisionalActive });
+  const recoveryWriter = development ? currentWriter : currentProvisional;
+  const recovery = !enabled && registeredOwner && pendingModes.includes(recoveryWriter?.operationalState);
+  const visibility = { enabled, recovery, menu: Boolean((enabled && (offlineRead || entitlement?.owner)) || recovery),
+    checking: Boolean((online && sessionKey && checkedKey !== sessionKey && !entitlement) ||
+      (!enabled && registeredOwner && writer && (development ? writerState : provisionalState)?.key !== sessionKey)) };
+  const execution = resolveTradingExecution(pathname, { online: !enabled || (online && !provisionalActive),
+    writer: enabled && (development ? currentWriter?.available === true && currentWriter.operationalState !== 'online-restored' : provisionalActive) });
   const shared = provisional && (
     ['/dashboard', '/offline', '/offline-read', '/create-sale', '/sales', '/purchase-invoice'].includes(pathname) ||
     (pathname === '/accounts' && /^(\?correct=[a-f0-9-]{36})?$/.test(search)) || (['/customers', '/suppliers', '/parties', '/add-product'].includes(pathname) && !search.includes('correct=')) ||
@@ -116,18 +151,29 @@ export function OfflineReadBoundary({ children }) {
     /^\/product-ledger(?:\/[a-f0-9]{24})?$/.test(pathname) ||
     /^\/(customer|supplier)-ledger(?:\/[a-f0-9]{24})?$/.test(pathname)
   );
-  const local = Boolean(provisional && (provisionalActive || (!online && provisionalMode === 'ready')));
-  if (shared && (online || local)) {
-    return <TradingMode.Provider value={local}>{children}</TradingMode.Provider>;
-  }
-  // One frontend: the original layout stays visible; only the page area changes for screens without local support.
-  if ((local || execution.mode === 'windows-writer') && execution.mode !== 'cloud' && pathname !== '/offline-read') {
+  const local = Boolean(enabled && provisional && (provisionalActive || (!online && provisionalMode === 'ready')));
+  let content;
+  if (execution.mode === 'cloud') {
+    content = <TradingMode.Provider value={false}>{children}</TradingMode.Provider>;
+  } else if (shared && (online || local)) {
+    content = <TradingMode.Provider value={local}>{children}</TradingMode.Provider>;
+  } else if ((local || execution.mode === 'windows-writer') && pathname !== '/offline-read') {
     const page = execution.mode === 'windows-writer'
       ? <main className="max-w-6xl mx-auto p-4 space-y-4"><TradingDevelopmentPanel key={pathname} api={writer} routeOperations={execution.operations} /></main>
       : <OfflineRouteNotice />;
-    return <TradingMode.Provider value><OfflineFallback.Provider value={page}>{children}</OfflineFallback.Provider></TradingMode.Provider>;
+    content = <TradingMode.Provider value><OfflineFallback.Provider value={page}>{children}</OfflineFallback.Provider></TradingMode.Provider>;
+  } else {
+    content = <OfflineReadPage online={false} />;
   }
-  return execution.mode === 'cloud' ? <TradingMode.Provider value={false}>{children}</TradingMode.Provider> : <OfflineReadPage online={false} />;
+  return <OfflineVisibility.Provider value={visibility}>{content}</OfflineVisibility.Provider>;
+}
+
+// Direct links may open Offline only for a verified account or an existing batch eligible for recovery.
+export function OfflineManagementRoute() {
+  const { enabled, recovery, checking } = useContext(OfflineVisibility);
+  if (enabled || recovery) return <OfflineManagementPage />;
+  if (checking) return null;
+  return <Navigate to="/dashboard" replace />;
 }
 
 // Without the internet and without a local financial writer, the saved read-only copy opens on its own.
@@ -141,26 +187,10 @@ export function LegacyOfflineRedirect() {
   return <Navigate to={new URLSearchParams(search).get('setup') === '1' ? '/offline?devices=1' : '/offline'} replace />;
 }
 
-// "Offline" in the profile menu: shown when offline is enabled for this account or this computer holds offline data.
+// "Offline" in the profile menu: verified entitlement or an existing batch eligible for recovery.
 export function OfflineMenuLink({ onOpen }) {
-  const [enabled, setEnabled] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const show = (value) => { if (active && value) setEnabled(true); };
-    const writer = window.smartKhataTradingDevelopment || window.smartKhataTradingProvisional;
-    void writer?.status(getCurrentLanguage()).then((result) => show(result?.value?.available)).catch(() => {});
-    void offlineStatus().then((value) => show(value.enrolled)).catch(() => {});
-    if (navigator.onLine && token()) {
-      if (offlineRead) void offlineRead.authorize(token()).then((value) => show(value.enabled)).catch(() => {});
-      else if (!window.smartKhataRuntime) {
-        try {
-          void offlineApi(process.env.REACT_APP_API_BASE_URL)('/status', token()).then((value) => show(value.owner && value.enabled)).catch(() => {});
-        } catch { /* An invalid API address leaves the entry hidden. */ }
-      }
-    }
-    return () => { active = false; };
-  }, []);
-  if (!enabled) return null;
+  const { menu } = useContext(OfflineVisibility);
+  if (!menu) return null;
   return <div role="menuitem" tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }}
     className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer flex items-center gap-2">
     <FaShieldAlt aria-hidden="true" className="text-indigo-600" />{text('Offline', 'آف لائن')}

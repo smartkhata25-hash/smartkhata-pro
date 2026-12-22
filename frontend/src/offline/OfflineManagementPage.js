@@ -5,7 +5,7 @@ import {
   FaHistory, FaHourglassHalf, FaLock, FaLockOpen, FaPlay, FaShieldAlt, FaSync, FaTrashAlt, FaUsersCog,
 } from 'react-icons/fa';
 import { getCurrentLanguage } from '../i18n/i18n';
-import { clearOfflineRead, isBrowserReadPilot, offlineRead, offlineStatus } from './client';
+import { clearOfflineRead, isBrowserReadPilot, offlineRead, offlineStatus, authorizeOfflineAccess } from './client';
 import { offlineApi } from './replica.mjs';
 import { browserStorageStatus } from './browserStore.mjs';
 import { correctionPath } from './tradingExecution';
@@ -134,9 +134,10 @@ export default function OfflineManagementPage({ standalone = false, online: onli
     const authorize = () => {
       const session = token();
       if (!session || !navigator.onLine) return;
-      const request = offlineRead ? offlineRead.authorize(session) : (!runtime && api ? api('/status', session) : null);
+      const request = offlineRead || (!runtime && api) ? authorizeOfflineAccess(session) : null;
       void request?.then((value) => {
         if (!active) return;
+        if (!value || token() !== session) return;
         setAccess(value);
         if (value.tradingReplica && value.enrolled) void accounting?.watch(session).catch(() => {});
       }).catch((cause) => { if (active && cause.code !== 'OFFLINE_READ_DISABLED') setProblem(reasonOf(cause)); });

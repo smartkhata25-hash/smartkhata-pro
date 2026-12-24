@@ -33,6 +33,7 @@ const CustomerLedgerHeader = ({
   setShowSuggestions,
   printSize,
   showAgingLedger = true,
+  showDays = false,
   moduleScope = '',
 }) => {
   const showLedgerError = useTravelScopedFeedback(moduleScope);
@@ -40,6 +41,15 @@ const CustomerLedgerHeader = ({
   const totalMoneyOut = moduleScope === 'travel' ? totalDebit : totalCredit;
   const [showShareModal, setShowShareModal] = React.useState(false);
   const [pdfLoading, setPdfLoading] = React.useState(false);
+
+  const buildQuery = () => new URLSearchParams({
+    startDate: start || '',
+    endDate: end || '',
+    size: printSize || 'A5',
+    lang: getCurrentLanguage(),
+    ...(showDays && (!moduleScope || moduleScope === 'trading') ? { days: 1 } : {}),
+  }).toString();
+
   return (
     <>
       <div
@@ -140,12 +150,7 @@ const CustomerLedgerHeader = ({
 
                 const token = localStorage.getItem('token');
 
-                const query = new URLSearchParams({
-                  startDate: start || '',
-                  endDate: end || '',
-                  size: printSize || 'A5',
-                  lang: getCurrentLanguage(),
-                }).toString();
+                const query = buildQuery();
 
                 try {
                   const response = await fetch(
@@ -185,12 +190,7 @@ const CustomerLedgerHeader = ({
 
                 const token = localStorage.getItem('token');
 
-                const query = new URLSearchParams({
-                  startDate: start || '',
-                  endDate: end || '',
-                  size: printSize || 'A5',
-                  lang: getCurrentLanguage(),
-                }).toString();
+                const query = buildQuery();
 
                 try {
                   setPdfLoading(true);
@@ -382,12 +382,7 @@ const CustomerLedgerHeader = ({
 
                 const token = localStorage.getItem('token');
 
-                const query = new URLSearchParams({
-                  startDate: start || '',
-                  endDate: end || '',
-                  size: printSize || 'A5',
-                  lang: getCurrentLanguage(),
-                }).toString();
+                const query = buildQuery();
 
                 try {
                   const response = await fetch(
@@ -426,12 +421,7 @@ const CustomerLedgerHeader = ({
 
                 const token = localStorage.getItem('token');
 
-                const query = new URLSearchParams({
-                  startDate: start || '',
-                  endDate: end || '',
-                  size: printSize || 'A5',
-                  lang: getCurrentLanguage(),
-                }).toString();
+                const query = buildQuery();
 
                 try {
                   setPdfLoading(true);
@@ -681,12 +671,7 @@ const CustomerLedgerHeader = ({
 
           const selectedCustomer = customers.find((c) => c._id === cid);
 
-          const query = new URLSearchParams({
-            startDate: start || '',
-            endDate: end || '',
-            size: printSize || 'A5',
-            lang: getCurrentLanguage(),
-          }).toString();
+          const query = buildQuery();
 
           const pdfUrl = `${API}/api/print/customer-ledger/${cid}/pdf?${query}`;
 

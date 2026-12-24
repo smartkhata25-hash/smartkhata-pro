@@ -13,7 +13,7 @@ import {
 } from '../services/customerService';
 import CustomerForm from '../components/CustomerForm';
 import PageLayout from '../components/PageLayout';
-import { getLedgerByCustomerId } from '../services/customerLedgerService';
+import useTradingLedger from '../hooks/useTradingLedger';
 import LedgerTable from '../components/LedgerTable';
 import { confirmMergeCustomers } from '../services/customerService';
 
@@ -55,8 +55,8 @@ const CustomersPage = () => {
   const [deleteId, setDeleteId] = useState(null);
   const [filterType] = useState('all');
 
-  const [ledgerLoading, setLedgerLoading] = useState(false);
-  const [ledgerData, setLedgerData] = useState(null);
+  const [offlineLoading, setLedgerLoading] = useState(false);
+  const [offlineData, setLedgerData] = useState(null);
 
   const [selectedIndex, setSelectedIndex] = useState(-1);
 
@@ -232,6 +232,17 @@ const CustomersPage = () => {
     }
   }, [location.search, navigate, canCreateCustomers]);
 
+  const online = !local && canViewCustomerLedger && canViewCustomers;
+  const ledgerEntity = selectedCustomerId && isPageMemoryReady
+    ? customers.find(item => String(item._id) === String(selectedCustomerId))
+    : null;
+  const trading = useTradingLedger('customer', ledgerEntity?._id, ledgerStartDate, ledgerEndDate, online);
+  const { reload } = trading;
+  const ledgerLoading = local ? offlineLoading : trading.loading;
+  const verifiedLedger = online && ledgerEntity && !trading.status && !trading.loading;
+  const ledgerData = local ? offlineData : verifiedLedger ? trading : null;
+  const opening = local ? offlineData?.openingBalance || 0 : trading.opening;
+
   const loadCustomerLedger = useCallback(
     async (customerId, startDate = ledgerStartDate, endDate = ledgerEndDate) => {
       if (!customerId) {
@@ -241,6 +252,14 @@ const CustomersPage = () => {
 
       if (!canViewCustomerLedger) {
         alert('You do not have permission to view customer ledger');
+        return;
+      }
+
+      // Online selection and date changes are driven by the shared hook.
+      if (!local) {
+        if (customerId === selectedCustomerId && startDate === ledgerStartDate && endDate === ledgerEndDate) {
+          reload();
+        }
         return;
       }
 
@@ -254,29 +273,33 @@ const CustomersPage = () => {
           return;
         }
 
-        const data = local ? await tradingLocal('partyLedger', 'customer', customer._id, { from: startDate || '', through: endDate || '' }) :
-          await getLedgerByCustomerId(customer._id, startDate || '', endDate || '');
+        const data = await tradingLocal('partyLedger', 'customer', customer._id, {
+          from: startDate || '',
+          through: endDate || '',
+        });
 
         setLedgerData(data || null);
       } catch (error) {
         console.error(t('alerts.ledgerLoadFailed'), error);
         // An offline ledger that cannot be verified is explained, never left blank.
-        if (local) alert(error?.message || t('alerts.ledgerLoadFailed'));
+        alert(error?.message || t('alerts.ledgerLoadFailed'));
 
         setLedgerData(null);
       } finally {
         setLedgerLoading(false);
       }
     },
-    [local, customers, ledgerStartDate, ledgerEndDate, canViewCustomerLedger]
+    [local, customers, ledgerStartDate, ledgerEndDate, canViewCustomerLedger, selectedCustomerId, reload]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
     await Promise.all([
-      loadCustomerLedger(selectedCustomerId, ledgerStartDate, ledgerEndDate),
+      local ? loadCustomerLedger(selectedCustomerId, ledgerStartDate, ledgerEndDate) : reload(),
       loadCustomers(),
     ]);
   }, [
+    local,
+    reload,
     selectedCustomerId,
     ledgerStartDate,
     ledgerEndDate,
@@ -291,9 +314,7 @@ const CustomersPage = () => {
     if (!selectedCustomerId) return;
     if (customers.length === 0) return;
 
-    const selectedCustomer = customers.find(
-      (customer) => String(customer._id) === String(selectedCustomerId)
-    );
+    const selectedCustomer = ledgerEntity;
 
     if (!selectedCustomer) {
       setSelectedCustomerId('');
@@ -305,20 +326,17 @@ const CustomersPage = () => {
       return;
     }
 
-    const restoreLedger = async () => {
-      await loadCustomerLedger(selectedCustomerId, ledgerStartDate, ledgerEndDate);
-
-      ledgerRestoreRef.current = true;
-    };
-
-    restoreLedger();
+    ledgerRestoreRef.current = true;
+    if (local) loadCustomerLedger(selectedCustomerId, ledgerStartDate, ledgerEndDate);
   }, [
     isPageMemoryReady,
     customers,
+    ledgerEntity,
     selectedCustomerId,
     ledgerStartDate,
     ledgerEndDate,
     loadCustomerLedger,
+    local,
     setSelectedCustomerId,
     setCustomerName,
   ]);
@@ -511,6 +529,7 @@ const CustomersPage = () => {
         setShowForm(false);
         setEditingCustomer(null);
         await loadCustomers();
+        if (selectedCustomerId === editingCustomer._id) reload();
         return;
       }
 
@@ -631,6 +650,9 @@ const CustomersPage = () => {
       if (e.key === 'Enter') {
         if (selectedIndex >= 0) {
           const customer = list[selectedIndex];
+          if (!customer) return;
+          setSelectedCustomerId(customer._id);
+          setCustomerName(customer.name);
           loadCustomerLedger(customer._id);
         }
       }
@@ -648,9 +670,12 @@ const CustomersPage = () => {
     setCustomerName,
   ]);
 
-  const closing = ledgerData?.ledger?.length
-    ? Number(ledgerData.ledger[ledgerData.ledger.length - 1].balance || 0)
-    : Number(ledgerData?.openingBalance || 0);
+  const offlineRows = offlineData?.ledger || [];
+  const closing = local
+    ? Number(offlineRows.length ? offlineRows[offlineRows.length - 1].balance || 0 : opening)
+    : trading.closing;
+  const totalDebit = local ? offlineRows.reduce((sum, row) => sum + Number(row.debit || 0), 0) : trading.debit;
+  const totalCredit = local ? offlineRows.reduce((sum, row) => sum + Number(row.credit || 0), 0) : trading.credit;
 
   const closingColor = closing > 0 ? '#16a34a' : closing < 0 ? '#2563eb' : '#6b7280';
 
@@ -1140,6 +1165,7 @@ const CustomersPage = () => {
             </div>
           )}
 
+          {trading.status && <p role="alert">{t(trading.status)}</p>}
           {ledgerLoading && (
             <div style={{ textAlign: 'center', marginTop: 40 }}>{t('ledger.loading')}</div>
           )}
@@ -1148,13 +1174,14 @@ const CustomersPage = () => {
             <>
               {/* 🔒 FIXED LEDGER HEADER */}
               <CustomerLedgerHeader
+                showDays={trading.days}
                 customers={customers}
                 cid={selectedCustomerId}
                 setCid={setSelectedCustomerId}
                 pageSize={10}
                 setPageSize={() => {}}
                 print={() => window.print()}
-                name={ledgerData?.customerName || ''}
+                name={local ? ledgerData.customerName || '' : ledgerEntity.name}
                 start={ledgerStartDate}
                 end={ledgerEndDate}
                 setStart={setLedgerStartDate}
@@ -1164,19 +1191,16 @@ const CustomersPage = () => {
                 showSuggestions={showSuggestions}
                 setShowSuggestions={setShowSuggestions}
                 printSize={printSize}
-                load={(id, s, e) => loadCustomerLedger(id, s, e)}
+                load={loadCustomerLedger}
                 setSearch={setLedgerSearch}
                 setPage={() => {}}
                 navigate={navigate}
-                opening={ledgerData?.openingBalance || 0}
+                opening={opening}
                 dateFilteredLedger={ledgerData?.ledger || []}
                 isMobile={isMobile}
                 onBack={() => setSelectedCustomerId('')}
-                totalDebit={(ledgerData?.ledger || []).reduce((sum, e) => sum + (e.debit || 0), 0)}
-                totalCredit={(ledgerData?.ledger || []).reduce(
-                  (sum, e) => sum + (e.credit || 0),
-                  0
-                )}
+                totalDebit={totalDebit}
+                totalCredit={totalCredit}
                 closingBalance={closing}
                 balanceStatus={
                   closing > 0
@@ -1202,9 +1226,10 @@ const CustomersPage = () => {
                   </div>
                 )}
                 <LedgerTable
+                  tradingColumns={trading.columns}
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}
-                  openingBalance={ledgerData.openingBalance || 0}
+                  openingBalance={opening}
                   onDeleteEntry={local ? undefined : ledgerDelete.deleteEntry}
                   canDeleteEntry={ledgerDelete.canDeleteEntry}
                   deletingEntryId={ledgerDelete.deletingEntryId}
@@ -1395,6 +1420,7 @@ const CustomersPage = () => {
                     setEditingCustomer(null);
 
                     await loadCustomers();
+                    if (selectedCustomerId === mergeData.targetCustomerId) reload();
                     alert(t('alerts.customersMerged'));
                   } catch (err) {
                     console.error(err);

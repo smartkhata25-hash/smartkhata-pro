@@ -13,7 +13,7 @@ import {
   restoreParty,
   confirmMergeParties,
 } from '../services/partyService';
-import { getPartyLedger } from '../services/partyLedgerService';
+import useTradingLedger from '../hooks/useTradingLedger';
 import { FaEdit, FaExchangeAlt, FaTrash, FaWhatsapp } from 'react-icons/fa';
 import { getCurrentLanguage, t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
@@ -59,8 +59,8 @@ const PartiesPage = () => {
   const [showForm, setShowForm] = useState(false);
   const [editingParty, setEditingParty] = useState(null);
 
-  const [ledgerData, setLedgerData] = useState(null);
-  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [offlineData, setLedgerData] = useState(null);
+  const [offlineLoading, setLedgerLoading] = useState(false);
 
   const [showLedgerSuggestions, setShowLedgerSuggestions] = useState(false);
 
@@ -78,6 +78,7 @@ const PartiesPage = () => {
     state: pageMemory,
     updateField: updatePageField,
     resetFields: resetPageFields,
+    isHydrated: isPageMemoryReady,
   } = usePageMemory('parties_page_state', PARTY_PAGE_DEFAULTS, {
     expiryHours: 24,
     delay: 350,
@@ -191,6 +192,17 @@ const PartiesPage = () => {
     return () => window.removeEventListener('resize', resize);
   }, []);
 
+  const online = !local && canViewPartyLedger && canViewParties;
+  const ledgerEntity = selectedPartyId && isPageMemoryReady
+    ? parties.find(item => String(item._id) === String(selectedPartyId))
+    : null;
+  const trading = useTradingLedger('party', ledgerEntity?._id, ledgerStartDate, ledgerEndDate, online);
+  const { reload } = trading;
+  const ledgerLoading = local ? offlineLoading : trading.loading;
+  const verifiedLedger = online && ledgerEntity && !trading.status && !trading.loading;
+  const ledgerData = local ? offlineData : verifiedLedger ? trading : null;
+  const opening = local ? offlineData?.openingBalance || 0 : trading.opening;
+
   const loadPartyLedger = useCallback(
     async (partyId, startDate = ledgerStartDate, endDate = ledgerEndDate) => {
       if (!partyId) {
@@ -203,13 +215,22 @@ const PartiesPage = () => {
         return;
       }
 
+      // Online selection and date changes are driven by the shared hook.
+      if (!local) {
+        if (partyId === selectedPartyId && startDate === ledgerStartDate && endDate === ledgerEndDate) {
+          reload();
+        }
+        return;
+      }
+
       setLedgerLoading(true);
 
       try {
         // Offline: verified balance when the copy was taken, then the entries saved on this computer.
-        const data = local
-          ? await tradingLocal('partyLedger', 'party', partyId, { from: startDate || '', through: endDate || '' })
-          : await getPartyLedger(partyId, startDate || '', endDate || '');
+        const data = await tradingLocal('partyLedger', 'party', partyId, {
+          from: startDate || '',
+          through: endDate || '',
+        });
 
         setLedgerData(data || null);
       } catch (err) {
@@ -217,28 +238,28 @@ const PartiesPage = () => {
 
         setLedgerData(null);
 
-        alert(local ? err?.message || t('alerts.partyLedgerLoadFailed') : t('alerts.partyLedgerLoadFailed'));
+        alert(err?.message || t('alerts.partyLedgerLoadFailed'));
       } finally {
         setLedgerLoading(false);
       }
     },
-    [local, ledgerStartDate, ledgerEndDate, canViewPartyLedger]
+    [local, ledgerStartDate, ledgerEndDate, canViewPartyLedger, selectedPartyId, reload]
   );
 
   const handleLedgerDeleted = useCallback(async () => {
     await Promise.all([
-      loadPartyLedger(selectedPartyId, ledgerStartDate, ledgerEndDate),
+      local ? loadPartyLedger(selectedPartyId, ledgerStartDate, ledgerEndDate) : reload(),
       loadParties(),
     ]);
-  }, [selectedPartyId, ledgerStartDate, ledgerEndDate, loadPartyLedger, loadParties]);
+  }, [local, reload, selectedPartyId, ledgerStartDate, ledgerEndDate, loadPartyLedger, loadParties]);
   const ledgerDelete = useTradingLedgerDelete({ onDeleted: handleLedgerDeleted });
 
   useEffect(() => {
-    if (ledgerRestoreRef.current) return;
+    if (!isPageMemoryReady || ledgerRestoreRef.current) return;
     if (!selectedPartyId) return;
     if (parties.length === 0) return;
 
-    const selectedParty = parties.find((party) => String(party._id) === String(selectedPartyId));
+    const selectedParty = ledgerEntity;
 
     if (!selectedParty) {
       setSelectedPartyId('');
@@ -254,13 +275,16 @@ const PartiesPage = () => {
 
     setSelectedPartyName(selectedParty.name || '');
 
-    loadPartyLedger(selectedPartyId, ledgerStartDate, ledgerEndDate);
+    if (local) loadPartyLedger(selectedPartyId, ledgerStartDate, ledgerEndDate);
   }, [
+    isPageMemoryReady,
     parties,
+    ledgerEntity,
     selectedPartyId,
     ledgerStartDate,
     ledgerEndDate,
     loadPartyLedger,
+    local,
     setSelectedPartyId,
     setSelectedPartyName,
   ]);
@@ -439,6 +463,7 @@ const PartiesPage = () => {
       setMergeTargetId('');
       setActiveTab('active');
       await loadParties();
+      if (selectedPartyId === mergeTargetId) reload();
       alert(t('alerts.partiesMerged'));
     } catch (err) {
       console.error('Party merge failed:', err);
@@ -486,9 +511,7 @@ const PartiesPage = () => {
 
       await loadParties();
 
-      if (selectedPartyId) {
-        await loadPartyLedger(selectedPartyId);
-      }
+      if (selectedPartyId) reload();
     } catch (err) {
       console.error('Party save failed:', err);
       alert(err?.response?.data?.message || t('alerts.partySaveFailed'));
@@ -518,13 +541,12 @@ const PartiesPage = () => {
       party?.isActive !== false && String(party?._id) !== String(mergeSource?._id || '')
   );
 
-  const closing = ledgerData?.ledger?.length
-    ? Number(ledgerData.ledger[ledgerData.ledger.length - 1].runningBalance || 0)
-    : Number(ledgerData?.openingBalance || 0);
-
-  const totalDebit = (ledgerData?.ledger || []).reduce((sum, e) => sum + Number(e.debit || 0), 0);
-
-  const totalCredit = (ledgerData?.ledger || []).reduce((sum, e) => sum + Number(e.credit || 0), 0);
+  const offlineRows = offlineData?.ledger || [];
+  const closing = local
+    ? Number(offlineRows.length ? offlineRows[offlineRows.length - 1].runningBalance || 0 : opening)
+    : trading.closing;
+  const totalDebit = local ? offlineRows.reduce((sum, row) => sum + Number(row.debit || 0), 0) : trading.debit;
+  const totalCredit = local ? offlineRows.reduce((sum, row) => sum + Number(row.credit || 0), 0) : trading.credit;
 
   const getRoleLabel = (role) => {
     if (role === 'customer') return t('customer');
@@ -910,6 +932,7 @@ const PartiesPage = () => {
             </div>
           )}
 
+          {trading.status && <p role="alert">{t(trading.status)}</p>}
           {ledgerLoading && (
             <div style={{ textAlign: 'center', marginTop: 40 }}>{t('ledger.loadingLedger')}</div>
           )}
@@ -917,6 +940,7 @@ const PartiesPage = () => {
           {canViewPartyLedger && !ledgerLoading && ledgerData && (
             <>
               <PartyLedgerHeader
+                showDays={trading.days}
                 parties={parties}
                 partyId={selectedPartyId}
                 setPartyId={setSelectedPartyId}
@@ -958,9 +982,10 @@ const PartiesPage = () => {
                   </div>
                 )}
                 <LedgerTable
+                  tradingColumns={trading.columns}
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}
-                  openingBalance={ledgerData.openingBalance || 0}
+                  openingBalance={opening}
                   onDeleteEntry={local ? undefined : ledgerDelete.deleteEntry}
                   canDeleteEntry={ledgerDelete.canDeleteEntry}
                   deletingEntryId={ledgerDelete.deletingEntryId}

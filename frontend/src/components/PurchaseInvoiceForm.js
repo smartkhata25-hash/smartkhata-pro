@@ -15,7 +15,9 @@ import { useNavigate } from 'react-router-dom';
 import { hasPermission } from '../utils/permissionHelper';
 import {
   formatMoneyDisplay,
-  getInvoiceItemMoney,
+  getPurchaseLineAmount,
+  serializePurchaseItems,
+  updatePurchaseItemMoney,
   moneyNumber,
   roundMoney,
   sanitizeMoneyInput,
@@ -253,7 +255,7 @@ const PurchaseInvoiceForm = () => {
             ),
             rate: Number(item.price || 0),
             quantity: Number(item.quantity || 1),
-            amount: Number(item.total || Number(item.quantity || 0) * Number(item.price || 0)),
+            amount: Number(item.total ?? getPurchaseLineAmount(item.quantity, item.price)),
           };
         });
 
@@ -419,23 +421,15 @@ const PurchaseInvoiceForm = () => {
   };
 
   const handleQtyRateChange = (index, field, value) => {
-    const updated = [...items];
-    const numericValue = Number(value);
-
-    updated[index][field] = Number.isFinite(numericValue) ? numericValue : 0;
-
-    if (field === 'quantity' || field === 'rate') {
-      updated[index].amount = roundMoney(
-        (updated[index].quantity || 0) * (updated[index].rate || 0)
-      );
-    }
-
-    setItems(updated);
+    setItems(current => current.map((item, row) =>
+      row === index ? updatePurchaseItemMoney(item, field, value) : item
+    ));
   };
 
+  const validItems = isOpeningPurchase ? [] : serializePurchaseItems(items);
   const totalAmount = isOpeningPurchase
     ? Number(openingPurchaseAmount || 0)
-    : items.reduce((sum, i) => sum + i.amount, 0);
+    : roundMoney(validItems.reduce((sum, item) => sum + item.total, 0));
 
   const finalDiscount = isOpeningPurchase
     ? 0
@@ -643,17 +637,6 @@ const PurchaseInvoiceForm = () => {
         : null;
 
     const supplierAccountId = selectedSupplier?.account || '';
-
-    const validItems = isOpeningPurchase
-      ? []
-      : items
-          .filter((i) => i.productId && i.quantity > 0 && (i.cost > 0 || i.rate > 0))
-          .map((i) => ({
-            productId: i.productId,
-            quantity: i.quantity,
-            ...getInvoiceItemMoney(i),
-            salePrice: i.cost,
-          }));
 
     const journalEntries = [];
 
@@ -888,18 +871,6 @@ const PurchaseInvoiceForm = () => {
         ? selectedSupplier?.account || ''
         : selectedParty?.account || '';
 
-    const validItems = isOpeningPurchase
-      ? []
-      : items
-          .filter((i) => i.productId && i.quantity > 0 && (i.cost > 0 || i.rate > 0))
-          .map((i) => ({
-            productId: i.productId,
-            quantity: i.quantity,
-            price: i.rate,
-            salePrice: i.cost,
-            total: i.amount || i.quantity * i.rate,
-          }));
-
     const journalEntries = [];
 
     if (paidAmount > 0 && selectedAccountId) {
@@ -1037,7 +1008,7 @@ const PurchaseInvoiceForm = () => {
           cost: Number(item.salePrice ?? product?.salePrice ?? product?.unitCost ?? 0),
           rate: Number(item.price || 0),
           quantity: Number(item.quantity || 1),
-          amount: Number(item.total || Number(item.quantity || 0) * Number(item.price || 0)),
+          amount: Number(item.total ?? getPurchaseLineAmount(item.quantity, item.price)),
         };
       });
 
@@ -1144,17 +1115,6 @@ const PurchaseInvoiceForm = () => {
     const selectedSupplier = suppliers.find((s) => s.name === supplierName);
     const supplierAccountId = selectedSupplier?.account || '';
 
-    const validItems = items
-      .filter((i) => i.productId && i.quantity > 0 && (i.cost > 0 || i.rate > 0))
-
-      .map((i) => ({
-        productId: i.productId,
-        quantity: i.quantity,
-        price: i.rate,
-        salePrice: i.cost,
-        total: i.amount,
-      }));
-
     if (validItems.length === 0) {
       alert(t('alerts.addProduct'));
       return;
@@ -1223,19 +1183,7 @@ const PurchaseInvoiceForm = () => {
   };
 
   const buildPurchasePrintPayload = () => {
-    const validItems = isOpeningPurchase
-      ? []
-      : items
-          .filter((item) => item.productId && Number(item.quantity || 0) > 0)
-          .map((item) => ({
-            productId: item.productId,
-            name: item.name || item.search || '',
-            description: item.description || '',
-            uom: item.uom || item.unit || '',
-            quantity: Number(item.quantity || 0),
-            price: Number(item.rate || 0),
-            total: Number(item.amount || 0),
-          }));
+    const itemsForPrint = isOpeningPurchase ? [] : serializePurchaseItems(items, { includeDetails: true });
 
     const status =
       Number(paidAmount || 0) >= Number(grandTotal || 0)
@@ -1251,7 +1199,7 @@ const PurchaseInvoiceForm = () => {
       billNo,
       supplierName: supplierName || '-',
       supplierPhone,
-      items: validItems,
+      items: itemsForPrint,
       totalAmount,
       discountPercent,
       discountAmount: finalDiscount,
@@ -1287,7 +1235,7 @@ const PurchaseInvoiceForm = () => {
     setItems(payload.items.map((line, index) => {
       const product = options.products.find(({ _id }) => _id === line.productId);
       return { ...line, itemNo: index + 1, name: product?.name || '', search: product?.name || '',
-        uom: product?.unit || '', rate: line.price, cost: line.salePrice ?? product?.salePrice ?? 0, amount: line.price * line.quantity };
+        uom: product?.unit || '', rate: line.price, cost: line.salePrice ?? product?.salePrice ?? 0, amount: line.total ?? getPurchaseLineAmount(line.quantity, line.price) };
     }));
   }, [correctionDraft]);
 
@@ -1345,7 +1293,7 @@ const PurchaseInvoiceForm = () => {
               {t('date')}: {formatBusinessDateForDisplay(record.invoiceDate)}
             </p>
             <p>
-              {t('rate')}: {record.price}
+              {t('rate')}: {formatMoneyDisplay(record.price)}
             </p>
             <p>
               {t('qty')}: {record.quantity}
@@ -1986,7 +1934,7 @@ const PurchaseInvoiceForm = () => {
                 cost: Number(item.salePrice ?? product?.salePrice ?? 0),
                 rate: Number(item.price ?? 0),
                 quantity: Number(item.quantity ?? 1),
-                amount: Number(item.total ?? 0),
+                amount: Number(item.total ?? getPurchaseLineAmount(item.quantity, item.price)),
               };
             });
 

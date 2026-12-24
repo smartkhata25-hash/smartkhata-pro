@@ -1,7 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import ProductDropdown from './ProductDropdown';
 import { t } from '../i18n/i18n';
-import { formatMoneyDisplay, roundMoney } from '../utils/money';
+import { formatMoneyDisplay, getPurchaseLineAmount, roundMoney } from '../utils/money';
 
 const blankRow = () => ({
   search: '',
@@ -87,7 +87,8 @@ const InvoiceTable = ({
       ...(mode === 'purchase' && {
         cost: product.salePrice || 0,
         rate: product.unitCost || 0,
-        amount: qty * (product.unitCost || 0),
+        amount: getPurchaseLineAmount(qty, product.unitCost || 0),
+        purchaseAmountPending: false,
       }),
 
       quantity: qty,
@@ -270,7 +271,8 @@ const InvoiceTable = ({
                           rate: product.unitCost || 0,
 
                           // Qty × Cost
-                          amount: qty * (product.unitCost || 0),
+                          amount: getPurchaseLineAmount(qty, product.unitCost || 0),
+                          purchaseAmountPending: false,
                         }),
 
                         quantity: qty,
@@ -318,6 +320,7 @@ const InvoiceTable = ({
                         ref={(el) => (qtyRefs.current[index] = el)}
                         onKeyDown={(e) => handleArrowNavigation(e, index, 'qty')}
                         type="number"
+                        step="any"
                         value={item.quantity || ''}
                         onChange={(e) => {
                           if (!item.productId && !item.search) return;
@@ -335,7 +338,8 @@ const InvoiceTable = ({
                         ref={(el) => (rateRefs.current[index] = el)}
                         onKeyDown={(e) => handleArrowNavigation(e, index, 'rate')}
                         type="number"
-                        value={item.rate || ''}
+                        step="any"
+                        value={item.rate ? roundMoney(item.rate) : ''}
                         onChange={(e) => {
                           if (!item.productId && !item.search) return;
 
@@ -350,20 +354,12 @@ const InvoiceTable = ({
                     <td className="border p-0">
                       <input
                         type="number"
+                        step="any"
                         value={item.amount || ''}
                         onChange={(e) => {
                           if (!item.productId && !item.search) return;
 
-                          const updated = [...items];
-                          const enteredAmount = Number(e.target.value);
-                          const amount = Number.isFinite(enteredAmount) ? enteredAmount : 0;
-                          const enteredQty = Number(updated[index].quantity);
-                          const qty = Number.isFinite(enteredQty) ? enteredQty : 0;
-
-                          updated[index].amount = amount;
-                          updated[index].rate = qty > 0 ? roundMoney(amount / qty) : 0;
-
-                          setItems(updated);
+                          handleQtyRateChange(index, 'amount', e.target.value);
                         }}
                         onFocus={clearOnFocus}
                         className="w-full border-0 p-0 text-center h-6 no-spinner"
@@ -376,6 +372,7 @@ const InvoiceTable = ({
                         ref={(el) => (rateRefs.current[index] = el)}
                         onKeyDown={(e) => handleArrowNavigation(e, index, 'rate')}
                         type="number"
+                        step="any"
                         value={item.cost || ''}
                         onChange={(e) => {
                           if (!item.productId && !item.search) return;

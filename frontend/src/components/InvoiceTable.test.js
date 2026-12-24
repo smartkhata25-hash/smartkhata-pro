@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import InvoiceTable from './InvoiceTable';
-import { roundMoney } from '../utils/money';
+import { updatePurchaseItemMoney, serializePurchaseItems } from '../utils/money';
 
 jest.mock('./ProductDropdown', () => function MockProductDropdown() {
   return <input aria-label="product" />;
@@ -27,20 +27,7 @@ const PurchaseTableHarness = ({ initialItem }) => {
   const [items, setItems] = useState([initialItem]);
 
   const handleQtyRateChange = (index, field, value) => {
-    setItems((currentItems) => {
-      const updated = [...currentItems];
-      const numericValue = Number(value);
-
-      updated[index][field] = Number.isFinite(numericValue) ? numericValue : 0;
-
-      if (field === 'quantity' || field === 'rate') {
-        updated[index].amount = roundMoney(
-          (updated[index].quantity || 0) * (updated[index].rate || 0)
-        );
-      }
-
-      return updated;
-    });
+    setItems(current => current.map((item, row) => row === index ? updatePurchaseItemMoney(item, field, value) : item));
   };
 
   return (
@@ -58,15 +45,16 @@ const PurchaseTableHarness = ({ initialItem }) => {
 const purchaseInputs = () => screen.getAllByRole('spinbutton').slice(0, 4);
 
 describe('purchase invoice amount editing', () => {
-  test('calculates rounded purchase cost while preserving amount and sale price', () => {
-    render(<PurchaseTableHarness initialItem={populatedItem()} />);
+  test.each([[144, 1300, 9.03], [3, 100, 33.33], [12, 1200, 100], [7, 100, 14.29]])(
+    'shows two decimals for quantity %s and amount %s', (quantity, amount, displayedCost) => {
+    render(<PurchaseTableHarness initialItem={populatedItem({ quantity })} />);
 
     const [, , amountInput] = purchaseInputs();
-    fireEvent.change(amountInput, { target: { value: '100' } });
+    fireEvent.change(amountInput, { target: { value: String(amount) } });
 
     const [, costInput, updatedAmountInput, salePriceInput] = purchaseInputs();
-    expect(costInput).toHaveValue(33.33);
-    expect(updatedAmountInput).toHaveValue(100);
+    expect(costInput).toHaveValue(displayedCost);
+    expect(updatedAmountInput).toHaveValue(amount);
     expect(salePriceInput).toHaveValue(750);
   });
 
@@ -96,4 +84,29 @@ describe('purchase invoice amount editing', () => {
     expect(costInput).toHaveValue(null);
     expect(amountInput).toHaveValue(500);
   });
+});
+
+test('focus and blur preserve the precise price used for quantity changes', () => {
+  render(<PurchaseTableHarness initialItem={populatedItem({ quantity: 144, rate: 1300 / 144, amount: 1300 })} />);
+  const [quantity, price, amount] = purchaseInputs();
+  expect(price).toHaveValue(9.03);
+  fireEvent.focus(price);
+  fireEvent.blur(price);
+  fireEvent.change(quantity, { target: { value: '288' } });
+  expect(amount).toHaveValue(2600);
+  fireEvent.change(price, { target: { value: '9.05' } });
+  expect(amount).toHaveValue(2606.4);
+});
+
+test('fractional quantities, draft round-trip, and print share the precise purchase values', () => {
+  const item = updatePurchaseItemMoney(populatedItem({ quantity: 1.5 }), 'amount', 100);
+  const restored = JSON.parse(JSON.stringify(item));
+  const [saved] = serializePurchaseItems([restored]);
+  const [printed] = serializePurchaseItems([restored], { includeDetails: true });
+  expect(saved.price).toBe(100 / 1.5);
+  expect(saved.total).toBe(100);
+  expect(printed).toMatchObject(saved);
+  expect(updatePurchaseItemMoney(item, 'quantity', 3).amount).toBe(200);
+  expect(updatePurchaseItemMoney(item, 'rate', Infinity)).toBe(item);
+  expect(updatePurchaseItemMoney(item, 'amount', -1)).toBe(item);
 });

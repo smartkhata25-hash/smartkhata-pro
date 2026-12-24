@@ -25,7 +25,7 @@ const formatDate = (date) => formatBusinessDate(date) || "-";
    Main Builder
 ================================= */
 
-const buildAgingPrintData = ({ asOfDate, aging = [] }) => {
+const buildAgingPrintData = ({ asOfDate, aging = [], header, lang }) => {
   const reportDate = asOfDate ? formatDate(asOfDate) : formatDate(new Date());
 
   let totalRecent = 0;
@@ -52,6 +52,7 @@ const buildAgingPrintData = ({ asOfDate, aging = [] }) => {
       grandTotal += total;
 
       rows.push({
+        ...item,
         customer: item.customerName || "-",
         recent,
         mid1,
@@ -70,6 +71,7 @@ const buildAgingPrintData = ({ asOfDate, aging = [] }) => {
     documentTitle: "Customer Aging Report",
 
     reportDate,
+    header, lang,
 
     summary: {
       totalRecent,

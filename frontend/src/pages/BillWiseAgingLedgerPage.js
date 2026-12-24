@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import PageLayout from '../components/PageLayout';
 import { getCurrentLanguage, t } from '../i18n/i18n';
@@ -9,6 +9,8 @@ import {
   getCustomerBillWiseAging,
   getPartyBillWiseAging,
 } from '../services/billWiseAgingService';
+
+import { getBusinessDateInputValue } from '../utils/localDateTime';
 
 const API = process.env.REACT_APP_API_BASE_URL;
 
@@ -25,14 +27,13 @@ const formatDateKey = (value) => {
 const getBucketLabel = (bucket) => {
   switch (bucket) {
     case '':
-    case 'reconciliation':
       return '-';
     case 'days31to60':
       return t('agingLedger.days31to60');
     case 'days61to90':
       return t('agingLedger.days61to90');
     case 'days90plus':
-      return t('agingLedger.days90plus');
+      return '91+';
     default:
       return t('agingLedger.days0to30');
   }
@@ -43,11 +44,13 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
   const navigate = useNavigate();
   const entityId = entityType === 'party' ? partyId : customerId;
   const isParty = entityType === 'party';
-  const [asOfDate, setAsOfDate] = useState('');
+  const [query] = useSearchParams();
+  const [asOfDate, setAsOfDate] = useState(() => query.get('asOfDate') || getBusinessDateInputValue());
+  const request = useRef(0);
   const [printSize, setPrintSize] = useState(
     localStorage.getItem('billWiseAgingPrintSize') || 'A4'
   );
-  const [report, setReport] = useState(null);
+  const [result, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [error, setError] = useState('');
@@ -55,6 +58,8 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
   const loadReport = useCallback(async () => {
     if (!entityId) return;
 
+    const current = ++request.current;
+    setReport(null);
     setLoading(true);
     setError('');
 
@@ -66,23 +71,27 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
         ? await getPartyBillWiseAging(entityId, params)
         : await getCustomerBillWiseAging(entityId, params);
 
-      setReport(data);
+      if (current === request.current) setReport(data);
     } catch (err) {
+      if (current !== request.current) return;
       setError(err?.response?.data?.message || err.message || t('agingLedger.loadFailed'));
       setReport(null);
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }, [asOfDate, entityId, isParty]);
 
   useEffect(() => {
     loadReport();
+    return () => { request.current += 1; };
   }, [loadReport]);
 
   useEffect(() => {
     localStorage.setItem('billWiseAgingPrintSize', printSize);
   }, [printSize]);
 
+  const report = result?.entity?._id === entityId && result.entityType === entityType && result.asOfDate === asOfDate ? result : null;
+  const urdu = getCurrentLanguage() === 'ur';
   const rows = Array.isArray(report?.rows) ? report.rows : [];
   const summary = report?.summary || {};
   const buckets = summary.buckets || {};
@@ -208,7 +217,7 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
       <input
         type="date"
         value={asOfDate}
-        onChange={(event) => setAsOfDate(event.target.value)}
+        onChange={(event) => setAsOfDate(event.target.value || getBusinessDateInputValue())}
         title={t('agingLedger.asOfDate')}
         style={{
           height: 36,
@@ -239,14 +248,14 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
         {t('load')}
       </button>
 
-      <button className="btn btn-primary" style={{ height: 36 }} onClick={handlePrint}>
+      <button className="btn btn-primary" style={{ height: 36 }} disabled={!report} onClick={handlePrint}>
         {t('print')}
       </button>
 
       <button
         className={`btn ${pdfLoading ? 'bg-gray-400 cursor-not-allowed' : 'btn-primary'}`}
         style={{ height: 36 }}
-        disabled={pdfLoading}
+        disabled={!report || pdfLoading}
         onClick={handlePdf}
       >
         {pdfLoading ? t('pdf.preparing') : t('pdf')}
@@ -260,7 +269,7 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
       <SummaryCard label={t('agingLedger.days0to30')} value={buckets.days0to30} />
       <SummaryCard label={t('agingLedger.days31to60')} value={buckets.days31to60} />
       <SummaryCard label={t('agingLedger.days61to90')} value={buckets.days61to90} />
-      <SummaryCard label={t('agingLedger.days90plus')} value={buckets.days90plus} />
+      <SummaryCard label="91+" value={buckets.days90plus} />
     </>
   );
 
@@ -272,9 +281,27 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
             {title}
           </h1>
           <div style={{ color: '#6b7280', fontWeight: 600 }}>
-            {t('agingLedger.asOfDate')}: {formatDateKey(report?.asOfDate)}
+            {t('agingLedger.asOfDate')}: {formatDateKey(asOfDate)}
           </div>
         </div>
+
+        {report && (
+          <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <strong>{urdu ? 'لیجر بیلنس' : 'Ledger balance'}: {formatAmount(summary.authoritativeBalance)}</strong>
+            <span>{urdu ? 'غیر استعمال شدہ کریڈٹ' : 'Unapplied credit'}: {formatAmount(summary.unappliedCredit)}</span>
+            {summary.payableBalance > 0 && <span>{urdu ? 'قابل ادائیگی' : 'Payable'}: {formatAmount(summary.payableBalance)}</span>}
+            {summary.supplierDebitBalance > 0 && <span>{urdu ? 'سپلائر ڈیبٹ' : 'Supplier debit'}: {formatAmount(summary.supplierDebitBalance)}</span>}
+            {summary.reconciliationDifference !== 0 && <strong role="alert">{urdu ? 'حساب کا فرق' : 'Reconciliation difference'}: {formatAmount(summary.reconciliationDifference)}</strong>}
+            {report.issues.map(issue => (
+              <span key={issue.journalId} role="alert">
+                {issue.reason === 'unavailableInvoiceAllocation' ? (urdu ? 'متعلقہ بل دستیاب نہیں یا ایک سے زیادہ ہیں' : 'Linked bill missing or ambiguous')
+                  : issue.reason === 'unmatchedRefundPayment' ? (urdu ? 'رقم کی واپسی کا حوالہ نامکمل' : 'Unmatched refund payout')
+                    : (urdu ? 'ریورسل کی اصل انٹری دستیاب نہیں' : 'Unmatched reversal')}
+                {' | '}{issue.billNo || issue.journalId} | {formatDateKey(issue.date)} | {formatAmount(issue.amount)}
+              </span>
+            ))}
+          </div>
+        )}
 
         {loading && (
           <div className="card" style={{ padding: 24, textAlign: 'center', color: '#6b7280' }}>
@@ -294,12 +321,12 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
               <thead>
                 <tr>
                   <th style={{ width: '13%' }}>{t('billNo')}</th>
-                  <th style={{ width: '13%' }}>{t('agingLedger.invoiceDate')}</th>
+                  <th style={{ width: '13%' }}>{urdu ? 'تاریخ' : 'Date'}</th>
                   <th style={{ width: '13%' }}>{t('agingLedger.dueDate')}</th>
-                  <th style={{ width: '12%' }}>{t('agingLedger.days')}</th>
+                  <th style={{ width: '12%' }}>{t('agingLedger.ageDays')}</th>
                   <th style={{ width: '13%' }}>{t('agingLedger.bucket')}</th>
                   <th style={{ width: '16%' }}>{t('agingLedger.originalAmount')}</th>
-                  <th style={{ width: '16%' }}>{t('agingLedger.paidAdjusted')}</th>
+                  <th style={{ width: '16%' }}>{urdu ? 'وصولی / ایڈجسٹمنٹ' : 'Paid / Adjusted'}</th>
                   <th style={{ width: '16%' }}>{t('agingLedger.outstanding')}</th>
                 </tr>
               </thead>
@@ -312,30 +339,24 @@ const BillWiseAgingLedgerPage = ({ entityType }) => {
                   </tr>
                 ) : (
                   rows.map((row) => (
-                    <tr key={row.invoiceId || row.billNo}>
-                      <td style={{ fontWeight: 700, color: '#1d4ed8' }}>{formatDocumentReference(row.billNo) || '-'}</td>
-                      <td>{row.isReconciliation ? '-' : formatDateKey(row.invoiceDateKey)}</td>
-                      <td>{row.isReconciliation || !row.dueDateKey ? '-' : formatDateKey(row.dueDateKey)}</td>
+                    <tr key={row.journalId}>
+                      <td style={{ fontWeight: 700, color: '#1d4ed8' }}>{row.isOpening && <span>{urdu ? 'ابتدائی بیلنس' : 'Opening Balance'} </span>}
+                        {row.invoiceId && !row.isOpening ? (
+                          <button type="button" className="underline" onClick={() => navigate('/create-sale?invoiceId=' + row.invoiceId)}>
+                            {formatDocumentReference(row.billNo) || row.invoiceId}
+                          </button>
+                        ) : formatDocumentReference(row.billNo) || (row.isOpening ? '' : row.description || row.sourceType)}</td>
+                      <td>{formatDateKey(row.invoiceDateKey)}</td>
+                      <td>{!row.dueDateKey ? '-' : formatDateKey(row.dueDateKey)}{row.overdueDays > 0 && <small> ({t('agingLedger.overdueDays')}: {row.overdueDays})</small>}</td>
                       <td>
-                        {row.isReconciliation ? (
-                          '-'
-                        ) : (
-                          <>
-                            <span style={{ fontWeight: 700 }}>
-                              {row.daysType === 'overdue'
-                                ? t('agingLedger.overdueDays')
-                                : t('agingLedger.ageDays')}
-                            </span>
-                            : {row.days}
-                          </>
-                        )}
+                        {row.days}
                       </td>
                       <td>{getBucketLabel(row.bucket)}</td>
                       <td style={amountCell}>
-                        {row.isReconciliation ? '-' : formatAmount(row.originalAmount)}
+                        {formatAmount(row.originalAmount)}
                       </td>
                       <td style={amountCell}>
-                        {row.isReconciliation ? '-' : formatAmount(row.paidAdjusted)}
+                        {formatAmount(row.paidAdjusted)}
                       </td>
                       <td style={{ ...amountCell, fontWeight: 800, color: '#dc2626' }}>
                         {formatAmount(row.outstanding)}

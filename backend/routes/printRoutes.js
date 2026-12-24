@@ -159,9 +159,9 @@ router.get(
   generateSupplierDetailLedgerPdf,
 );
 
-router.get("/aging-report/html", authMiddleware, getAgingReportHtml);
+router.get("/aging-report/html", authMiddleware, require("../middleware/permissionMiddleware").requirePermission("reports.aging"), getAgingReportHtml);
 
-router.get("/aging-report/pdf", authMiddleware, generateAgingReportPdf);
+router.get("/aging-report/pdf", authMiddleware, require("../middleware/permissionMiddleware").requirePermission("reports.aging"), generateAgingReportPdf);
 
 router.get("/receive-payment/preview/html", previewReceivePaymentHtml);
 

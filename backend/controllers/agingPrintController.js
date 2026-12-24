@@ -4,30 +4,24 @@ const { generatePdfFromHtml } = require("../services/pdfService");
 
 // 🔹 existing aging report logic
 const { getAgingReportData } = require("../services/agingService");
+const { getLedgerPrintHeader } = require("../services/ledgerPrintHeaderService");
+const { getAgingAsOfDate } = require("../services/tradingAgingAllocation");
 
-/* =========================================================
-   GET AGING REPORT HTML (OPEN DIRECTLY IN BROWSER)
-========================================================= */
+async function buildReport(req, output) {
+  const userId = req.user?.id || req.userId;
+  const { searchName, onlyWithDue, lang, size } = req.query;
+  const asOfDate = getAgingAsOfDate(req.query.asOfDate);
+  const [aging, header] = await Promise.all([
+    getAgingReportData({ userId, asOfDate, searchName, onlyWithDue }),
+    getLedgerPrintHeader(userId, "trading", output),
+  ]);
+  const built = buildAgingPrintData({ asOfDate, aging, header, lang });
+  return generateAgingReportHTML(built, size || "A5");
+}
 
 const getAgingReportHtml = async (req, res) => {
   try {
-    const userId = req.user?.id || req.userId;
-    const { asOfDate, size } = req.query;
-
-    // 🔹 Fetch Aging Data
-    const agingData = await getAgingReportData({
-      userId,
-      asOfDate,
-    });
-
-    // 🔹 Build Print Data
-    const built = buildAgingPrintData({
-      asOfDate,
-      aging: agingData,
-    });
-
-    // 🔹 Generate HTML
-    const html = generateAgingReportHTML(built, size || "A5");
+    const html = await buildReport(req, "print");
 
     res.set({
       "Content-Type": "text/html",
@@ -45,23 +39,7 @@ const getAgingReportHtml = async (req, res) => {
 
 const generateAgingReportPdf = async (req, res) => {
   try {
-    const userId = req.user?.id || req.userId;
-    const { asOfDate, size } = req.query;
-
-    // 🔹 Fetch Aging Data
-    const agingData = await getAgingReportData({
-      userId,
-      asOfDate,
-    });
-
-    // 🔹 Build Print Data
-    const built = buildAgingPrintData({
-      asOfDate,
-      aging: agingData,
-    });
-
-    // 🔹 Generate HTML
-    const html = generateAgingReportHTML(built, size || "A5");
+    const html = await buildReport(req, "pdf");
 
     // 🔹 Convert to PDF
     const pdfBuffer = await generatePdfFromHtml(html);

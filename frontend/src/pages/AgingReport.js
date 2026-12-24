@@ -1,20 +1,23 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { getAgingReport } from '../services/agingService';
 import { useNavigate } from 'react-router-dom';
-import { t } from '../i18n/i18n';
+import { getBusinessDateInputValue } from '../utils/localDateTime';
+import { getCurrentLanguage, t } from '../i18n/i18n';
 import { formatMoneyDisplay } from '../utils/money';
 
 const AgingReport = () => {
   const navigate = useNavigate();
   const tableRef = useRef(null);
 
+  const request = useRef(0);
+  const urdu = getCurrentLanguage() === 'ur';
   const [originalData, setOriginalData] = useState([]);
-  const [filteredData, setFilteredData] = useState([]);
+
   const [loading, setLoading] = useState(true);
 
   const [filters, setFilters] = useState({
     searchName: '',
-    asOfDate: '',
+    asOfDate: getBusinessDateInputValue(),
     onlyWithDue: false,
   });
 
@@ -31,6 +34,7 @@ const AgingReport = () => {
   ================================= */
 
   const fetchReport = useCallback(async () => {
+    const current = ++request.current;
     try {
       setLoading(true);
 
@@ -39,17 +43,18 @@ const AgingReport = () => {
 
       const data = await getAgingReport(params);
 
-      setOriginalData(data);
-      setFilteredData(data);
+      if (current === request.current) setOriginalData(data);
     } catch (err) {
+      if (current === request.current) setOriginalData([]);
       console.error(err);
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }, [filters.asOfDate]);
 
   useEffect(() => {
     fetchReport();
+    return () => { request.current += 1; };
   }, [fetchReport]);
 
   useEffect(() => {
@@ -60,8 +65,8 @@ const AgingReport = () => {
       FILTERS
   ================================= */
 
-  useEffect(() => {
-    let data = [...originalData];
+  const filteredData = React.useMemo(() => {
+    let data = originalData.filter(row => row.asOfDate === filters.asOfDate);
 
     if (filters.searchName) {
       data = data.filter((c) =>
@@ -73,7 +78,7 @@ const AgingReport = () => {
       data = data.filter((c) => c.total > 0);
     }
 
-    setFilteredData(data);
+    return data;
   }, [filters, originalData]);
 
   const handleChange = (e) => {
@@ -81,14 +86,14 @@ const AgingReport = () => {
 
     setFilters((prev) => ({
       ...prev,
-      [name]: type === 'checkbox' ? checked : value,
+      [name]: type === 'checkbox' ? checked : name === 'asOfDate' && !value ? getBusinessDateInputValue() : value,
     }));
   };
 
   const clearFilters = () => {
     setFilters({
       searchName: '',
-      asOfDate: '',
+      asOfDate: getBusinessDateInputValue(),
       onlyWithDue: false,
     });
   };
@@ -103,6 +108,9 @@ const AgingReport = () => {
     const query = new URLSearchParams({
       asOfDate: filters.asOfDate || '',
       size: printSize,
+      lang: getCurrentLanguage(),
+      searchName: filters.searchName,
+      onlyWithDue: filters.onlyWithDue,
     }).toString();
 
     const response = await fetch(
@@ -134,6 +142,9 @@ const AgingReport = () => {
     const query = new URLSearchParams({
       asOfDate: filters.asOfDate || '',
       size: printSize,
+      lang: getCurrentLanguage(),
+      searchName: filters.searchName,
+      onlyWithDue: filters.onlyWithDue,
     }).toString();
 
     const response = await fetch(
@@ -237,6 +248,7 @@ const AgingReport = () => {
             />
 
             <input
+              title={t('agingLedger.asOfDate')}
               type="date"
               name="asOfDate"
               value={filters.asOfDate}
@@ -362,6 +374,7 @@ const AgingReport = () => {
           style={{
             display: 'flex',
             gap: 12,
+            flexWrap: 'wrap',
             alignItems: 'stretch',
           }}
         >
@@ -381,7 +394,12 @@ const AgingReport = () => {
           </div>
 
           <div className="card" style={{ minWidth: 150 }}>
-            <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('reports.days90plus')}</div>
+            <div style={{ color: '#c2410c', fontWeight: 600 }}>61-90</div>
+            <div style={{ fontSize: 18, fontWeight: 800 }}>{formatAmount(totals.mid2)}</div>
+          </div>
+
+          <div className="card" style={{ minWidth: 150 }}>
+            <div style={{ color: '#dc2626', fontWeight: 600 }}>{'91+'}</div>
             <div style={{ fontSize: 18, fontWeight: 800 }}>{formatAmount(totals.oldest)}</div>
           </div>
         </div>
@@ -401,7 +419,7 @@ const AgingReport = () => {
 
               <th style={{ width: '14%' }}>61-90</th>
 
-              <th style={{ width: '14%' }}>90+</th>
+              <th style={{ width: '14%' }}>91+</th>
 
               <th style={{ width: '14%' }}>{t('total')}</th>
             </tr>
@@ -418,9 +436,17 @@ const AgingReport = () => {
                   <tr key={item.customerId} className="ledger-row">
                     <td
                       className="text-blue-600 cursor-pointer font-medium text-left"
-                      onClick={() => navigate(`/customer-ledger/${item.customerId}`)}
+                      onClick={() => navigate(`/customer-aging-ledger/${item.customerId}?asOfDate=${filters.asOfDate}`)}
                     >
                       {item.customerName}
+                      <small className="block text-gray-600">
+                        {item.unappliedCredit > 0 && (urdu ? 'غیر استعمال شدہ کریڈٹ' : 'Unapplied credit ') + formatAmount(item.unappliedCredit)}
+                        {item.payableBalance > 0 && (urdu ? 'قابل ادائیگی' : ' Payable ') + formatAmount(item.payableBalance)}
+                        {item.supplierDebitBalance > 0 && (urdu ? 'سپلائر ڈیبٹ' : ' Supplier debit ') + formatAmount(item.supplierDebitBalance)}
+                        {item.hasAccount === false && (urdu ? 'اکاؤنٹ دستیاب نہیں' : ' Missing account')}
+                        {(item.issueCount > 0 || item.reconciliationDifference !== 0) && (urdu ? 'تفصیل دیکھیں' : ' Review ledger ')}
+                        {item.authoritativeBalance !== null && item.authoritativeBalance !== item.total && (urdu ? 'لیجر' : ' Ledger ') + formatAmount(item.authoritativeBalance)}
+                      </small>
                     </td>
 
                     <td className="text-green-700 font-semibold text-right">

@@ -3,6 +3,7 @@ const { ENTITY_TYPES, getBillWiseReceivableAging } = require("../services/billWi
 const { generatePdfFromHtml } = require("../services/pdfService");
 const generateBillWiseAgingLedgerHTML = require("../templates/billWiseAgingLedgerTemplate");
 
+const { getLedgerPrintHeader } = require("../services/ledgerPrintHeaderService");
 const getUserId = (req) => req.user?.id || req.userId;
 
 const buildPrintDocument = async (req, entityType) => {
@@ -18,6 +19,7 @@ const buildPrintDocument = async (req, entityType) => {
 
   return buildBillWiseAgingPrintData({
     agingData,
+    header: await getLedgerPrintHeader(getUserId(req), "trading", req.path.endsWith("/pdf") ? "pdf" : "print"),
     lang: req.query.lang === "ur" ? "ur" : "en",
   });
 };

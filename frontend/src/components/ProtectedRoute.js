@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 import { Navigate, useLocation } from 'react-router-dom';
 import { hasPermission } from '../utils/permissionHelper';
 
@@ -22,12 +23,14 @@ export default function ProtectedRoute({ children, permission = null }) {
 
   // Deleted / Inactive Staff
   if (user?.isActive === false) {
+    clearTradingLedgerCache();
     localStorage.clear();
     return <Navigate to="/login" replace />;
   }
 
   // Blocked Staff
   if (user?.status === 'blocked') {
+    clearTradingLedgerCache();
     localStorage.clear();
     return <Navigate to="/login" replace />;
   }

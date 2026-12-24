@@ -148,7 +148,8 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
         print-color-adjust: exact;
       }
     }
-  </style>
+  ${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} table th,table td{padding-inline:2px;overflow-wrap:anywhere}" : ""}
+</style>
 </head>
 
 <body>
@@ -177,6 +178,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
           <th>${escapeHtml(t("debit", lang))}</th>
           <th>${escapeHtml(t("credit", lang))}</th>
           <th>${escapeHtml(t("balance", lang))}</th>
+          ${data.showDays ? '<th style="width:7%">' + escapeHtml(t("ledger.days", lang)) + "</th>" : ""}
         </tr>
       </thead>
 
@@ -212,13 +214,14 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
                       <td>${moneyIn}</td>
                       <td>${moneyOut}</td>
                       <td>${balance}</td>
+                      ${data.showDays ? '<td dir="ltr">' + (row.days ?? "") + "</td>" : ""}
                     </tr>
                   `;
                 })
                 .join("")
             : `
               <tr>
-                <td colspan="6" style="text-align:center;">
+                <td colspan="${data.showDays ? 7 : 6}" style="text-align:center;">
                   ${escapeHtml(t("ledger.noTransactions", lang))}
                 </td>
               </tr>
@@ -233,6 +236,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
           <td>${formatMoney(totalMoneyIn)}</td>
           <td>${formatMoney(totalMoneyOut)}</td>
           <td>${formatMoney(closingBalance)}</td>
+          ${data.showDays ? "<td></td>" : ""}
         </tr>
       </tbody>
     </table>

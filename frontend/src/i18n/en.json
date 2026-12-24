@@ -1,4 +1,9 @@
 {
+  "ledger.days": "Days",
+  "ledger.ageLoading": "Loading outstanding ages",
+  "ledger.ageUnavailable": "Outstanding ages unavailable",
+  "ledger.unverified": "Could not verify ledger",
+  "ledger.ageHint": "Age of outstanding bill in days",
   "offline.verifiedBalance": "Verified balance when the offline copy was taken",
   "offline.savedOnComputer": "Saved on this computer during offline work",
   "common.needsInternet": "Needs the internet while offline mode is active",

@@ -39,3 +39,25 @@
 .ledger-fixed-layout .col-balance {
   width: 130px;
 }
+
+.ledger-fixed-layout .col-days {
+  width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-fixed-layout tr.trading-window-row > td {
+  box-sizing: border-box;
+  height: 42px;
+  padding-block: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ledger-fixed-layout tr.trading-window-row > td > * {
+  max-height: 35px;
+}
+.ledger-fixed-layout .ledger-spacer > td {
+  background: transparent;
+  line-height: 0;
+}

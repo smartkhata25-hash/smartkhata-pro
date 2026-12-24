@@ -1,4 +1,9 @@
 {
+  "ledger.days": "دن",
+  "ledger.ageLoading": "بقایاجات کی عمر لوڈ ہو رہی ہے",
+  "ledger.ageUnavailable": "بقایاجات کی عمر دستیاب نہیں",
+  "ledger.unverified": "کھاتے کی تصدیق نہیں ہو سکی",
+  "ledger.ageHint": "بقایا بل کی عمر دنوں میں",
   "offline.verifiedBalance": "آف لائن کاپی بنتے وقت کا تصدیق شدہ بیلنس",
   "offline.savedOnComputer": "آف لائن کام کے دوران اس کمپیوٹر پر محفوظ",
   "common.needsInternet": "آف لائن موڈ کے دوران انٹرنیٹ درکار ہے",

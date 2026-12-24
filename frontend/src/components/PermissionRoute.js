@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 // src/components/PermissionRoute.js
 
 import React from 'react';
@@ -27,6 +28,7 @@ const PermissionRoute = ({
 
   if (isStaffBlocked(user)) {
     clearInstallmentsMasterCache();
+    clearTradingLedgerCache();
     localStorage.removeItem('token');
     localStorage.removeItem('userId');
     localStorage.removeItem('user');

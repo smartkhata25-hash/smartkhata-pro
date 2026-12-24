@@ -1,3 +1,4 @@
+const { sendLedger } = require("../services/tradingLedgerTransport");
 const mongoose = require("mongoose");
 const Party = require("../models/Party");
 const JournalEntry = require("../models/JournalEntry");
@@ -28,8 +29,9 @@ const getPartyLedger = async (req, res) => {
   try {
     const userId = new mongoose.Types.ObjectId(req.user?.id || req.userId);
     const { partyId } = req.params;
-    const { startDate, endDate } = req.query;
     const moduleScope = getLedgerModuleScope(req.query);
+    const compact = req.query.compact === "1" && moduleScope === MODULE_SCOPES.TRADING;
+    const { startDate, endDate } = compact ? {} : req.query;
 
     if (!mongoose.Types.ObjectId.isValid(partyId)) {
       return res.status(400).json({ message: "Invalid party ID" });
@@ -117,9 +119,9 @@ const getPartyLedger = async (req, res) => {
 
     const entries = await JournalEntry.find(matchFilter)
       .select(
-        "date time billNo description sourceType originModule moduleScope lines paymentType attachmentUrl attachmentType invoiceId invoiceModel referenceId partyId customerId supplierId",
+        "date time billNo description sourceType originModule moduleScope lines.account lines.amount lines.type lines.paymentType paymentType attachmentUrl attachmentType invoiceId invoiceModel referenceId partyId customerId supplierId",
       )
-      .sort({ date: 1, time: 1, createdAt: 1 })
+      .sort({ date: 1, time: 1, createdAt: 1, ...(moduleScope === MODULE_SCOPES.TRADING ? { _id: 1 } : {}) })
       .lean();
 
     let balance = openingBalance;
@@ -166,6 +168,7 @@ const getPartyLedger = async (req, res) => {
       }
     }
 
+    if (compact) return await sendLedger(req, res, "party", party, ledger);
     return res.json({
       partyId: party._id,
       partyName: party.name,

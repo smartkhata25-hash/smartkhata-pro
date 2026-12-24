@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 // 📁 src/services/authService.js
 import axios from 'axios';
 import { shouldHandleSessionExpiry } from './authRequestPolicy';
@@ -11,6 +12,7 @@ if (axios.__smartKhaataSessionInterceptorId === undefined) {
         await endOfflineSession();
         alert('Session expire ho gaya hai, dobara login karein');
 
+        clearTradingLedgerCache();
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         localStorage.removeItem('userId');

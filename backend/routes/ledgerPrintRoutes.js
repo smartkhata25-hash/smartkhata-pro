@@ -34,12 +34,20 @@ const {
 ========================================================= */
 
 // 🔹 HTML Preview
-router.get("/customer-ledger/:customerId/html", protect, getCustomerLedgerHtml);
+const customerLedgerDays = require("../middleware/permissionMiddleware").requirePermission("customers.view_ledger");
+function checkDaysAccess(req, res, next) {
+  if (req.query.days === "1" && (!req.query.moduleScope || req.query.moduleScope === "trading")) {
+    return customerLedgerDays(req, res, next);
+  }
+  return next();
+}
+router.get("/customer-ledger/:customerId/html", protect, checkDaysAccess, getCustomerLedgerHtml);
 
 // 🔹 PDF Download
 router.get(
   "/customer-ledger/:customerId/pdf",
   protect,
+  checkDaysAccess,
   generateCustomerLedgerPdf,
 );
 

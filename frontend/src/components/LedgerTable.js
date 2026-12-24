@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useLayoutEffect, useMemo, useRef } from 'react';
 import { FaEdit, FaTrash } from 'react-icons/fa';
 import { formatMoneyDisplay } from '../utils/money';
 import { t } from '../i18n/i18n';
@@ -24,7 +24,8 @@ const ALL_COLUMNS = [
 ];
 
 /* 🔤 Column Labels */
-const COLUMN_LABELS = {
+const columnLabels = () => ({
+  days: t('ledger.days'),
   date: t('common.date'),
   time: t('common.time'),
   billNo: t('common.billNo'),
@@ -36,7 +37,7 @@ const COLUMN_LABELS = {
   balance: t('common.balance'),
   attachment: t('common.attachment'),
   actions: t('common.actions'),
-};
+});
 
 /* 👁️ STEP 2 — Column Config (Hide / Show) */
 const COLUMN_CONFIG = {
@@ -64,6 +65,7 @@ const LedgerTable = ({
   canEditEntry,
   deletingEntryId = '',
   onRowClick,
+  tradingColumns,
   visibleColumns = ALL_COLUMNS,
   compactActions = false,
 }) => {
@@ -81,10 +83,16 @@ const LedgerTable = ({
   });
 
   /* 🔍 Filter Ledger */
-  const filteredData = ledgerData
-    .filter((e) => e.sourceType !== 'opening_balance')
-    .filter((e) => {
-      const s = search.toLowerCase().trim();
+  const labels = columnLabels();
+  const order = tradingColumns ? [...ALL_COLUMNS] : ALL_COLUMNS;
+  if (tradingColumns) order.splice(order.indexOf('balance') + 1, 0, 'days');
+  const shown = col => col === 'days' ? tradingColumns?.days : columns.includes(col);
+  const isTrading = Boolean(tradingColumns);
+  const filteredData = useMemo(() => {
+    const s = search.toLowerCase().trim();
+    if (!s && isTrading) return ledgerData;
+    return ledgerData.filter((e) => {
+      if (!isTrading && e.sourceType === 'opening_balance') return false;
       if (!s) return true;
 
       return (
@@ -97,6 +105,7 @@ const LedgerTable = ({
         (e.balance || 0).toString().includes(s)
       );
     });
+  }, [ledgerData, search, isTrading]);
 
   /* 📎 Attachment */
   const detectFileType = (url) => {
@@ -127,7 +136,7 @@ const LedgerTable = ({
           📄 {t('common.pdf')}
         </a>
       );
-    if (type === 'voice') return <audio controls src={fullUrl} style={{ maxWidth: 100 }} />;
+    if (type === 'voice') return <audio controls preload={isTrading ? 'none' : undefined} src={fullUrl} style={{ maxWidth: 100 }} />;
     return (
       <a href={fullUrl} target="_blank" rel="noreferrer">
         📁 {t('common.file')}
@@ -150,11 +159,38 @@ const LedgerTable = ({
     return 'transparent';
   };
 
-  useEffect(() => {
-    if (bodyScrollRef.current) {
-      bodyScrollRef.current.scrollTop = bodyScrollRef.current.scrollHeight;
-    }
-  }, [filteredData.length]);
+  // Overscan at both ends keeps scroll events local to the loaded history.
+  const [offset, setOffset] = useState(Number.MAX_SAFE_INTEGER);
+  const [count, setCount] = useState(50);
+  const windowed = isTrading && filteredData.length > count;
+  const first = windowed ? Math.min(offset, filteredData.length - count) : 0;
+  const visible = windowed ? filteredData.slice(first, first + count) : filteredData;
+  const totals = useMemo(() => ledgerData.reduce((sum, row) => {
+    sum.debit += row.debit || 0;
+    sum.credit += row.credit || 0;
+    return sum;
+  }, { debit: 0, credit: 0 }), [ledgerData]);
+
+  useLayoutEffect(() => {
+    const body = bodyScrollRef.current;
+    if (!body) return undefined;
+    const resize = () => {
+      if (isTrading) setCount(Math.max(50, Math.ceil(body.clientHeight / 42) + 24));
+    };
+    resize();
+    body.scrollTop = body.scrollHeight;
+    if (isTrading) setOffset(Math.max(0, filteredData.length - count));
+    if (!isTrading || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(resize);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [filteredData.length, count, isTrading]);
+
+  const spacer = height => height > 0 && (
+    <tr aria-hidden="true" className="ledger-spacer">
+      <td colSpan={order.filter(shown).length} style={{ height, padding: 0, border: 0 }} />
+    </tr>
+  );
   return (
     <div
       style={{
@@ -166,15 +202,18 @@ const LedgerTable = ({
     >
       {/* 👁️ TEMP COLUMN TOGGLE (TESTING) */}
       <div style={{ marginBottom: 8 }}>
-        {ALL_COLUMNS.map((col) => {
-          if (!COLUMN_CONFIG[col]?.hideable) return null;
+        {tradingColumns?.message && <span role="status">{t(tradingColumns.message)} </span>}
+        {order.map((col) => {
+          if (col !== 'days' && !COLUMN_CONFIG[col]?.hideable) return null;
 
           return (
             <label key={col} style={{ marginRight: 12, fontSize: 12 }}>
               <input
                 type="checkbox"
-                checked={columns.includes(col)}
+                checked={shown(col)}
+                title={col === 'days' ? t('ledger.ageHint') : undefined}
                 onChange={() => {
+                  if (col === 'days') return tradingColumns.toggle();
                   setColumns((prev) => {
                     const updated = prev.includes(col)
                       ? prev.filter((c) => c !== col)
@@ -185,7 +224,7 @@ const LedgerTable = ({
                   });
                 }}
               />{' '}
-              {COLUMN_LABELS[col]}
+              {labels[col]}
             </label>
           );
         })}
@@ -208,15 +247,15 @@ const LedgerTable = ({
         <table className="table ledger-fixed-layout w-full md:min-w-[900px] mobile-ledger">
           <thead>
             <tr className="bg-white">
-              {ALL_COLUMNS.map((col) =>
-                columns.includes(col) ? (
+              {order.map((col) =>
+                shown(col) ? (
                   <th
                     key={col}
                     className={`col-${col} ${
                       ['attachment', 'actions'].includes(col) ? 'no-print' : ''
                     }`}
                   >
-                    {COLUMN_LABELS[col]}
+                    {labels[col]}
                   </th>
                 ) : null
               )}
@@ -227,27 +266,35 @@ const LedgerTable = ({
         {/* 🔁 BODY */}
         <div
           ref={bodyScrollRef}
+          onScroll={windowed ? event => {
+            const top = Math.floor(event.currentTarget.scrollTop / 42);
+            if (top < first + 6 || top > first + count - 18) {
+              setOffset(Math.max(0, top - 12));
+            }
+          } : undefined}
           style={{
             flex: 1,
             minHeight: 0,
             overflowY: 'auto',
+            overflowAnchor: windowed ? 'none' : undefined,
             maxHeight: '100%',
           }}
         >
           <table className="table ledger-fixed-layout w-full md:min-w-[900px] mobile-ledger">
             <tbody>
-              {filteredData.map((e, index) => (
+              {windowed && spacer(first * 42)}
+              {visible.map((e, index) => (
                 <tr
-                  key={`${e._id}-${index}`}
-                  className="ledger-row text-xs md:text-sm"
+                  key={e.rowKey || `${e._id}-${index}`}
+                  className={windowed ? 'ledger-row trading-window-row text-xs md:text-sm' : 'ledger-row text-xs md:text-sm'}
                   onClick={() => !e.isOpening && onRowClick && onRowClick(e)}
                   style={{
                     backgroundColor: e.isOpening ? '#e0f2fe' : getRowColor(e),
                     fontWeight: e.isOpening ? 'bold' : 'normal',
                   }}
                 >
-                  {ALL_COLUMNS.map((col) => {
-                    if (!columns.includes(col)) return null;
+                  {order.map((col) => {
+                    if (!shown(col)) return null;
 
                     if (col === 'date') {
                       if (!e.date) {
@@ -309,6 +356,12 @@ const LedgerTable = ({
                       return (
                         <td key={col} className="col-balance amount-balance">
                           {formatMoneyDisplay(e.balance)}
+                        </td>
+                      );
+                    if (col === 'days')
+                      return (
+                        <td key={col} className="col-days" dir="ltr">
+                          {e.debit > 0 && !e.duplicateDebit ? tradingColumns.ages?.get(String(e._id)) ?? '' : ''}
                         </td>
                       );
                     if (col === 'attachment')
@@ -381,6 +434,7 @@ const LedgerTable = ({
                   })}
                 </tr>
               ))}
+              {windowed && spacer((filteredData.length - first - count) * 42)}
             </tbody>
 
           </table>
@@ -389,8 +443,8 @@ const LedgerTable = ({
         <table className="table ledger-fixed-layout w-full shrink-0 md:min-w-[900px] mobile-ledger">
           <tfoot>
             <tr className="totals-row">
-              {ALL_COLUMNS.map((col) => {
-                if (!columns.includes(col)) return null;
+              {order.map((col) => {
+                if (!shown(col)) return null;
 
                 if (columns.indexOf(col) === 0)
                   return (
@@ -402,14 +456,14 @@ const LedgerTable = ({
                 if (col === 'debit')
                   return (
                     <td key={col} className="col-debit amount-debit">
-                      {formatMoneyDisplay(ledgerData.reduce((s, e) => s + (e.credit || 0), 0))}
+                      {formatMoneyDisplay(totals.credit)}
                     </td>
                   );
 
                 if (col === 'credit')
                   return (
                     <td key={col} className="col-credit amount-credit">
-                      {formatMoneyDisplay(ledgerData.reduce((s, e) => s + (e.debit || 0), 0))}
+                      {formatMoneyDisplay(totals.debit)}
                     </td>
                   );
 

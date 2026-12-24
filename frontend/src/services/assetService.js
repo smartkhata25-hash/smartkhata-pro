@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 import axios from 'axios';
 
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
@@ -31,6 +32,7 @@ api.interceptors.response.use(
     const status = error.response?.status;
 
     if (status === 401) {
+      clearTradingLedgerCache();
       localStorage.removeItem('token');
       localStorage.removeItem('userId');
       localStorage.removeItem('user');

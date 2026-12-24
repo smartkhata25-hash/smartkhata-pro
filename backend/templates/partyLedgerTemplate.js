@@ -203,6 +203,7 @@ td.left {
     print-color-adjust: exact;
   }
 }
+${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} table th,table td{padding-inline:2px;overflow-wrap:anywhere}" : ""}
 </style>
 </head>
 
@@ -280,7 +281,7 @@ td.left {
           ${escapeHtml(t("billNo", lang))}
         </th>
 
-        <th style="width:25%">
+        <th style="width:${data.showDays ? 18 : 25}%">
           ${escapeHtml(t("source", lang))}
         </th>
 
@@ -295,6 +296,7 @@ td.left {
         <th style="width:15%">
           ${escapeHtml(t("balance", lang))}
         </th>
+          ${data.showDays ? '<th style="width:7%">' + escapeHtml(t("ledger.days", lang)) + "</th>" : ""}
       </tr>
     </thead>
 
@@ -351,6 +353,7 @@ td.left {
                     <td>
                       ${formatMoney(row.balance)}
                     </td>
+                      ${data.showDays ? '<td dir="ltr">' + (row.days ?? "") + "</td>" : ""}
 
                   </tr>
                 `;
@@ -358,7 +361,7 @@ td.left {
               .join("")
           : `
             <tr>
-              <td colspan="6">
+              <td colspan="${data.showDays ? 7 : 6}">
                 ${escapeHtml(t("ledger.noTransactions", lang))}
               </td>
             </tr>
@@ -382,6 +385,7 @@ td.left {
         <td>
           ${formatMoney(summary.closingBalance)}
         </td>
+          ${data.showDays ? "<td></td>" : ""}
 
       </tr>
 

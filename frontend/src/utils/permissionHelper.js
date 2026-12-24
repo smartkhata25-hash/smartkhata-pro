@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 // 📁 src/utils/permissionHelper.js
 
 import { isModuleEnabled, MODULE_KEYS } from './moduleConfig';
@@ -303,6 +304,7 @@ export const updateStoredPermissions = (permissions = []) => {
 // LOGOUT / CLEAR SESSION
 
 export const clearAuthStorage = () => {
+  clearTradingLedgerCache();
   localStorage.removeItem('token');
   localStorage.removeItem('userId');
   localStorage.removeItem('user');

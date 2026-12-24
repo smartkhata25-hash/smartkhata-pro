@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
@@ -1091,6 +1092,7 @@ const TopHeader = ({
                 onClick={async () => {
                   await clearOfflineRead();
                   clearInstallmentsMasterCache();
+                  clearTradingLedgerCache();
                   localStorage.removeItem('token');
                   localStorage.removeItem('userId');
                   localStorage.removeItem('user');

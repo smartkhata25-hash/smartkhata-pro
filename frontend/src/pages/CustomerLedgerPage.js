@@ -1,3 +1,4 @@
+import useTradingLedger from '../hooks/useTradingLedger';
 import { localInvoiceOptions, tradingLocal, useTradingLocal } from '../offline/tradingData';
 // 📁 src/pages/CustomerLedgerPage.js
 
@@ -52,13 +53,13 @@ export default function CustomerLedgerPage() {
   const [customers, setCustomers] = useState([]);
 
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [ledger, setLedger] = useState([]);
+  const [legacyLedger, setLedger] = useState([]);
 
-  const [opening, setOpening] = useState(0);
+  const [legacyOpening, setOpening] = useState(0);
 
   const currentYear = new Date().getFullYear();
 
-  const [loading, setLoading] = useState(false);
+  const [legacyLoading, setLoading] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [pdfLoading, setPdfLoading] = React.useState(false);
 
@@ -75,6 +76,15 @@ export default function CustomerLedgerPage() {
   );
 
   const { search, cid, customerName, start, end } = pageMemory;
+
+  const online = !isTravelLedger && !local;
+  const activeCustomer = customerId && String(customerId) !== String(cid) ? '' : cid;
+  const trading = useTradingLedger('customer', activeCustomer, start, end, online);
+  const { reload } = trading;
+  const ledger = online ? trading.ledger : legacyLedger;
+  const loading = online ? trading.loading : legacyLoading;
+  const opening = online ? trading.opening : legacyOpening;
+
 
   const setSearch = useCallback((value) => updatePageField('search', value), [updatePageField]);
 
@@ -108,7 +118,7 @@ export default function CustomerLedgerPage() {
     localStorage.setItem('ledgerPrintSize', printSize);
   }, [printSize]);
 
-  const dateFilteredLedger = ledger.filter((e) => {
+  const dateFilteredLedger = online ? ledger : ledger.filter((e) => {
     if (local || (!start && !end)) return true;
 
     const d = new Date(e.date);
@@ -121,8 +131,8 @@ export default function CustomerLedgerPage() {
     return true;
   });
 
-  const totalDebit = dateFilteredLedger.reduce((sum, e) => sum + (e.debit || 0), 0);
-  const totalCredit = dateFilteredLedger.reduce((sum, e) => sum + (e.credit || 0), 0);
+  const totalDebit = online ? trading.debit : dateFilteredLedger.reduce((sum, e) => sum + (e.debit || 0), 0);
+  const totalCredit = online ? trading.credit : dateFilteredLedger.reduce((sum, e) => sum + (e.credit || 0), 0);
   const totalMoneyIn = isTravelLedger ? totalCredit : totalDebit;
   const totalMoneyOut = isTravelLedger ? totalDebit : totalCredit;
   const closingBalance =
@@ -235,14 +245,14 @@ export default function CustomerLedgerPage() {
 
   const handleLedgerDeleted = useCallback(async () => {
     await Promise.all([
-      load(cid, start, end),
+      online ? reload() : load(cid, start, end),
       axios
         .get(`${process.env.REACT_APP_API_BASE_URL}/api/customers`, {
           headers: { Authorization: `Bearer ${token}` },
         })
         .then((response) => setCustomers(Array.isArray(response.data) ? response.data : [])),
     ]);
-  }, [cid, start, end, load, token]);
+  }, [online, reload, cid, start, end, load, token]);
   const tradingLedgerDelete = useTradingLedgerDelete({
     enabled: !isTravelLedger,
     onDeleted: handleLedgerDeleted,
@@ -291,8 +301,8 @@ export default function CustomerLedgerPage() {
       return;
     }
 
-    load(cid, start, end);
-  }, [customerId, cid, customers, start, end, load]);
+    if (!online) load(cid, start, end);
+  }, [online, customerId, cid, customers, start, end, load]);
 
   const print = async () => {
     if (!cid) return;
@@ -300,6 +310,7 @@ export default function CustomerLedgerPage() {
     const query = buildPrintQuery({
       startDate: start || '',
       endDate: end || '',
+      ...(trading.days ? { days: 1 } : {}),
       size: printSize,
       lang: getCurrentLanguage(),
     });
@@ -413,7 +424,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {local && !localLedgerState ? '—' : formatMoneyDisplay(totalMoneyIn)}
+              {(online && (loading || trading.status)) || (local && !localLedgerState) ? '—' : formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -437,7 +448,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.totalCredit')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {local && !localLedgerState ? '—' : formatMoneyDisplay(totalMoneyOut)}
+              {(online && (loading || trading.status)) || (local && !localLedgerState) ? '—' : formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 
@@ -461,7 +472,7 @@ export default function CustomerLedgerPage() {
               {t('ledger.closing')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
-              {local && !localLedgerState ? '—' : formatMoneyDisplay(closingBalance)}
+              {(online && (loading || trading.status)) || (local && !localLedgerState) ? '—' : formatMoneyDisplay(closingBalance)}
               {local && !localLedgerState?.complete && <span className="block text-xs font-normal">{getCurrentLanguage() === 'ur'
                 ? (localLedgerState ? 'محفوظ ابتدائی بیلنس اور مقامی اندراجات' : 'تصدیق شدہ مقامی کھاتہ دستیاب نہیں')
                 : (localLedgerState ? 'Opening snapshot and local entries only' : 'Verified offline ledger unavailable')}</span>}
@@ -477,7 +488,7 @@ export default function CustomerLedgerPage() {
                 width: 'fit-content',
               }}
             >
-              {balanceStatus}
+              {online && (loading || trading.status) ? '' : balanceStatus}
             </div>
           </div>
         </>
@@ -634,6 +645,7 @@ export default function CustomerLedgerPage() {
                 const query = buildPrintQuery({
                   startDate: start || '',
                   endDate: end || '',
+                  ...(trading.days ? { days: 1 } : {}),
                   size: printSize,
                   lang: getCurrentLanguage(),
                 });
@@ -794,7 +806,8 @@ export default function CustomerLedgerPage() {
               }}
               onClick={() => {
                 if (!cid) return;
-                load(cid, start, end);
+                if (online) reload();
+                else load(cid, start, end);
               }}
             >
               {t('load')}
@@ -821,9 +834,7 @@ export default function CustomerLedgerPage() {
                 setStart(defaultStart);
                 setEnd(defaultEnd);
 
-                if (cid) {
-                  load(cid, defaultStart, defaultEnd);
-                }
+                if (cid && !online) load(cid, defaultStart, defaultEnd);
               }}
             >
               {t('common.clear')}
@@ -844,6 +855,7 @@ export default function CustomerLedgerPage() {
           }}
         >
           <LedgerTable
+            tradingColumns={trading.columns}
             ledgerData={dateFilteredLedger}
             search={search}
             openingBalance={opening}
@@ -934,7 +946,9 @@ export default function CustomerLedgerPage() {
           />
         </div>
 
-        {!loading && cid && ledger.length === 0 && <p>{t('ledger.noTransactions')}</p>}
+        {online && loading && <p role="status">{t('common.loading')}</p>}
+        {trading.status && <p role="alert">{t(trading.status)}</p>}
+        {!trading.status && !loading && cid && ledger.length === 0 && <p>{t('ledger.noTransactions')}</p>}
       </>
       <WhatsAppShareModal
         open={showShareModal}
@@ -949,6 +963,7 @@ export default function CustomerLedgerPage() {
           const query = buildPrintQuery({
             startDate: start || '',
             endDate: end || '',
+            ...(trading.days ? { days: 1 } : {}),
             size: printSize,
             lang: getCurrentLanguage(),
           });

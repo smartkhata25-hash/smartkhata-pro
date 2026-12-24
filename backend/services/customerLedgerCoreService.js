@@ -392,7 +392,7 @@ const getCustomerLedgerCore = async ({
           "description",
           "sourceType",
           "originModule",
-          "lines",
+          "lines.account lines.type lines.amount lines.paymentType",
           "paymentType",
           "attachmentUrl",
           "attachmentType",

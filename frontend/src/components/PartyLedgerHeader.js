@@ -34,6 +34,8 @@ const PartyLedgerHeader = ({
   printSize = 'A5',
   moduleScope = '',
   showAgingLedger = true,
+  showDays = false,
+  ledgerPending = false,
 }) => {
   const showLedgerError = useTravelScopedFeedback(moduleScope);
   const totalMoneyIn = moduleScope === 'travel' ? totalCredit : totalDebit;
@@ -53,6 +55,7 @@ const PartyLedgerHeader = ({
     const params = new URLSearchParams({
       startDate: start || '',
       endDate: end || '',
+      ...(showDays ? { days: 1 } : {}),
       size: printSize || 'A5',
       lang: getCurrentLanguage(),
     });
@@ -529,7 +532,7 @@ const PartyLedgerHeader = ({
               {t('ledger.totalDebit')}
             </div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalMoneyIn)}
+              {ledgerPending ? '\u2014' : formatMoneyDisplay(totalMoneyIn)}
             </div>
           </div>
 
@@ -543,7 +546,7 @@ const PartyLedgerHeader = ({
           >
             <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('ledger.totalCredit')}</div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(totalMoneyOut)}
+              {ledgerPending ? '\u2014' : formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 
@@ -560,7 +563,7 @@ const PartyLedgerHeader = ({
             </div>
 
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
-              {formatMoneyDisplay(closingBalance)}
+              {ledgerPending ? '\u2014' : formatMoneyDisplay(closingBalance)}
             </div>
 
             {!isMobile && (
@@ -593,6 +596,7 @@ const PartyLedgerHeader = ({
           const queryParams = new URLSearchParams({
             startDate: start || '',
             endDate: end || '',
+            ...(showDays ? { days: 1 } : {}),
             size: printSize || 'A5',
             lang: getCurrentLanguage(),
           });

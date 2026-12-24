@@ -1,3 +1,4 @@
+const { addLedgerDays } = require("../services/tradingLedgerDays");
 // 📁 controllers/partyLedgerPrintController.js
 
 const mongoose = require("mongoose");
@@ -318,6 +319,7 @@ const getPartyLedgerHtml = async (req, res) => {
       header,
     });
 
+    if (!moduleScope || moduleScope === "trading") await addLedgerDays(req, "party", rawData.ledger, built);
     built.lang = lang || "ur";
 
     const html = generatePartyLedgerHTML(built, size || "A5");
@@ -365,6 +367,7 @@ const generatePartyLedgerPdf = async (req, res) => {
       header,
     });
 
+    if (!moduleScope || moduleScope === "trading") await addLedgerDays(req, "party", rawData.ledger, built);
     built.lang = lang || "ur";
 
     const html = generatePartyLedgerHTML(built, size || "A5");

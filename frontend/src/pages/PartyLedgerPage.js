@@ -1,3 +1,4 @@
+import useTradingLedger from '../hooks/useTradingLedger';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -34,16 +35,16 @@ const PartyLedgerPage = () => {
   const isTravelLedger = moduleScope === 'travel';
 
   const [parties, setParties] = useState([]);
-  const [ledger, setLedger] = useState([]);
+  const [legacyLedger, setLedger] = useState([]);
 
-  const [summary, setSummary] = useState({
+  const [legacySummary, setSummary] = useState({
     opening: 0,
     debit: 0,
     credit: 0,
     closing: 0,
   });
 
-  const [loading, setLoading] = useState(false);
+  const [legacyLoading, setLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const ledgerRequestRef = useRef({ sequence: 0, inFlightKey: '', entityId: '', hasData: false });
 
@@ -57,6 +58,15 @@ const PartyLedgerPage = () => {
   );
 
   const { selectedPartyId, partyName, startDate, endDate, search } = pageMemory;
+
+  const online = !isTravelLedger;
+  const activeParty = partyId && String(partyId) !== String(selectedPartyId) ? '' : selectedPartyId;
+  const trading = useTradingLedger('party', activeParty, startDate, endDate, online);
+  const { reload } = trading;
+  const ledger = online ? trading.ledger : legacyLedger;
+  const loading = online ? trading.loading : legacyLoading;
+  const summary = online ? trading : legacySummary;
+
 
   const setSelectedPartyId = useCallback(
     (value) => updatePageField('selectedPartyId', value || ''),
@@ -171,10 +181,10 @@ const PartyLedgerPage = () => {
 
   const handleLedgerDeleted = useCallback(async () => {
     await Promise.all([
-      loadLedger(selectedPartyId, startDate, endDate),
+      online ? reload() : loadLedger(selectedPartyId, startDate, endDate),
       fetchParties().then((rows) => setParties(Array.isArray(rows) ? rows : [])),
     ]);
-  }, [selectedPartyId, startDate, endDate, loadLedger]);
+  }, [online, reload, selectedPartyId, startDate, endDate, loadLedger]);
   const tradingLedgerDelete = useTradingLedgerDelete({
     enabled: !isTravelLedger,
     onDeleted: handleLedgerDeleted,
@@ -218,8 +228,8 @@ const PartyLedgerPage = () => {
       setPartyName(selected.name);
     }
 
-    loadLedger(selectedPartyId, startDate, endDate);
-  }, [partyId, selectedPartyId, parties, startDate, endDate, loadLedger, setPartyName]);
+    if (!online) loadLedger(selectedPartyId, startDate, endDate);
+  }, [online, partyId, selectedPartyId, parties, startDate, endDate, loadLedger, setPartyName]);
   const totalDebit = summary.debit;
   const totalCredit = summary.credit;
   const closingBalance = summary.closing;
@@ -335,6 +345,8 @@ const PartyLedgerPage = () => {
     <PageLayout
       headerContent={
         <PartyLedgerHeader
+          showDays={trading.days}
+          ledgerPending={online && Boolean(loading || trading.status)}
           parties={parties}
           partyId={selectedPartyId}
           setPartyId={setSelectedPartyId}
@@ -342,15 +354,20 @@ const PartyLedgerPage = () => {
           end={endDate}
           setStart={setStartDate}
           setEnd={setEndDate}
-          load={(id, start, end) =>
-            loadLedger(id || selectedPartyId, start ?? startDate, end ?? endDate)
-          }
+          load={(id, start, end) => {
+            if (!online) return loadLedger(id || selectedPartyId, start ?? startDate, end ?? endDate);
+            if (partyId && id && String(id) !== String(partyId)) {
+              navigate('/party-ledger/' + id, { replace: true });
+            } else if (id === selectedPartyId && start === startDate && end === endDate) {
+              reload();
+            }
+          }}
           setSearch={setSearch}
           navigate={navigate}
           totalDebit={totalDebit}
           totalCredit={totalCredit}
           closingBalance={closingBalance}
-          balanceStatus={balanceStatus}
+          balanceStatus={online && (loading || trading.status) ? '' : balanceStatus}
           balanceColor={balanceColor}
           isMobile={window.innerWidth <= 768}
           onBack={() => navigate(isTravelLedger ? '/travel/parties' : '/parties')}
@@ -396,7 +413,8 @@ const PartyLedgerPage = () => {
           </div>
         )}
 
-        {!loading && selectedPartyId && ledger.length === 0 && (
+        {trading.status && <p role="alert">{t(trading.status)}</p>}
+        {!trading.status && !loading && selectedPartyId && ledger.length === 0 && (
           <div
             style={{
               padding: 30,
@@ -417,6 +435,7 @@ const PartyLedgerPage = () => {
             }}
           >
             <LedgerTable
+              tradingColumns={trading.columns}
               ledgerData={ledger}
               search={search}
               openingBalance={opening}

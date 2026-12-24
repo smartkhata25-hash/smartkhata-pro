@@ -1,3 +1,4 @@
+const { addLedgerDays } = require("../services/tradingLedgerDays");
 const {
   getCustomerLedgerCore,
 } = require("../services/customerLedgerCoreService");
@@ -35,6 +36,7 @@ const buildCustomerLedgerDocument = async (req, outputType = "print") => {
     showDescription: moduleScope === "travel",
   });
 
+  if (!moduleScope || moduleScope === "trading") await addLedgerDays(req, "customer", rawData.ledger, built);
   built.lang = lang || "ur";
 
   return built;

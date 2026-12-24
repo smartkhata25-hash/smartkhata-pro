@@ -1,3 +1,4 @@
+import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { Outlet, useLocation } from 'react-router-dom';
@@ -450,6 +451,7 @@ const MainLayout = () => {
         if (!res.ok) {
           if (res.status === 401 || res.status === 403) await endOfflineSession();
           clearInstallmentsMasterCache();
+          clearTradingLedgerCache();
           localStorage.removeItem('token');
 
           localStorage.removeItem('userId');

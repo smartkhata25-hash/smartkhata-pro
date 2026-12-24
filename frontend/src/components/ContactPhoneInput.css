@@ -1,0 +1,44 @@
+.contact-phone-field {
+  position: relative;
+}
+
+.contact-phone-field > input[name="phone"] {
+  padding-inline-end: 42px !important;
+}
+
+.contact-phone button {
+  color: #1d4ed8;
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.contact-phone-field > button {
+  position: absolute;
+  inset-inline-end: 1px;
+  inset-block: 1px;
+  width: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 5px;
+}
+
+.contact-phone-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.contact-phone-choices small {
+  width: 100%;
+}
+
+.contact-phone-choices button {
+  background: #eff6ff;
+  padding: 5px 9px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}

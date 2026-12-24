@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ContactPhoneInput from './ContactPhoneInput';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 
@@ -283,12 +284,17 @@ const SupplierForm = ({ onSubmit, initialData = {}, onCancel, localProfileOnly =
             style={input}
           />
 
-          <input
-            type="text"
-            name="phone"
+          <ContactPhoneInput
+            key={initialData?._id || 'new'}
+            enabled={
+              (!initialData?.moduleScope || initialData.moduleScope === 'trading') &&
+              (isEditMode ? canEditSuppliers : canCreateSuppliers)
+            }
+            isEditMode={isEditMode}
+            formData={formData}
+            setFormData={setFormData}
             className="supplier-form-control"
             placeholder={t('phone')}
-            value={formData.phone}
             onChange={handleChange}
             style={input}
           />

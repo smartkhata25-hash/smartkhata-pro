@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ContactPhoneInput from './ContactPhoneInput';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 
@@ -274,12 +275,17 @@ const CustomerForm = ({ onSubmit, initialData = {}, onCancel, localProfileOnly =
             style={input}
           />
 
-          <input
-            type="text"
-            name="phone"
+          <ContactPhoneInput
+            key={initialData?._id || 'new'}
+            enabled={
+              (!initialData?.moduleScope || initialData.moduleScope === 'trading') &&
+              (isEditMode ? canEditCustomers : canCreateCustomers)
+            }
+            isEditMode={isEditMode}
+            formData={formData}
+            setFormData={setFormData}
             className="customer-form-control"
             placeholder={t('customer.phoneOptional')}
-            value={formData.phone}
             onChange={handleChange}
             style={input}
           />

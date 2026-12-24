@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import ContactPhoneInput from './ContactPhoneInput';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 
@@ -307,12 +308,17 @@ const PartyForm = ({ onSubmit, initialData = {}, onCancel, localProfileOnly = fa
             </div>
           )}
 
-          <input
-            type="text"
-            name="phone"
+          <ContactPhoneInput
+            key={initialData?._id || 'new'}
+            enabled={
+              (!initialData?.moduleScope || initialData.moduleScope === 'trading') &&
+              (isEditMode ? canEditParties : canCreateParties)
+            }
+            isEditMode={isEditMode}
+            formData={formData}
+            setFormData={setFormData}
             className="party-form-control"
             placeholder="Phone"
-            value={formData.phone}
             onChange={handleChange}
             style={input}
           />

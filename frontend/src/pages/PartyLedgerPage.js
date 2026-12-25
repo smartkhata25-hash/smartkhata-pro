@@ -1,3 +1,4 @@
+import { useTradingLocal } from '../offline/tradingData';
 import useTradingLedger from '../hooks/useTradingLedger';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -59,6 +60,7 @@ const PartyLedgerPage = () => {
 
   const { selectedPartyId, partyName, startDate, endDate, search } = pageMemory;
 
+  const offlineWriter = useTradingLocal();
   const online = !isTravelLedger;
   const activeParty = partyId && String(partyId) !== String(selectedPartyId) ? '' : selectedPartyId;
   const trading = useTradingLedger('party', activeParty, startDate, endDate, online);
@@ -436,6 +438,7 @@ const PartyLedgerPage = () => {
           >
             <LedgerTable
               tradingColumns={trading.columns}
+              onSaleRefund={offlineWriter ? undefined : navigate}
               ledgerData={ledger}
               search={search}
               openingBalance={opening}

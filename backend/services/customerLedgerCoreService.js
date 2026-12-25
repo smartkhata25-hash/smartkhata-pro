@@ -266,6 +266,7 @@ const sumAccountLines = (entries, accountObjectId) => {
         attachmentType: entry.attachmentType || "",
         invoiceId: entry.invoiceId || null,
         invoiceModel: entry.invoiceModel || null,
+        ...(entry.isReversed || entry.isReversal || (entry.moduleScope && entry.moduleScope !== "trading") ? { refundBlocked: true } : {}),
         referenceId: entry.referenceId || null,
         moduleScope: entry.moduleScope || "trading",
       });
@@ -398,6 +399,7 @@ const getCustomerLedgerCore = async ({
           "attachmentType",
           "invoiceId",
           "invoiceModel",
+          "isReversed isReversal",
           "referenceId",
           "moduleScope",
         ].join(" "),

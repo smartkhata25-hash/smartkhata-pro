@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
 import RefundInvoiceForm from '../components/RefundInvoiceForm';
 import { t } from '../i18n/i18n';
 import { useTradingLocal } from '../offline/tradingData';
@@ -9,6 +9,8 @@ export default function RefundPage() {
   const local = useTradingLocal();
   const token = localStorage.getItem('token');
   const { id } = useParams();
+  const location = useLocation();
+  const sourceId = !id && !local ? new URLSearchParams(location.search).get('originalInvoiceId') : null;
 
   // 🔹 Selected IDs
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
@@ -94,6 +96,8 @@ export default function RefundPage() {
         {/* 🟩 RIGHT SIDE – Refund Form */}
         <div className="col-span-12 md:col-span-11">
           <RefundInvoiceForm
+            key={sourceId === null ? id || 'new' : location.key}
+            sourceId={sourceId}
             token={token}
             refundId={id}
             onCustomerChange={setSelectedCustomerId}

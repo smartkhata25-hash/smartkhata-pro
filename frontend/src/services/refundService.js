@@ -3,6 +3,13 @@ import { invalidateInvoiceFormOptionsSections } from './invoiceFormOptionsServic
 
 const REFUND_API_URL = `${process.env.REACT_APP_API_BASE_URL}/api/refunds`;
 
+export const getSaleRefundSource = async (id, token) => {
+  const { data } = await axios.get(`${REFUND_API_URL}/source/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return data;
+};
+
 export const createRefund = async (formData, token) => {
   try {
     const res = await axios.post(REFUND_API_URL, formData, {

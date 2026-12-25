@@ -112,7 +112,7 @@ export function unpackLedger(rows, type) {
   const debits = new Set();
   return rows.map(([_id, date, time, billNo, description, sourceType, originModule, sourceLabel,
     debit, credit, paymentType, attachmentUrl, attachmentType, invoiceId, invoiceModel, referenceId,
-    partyId, customerId, supplierId]) => {
+    partyId, customerId, supplierId, refundBlocked]) => {
     balance += debit - credit;
     const sequence = occurrences.get(_id) || 0;
     occurrences.set(_id, sequence + 1);
@@ -123,7 +123,7 @@ export function unpackLedger(rows, type) {
       _id, rowKey: _id + ':' + sequence, date, dateKey: businessDate(date),
       time, billNo, description, sourceType, originModule, sourceLabel, debit, credit, paymentType,
       attachmentUrl, attachmentType, invoiceId, invoiceModel, referenceId, partyId, customerId, supplierId,
-      moduleScope: 'trading', balance: type === 'party' ? Number(balance.toFixed(2)) : balance,
+      refundBlocked, moduleScope: 'trading', balance: type === 'party' ? Number(balance.toFixed(2)) : balance,
       runningBalance: Number(balance.toFixed(2)),
     };
   });

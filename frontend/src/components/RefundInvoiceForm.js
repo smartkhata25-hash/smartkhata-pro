@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { formatMoneyDisplay } from '../utils/money';
-import { createRefund, updateRefund, getRefundById, deleteRefund } from '../services/refundService';
-import { getInvoiceById } from '../services/salesService';
+import { getSaleRefundSource, createRefund, updateRefund, getRefundById, deleteRefund } from '../services/refundService';
+import { loadState } from '../utils/pageState';
+import { validSaleId } from './SaleRefundButton';
 import { getCustomerBalance } from '../services/customerLedgerService';
 import { getPartyBalance } from '../services/partyLedgerService';
 import {
@@ -28,8 +29,15 @@ import {
 } from '../utils/localDateTime';
 const API = process.env.REACT_APP_API_BASE_URL;
 
+const sourceErrorKey = error => {
+  const code = error?.response?.data?.code;
+  if ([401, 403].includes(error?.response?.status)) return 'saleRefund.denied';
+  return 'saleRefund.' + (['changed', 'policy', 'quantity', 'amount', 'history', 'exhausted'].includes(code) ? code : 'invalid');
+};
+
 const RefundInvoiceForm = ({
   token,
+  sourceId = null,
   onCustomerChange,
   onProductChange,
   salesHistory = [],
@@ -167,6 +175,89 @@ const RefundInvoiceForm = ({
   const localPreview = useLocalInvoicePreview();
   const [returnSource, setReturnSource] = useState(null);
   const [originalInvoiceId, setOriginalInvoiceId] = useState('');
+
+  const [linked, setLinked] = useState(null);
+  const [sourcePending, setSourcePending] = useState(false);
+  const [sourceError, setSourceError] = useState('');
+  const selection = useRef(0);
+  const submitting = useRef(false);
+  const autoLoad = useRef(null);
+  const direct = !id && !local && sourceId != null;
+  const allowSource = !local && canCreateRefunds && hasPermission('sales.view');
+  const canLink = !id && allowSource;
+  const selectSource = useCallback(async invoiceId => {
+    const request = ++selection.current;
+    setSourceError('');
+    setShowSearchModal(false);
+    if (!validSaleId(invoiceId)) {
+      setSourceError('saleRefund.invalid');
+      return;
+    }
+
+    setSourcePending(true);
+    try {
+      const sale = await getSaleRefundSource(invoiceId, token);
+      if (selection.current !== request) return;
+      if (sale._id !== invoiceId || !sale.revision || !sale.items?.length) {
+        setSourceError('saleRefund.invalid');
+        return;
+      }
+      const contactId = sale.partyId || sale.customerId;
+      setOriginalInvoiceId(sale._id);
+      setLinked({
+        id: sale._id, revision: sale.revision, billNo: sale.billNo, discount: sale.discount,
+        remainingAmount: sale.remainingAmount, count: sale.items.length,
+      });
+      setCustomerId(contactId);
+      setSelectedCustomerType(sale.partyId ? 'party' : 'customer');
+      setCustomerName(sale.customerName || '');
+      setCustomerPhone(sale.customerPhone || '');
+      setCustomerSuggestions([]);
+      setBillNo('');
+      setInvoiceDate(getBusinessDateInputValue());
+      setInvoiceTime(getCurrentTime());
+      setIsOpeningRefund(false);
+      setOpeningRefundAmount(0);
+      setRefundMethod('credit');
+      setAccountId('');
+      setPaymentType('cash');
+      setAttachments([]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setNotes('');
+      setItems(sale.items.map(row => ({
+        ...row, maxQuantity: row.quantity, total: Number(row.total).toFixed(2),
+      })));
+      onProductChange?.('');
+      onCustomerChange?.(contactId);
+    } catch (err) {
+      if (selection.current === request) setSourceError(sourceErrorKey(err));
+    } finally {
+      if (selection.current === request) setSourcePending(false);
+    }
+  }, [token, onCustomerChange, onProductChange]);
+
+  useEffect(() => {
+    if (!direct) return undefined;
+    if (!canLink) {
+      setSourceError('saleRefund.denied');
+      return undefined;
+    }
+    // Defer just until the effect is committed, including React's development remount.
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active || autoLoad.current === sourceId) return;
+      autoLoad.current = sourceId;
+      if (loadState('refund_invoice_draft') && !window.confirm(t('saleRefund.draft'))) {
+        navigate('/refunds/new', { replace: true });
+        return;
+      }
+      selectSource(sourceId);
+    });
+    return () => { active = false; };
+  }, [direct, sourceId, canLink, selectSource, navigate]);
+
+  useEffect(() => () => { selection.current += 1; }, []);
+
   const [isOpeningRefund, setIsOpeningRefund] = useState(false);
   const [openingRefundAmount, setOpeningRefundAmount] = useState(0);
   const [customerBalance, setCustomerBalance] = useState(0);
@@ -343,7 +434,7 @@ const RefundInvoiceForm = ({
 
   const handleItemChange = (index, field, value) => {
     const updated = [...items];
-    updated[index][field] = value;
+    updated[index] = { ...updated[index], [field]: value };
 
     if (field === 'quantity' || field === 'price') {
       const q = parseFloat(updated[index].quantity) || 0;
@@ -369,6 +460,10 @@ const RefundInvoiceForm = ({
   };
 
   const handleClear = () => {
+    selection.current++;
+    setSourcePending(false);
+    setSourceError('');
+    setLinked(null);
     clear();
 
     setItems(Array.from({ length: 20 }, () => blankRow()));
@@ -437,7 +532,7 @@ const RefundInvoiceForm = ({
   };
 
   useEffect(() => {
-    if (!id || !customerId) return;
+    if ((!id && !linked) || !customerId) return;
 
     let cancelled = false;
 
@@ -486,10 +581,14 @@ const RefundInvoiceForm = ({
     return () => {
       cancelled = true;
     };
-  }, [id, customerId, selectedCustomerType, customers]);
+  }, [id, customerId, selectedCustomerType, customers, linked]);
+  const completeSource = linked && items.length === linked.count &&
+    items.every(item => Number(item.quantity) === item.maxQuantity);
   const totalAmount = isOpeningRefund
     ? Number(openingRefundAmount || 0)
-    : items.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0);
+    : completeSource ? linked.remainingAmount
+      : linked ? Number(items.reduce((sum, row) => sum + Number(row.quantity || 0) * row.price, 0).toFixed(2))
+        : items.reduce((sum, item) => sum + (parseFloat(item.total) || 0), 0);
 
   const refundCustomerTotalBalance =
     refundMethod === 'credit'
@@ -510,6 +609,7 @@ const RefundInvoiceForm = ({
     accountId,
     paymentType,
     originalInvoiceId,
+    linked,
     isOpeningRefund,
     openingRefundAmount,
   };
@@ -544,7 +644,7 @@ const RefundInvoiceForm = ({
       blankRow()
     );
 
-    setItems([...loadedItems, ...emptyRows]);
+    setItems(data.linked ? loadedItems : [...loadedItems, ...emptyRows]);
 
     setBillNo(data.billNo || '');
 
@@ -568,6 +668,7 @@ const RefundInvoiceForm = ({
     setPaymentType(data.paymentType || 'cash');
 
     setOriginalInvoiceId(data.originalInvoiceId || '');
+    setLinked(data.linked || null);
 
     setIsOpeningRefund(data.isOpeningRefund === true);
 
@@ -600,7 +701,7 @@ const RefundInvoiceForm = ({
   }, []);
 
   const { clear } = useFormPersist(
-    !id ? 'refund_invoice_draft' : null,
+    !id && !direct ? 'refund_invoice_draft' : null,
     formState,
     restoreRefundDraft,
     {
@@ -634,7 +735,21 @@ const RefundInvoiceForm = ({
   };
 
   const handleSubmit = async (action) => {
-    if (saveLoading) return false;
+    if (saveLoading || submitting.current || sourcePending) return false;
+    if (direct && (!linked || !canLink)) return false;
+    if (!local && !id && originalInvoiceId && (!canLink || linked?.id !== originalInvoiceId)) {
+      alert(t('saleRefund.changed'));
+      return false;
+    }
+    if (linked && items.some(row => !Number.isFinite(Number(row.quantity)) ||
+        Number(row.quantity) < 0 || Number(row.quantity) > row.maxQuantity)) {
+      alert(t('saleRefund.quantity'));
+      return false;
+    }
+    if (linked?.discount && !completeSource) {
+      alert(t('saleRefund.policy'));
+      return false;
+    }
 
     if (id && !canEditRefunds) {
       alert('You do not have permission to edit sale refunds');
@@ -660,9 +775,11 @@ const RefundInvoiceForm = ({
       return false;
     }
 
-    const calculatedTotalAmount = isOpeningRefund
-      ? Number(openingRefundAmount || 0)
-      : items.reduce((sum, item) => sum + (parseFloat(item.total) || 0), 0);
+    const calculatedTotalAmount = totalAmount;
+    if (linked && (calculatedTotalAmount <= 0 || calculatedTotalAmount > linked.remainingAmount)) {
+      alert(t('saleRefund.amount'));
+      return false;
+    }
 
     if (filteredItems.length === 0 && !isOpeningRefund) {
       alert(t('alerts.addProduct'));
@@ -679,7 +796,7 @@ const RefundInvoiceForm = ({
         ? parties.find((party) => String(party._id) === String(customerId))
         : customers.find((customer) => String(customer._id) === String(customerId));
 
-    if (!selectedCustomer) {
+    if (!selectedCustomer && !linked) {
       alert(t('alerts.customerRequired'));
       return false;
     }
@@ -715,6 +832,7 @@ const RefundInvoiceForm = ({
     }
 
     try {
+      submitting.current = true;
       setSaveLoading(true);
 
       const formData = new FormData();
@@ -723,15 +841,16 @@ const RefundInvoiceForm = ({
 
       if (originalInvoiceId) {
         formData.append('originalInvoiceId', originalInvoiceId);
+        if (linked) formData.append('sourceRevision', linked.revision);
       }
 
       if (selectedCustomerType === 'party') {
         formData.append('partyId', customerId);
       } else {
-        formData.append('customerId', selectedCustomer._id);
+        formData.append('customerId', linked ? customerId : selectedCustomer._id);
       }
 
-      formData.append('customerName', selectedCustomer.name);
+      formData.append('customerName', linked ? customerName : selectedCustomer.name);
       formData.append('customerPhone', customerPhone || '');
       formData.append('invoiceDate', invoiceDate);
       formData.append('invoiceTime', safeTime);
@@ -749,7 +868,7 @@ const RefundInvoiceForm = ({
         JSON.stringify(
           filteredItems.map((item) => ({
             productId: item.productId?._id || item.productId,
-
+            ...(linked ? { sourceLine: item.sourceLine } : {}),
             quantity: Number(item.quantity),
             price: Number(item.price),
             total: Number(item.total),
@@ -783,7 +902,7 @@ const RefundInvoiceForm = ({
       clear();
 
       if (action === 'new') {
-        if (id) {
+        if (id || direct) {
           navigate('/refunds/new', { replace: true });
         }
 
@@ -800,7 +919,9 @@ const RefundInvoiceForm = ({
     } catch (err) {
       console.error('Refund Error:', err);
 
-      if (
+      if (linked && err?.response?.data?.code) {
+        alert(t(sourceErrorKey(err)));
+      } else if (
         err?.response?.data?.detail?.includes('E11000 duplicate key') ||
         err?.message?.includes('E11000')
       ) {
@@ -813,12 +934,20 @@ const RefundInvoiceForm = ({
 
       return false;
     } finally {
+      submitting.current = false;
       setSaveLoading(false);
     }
   };
 
   const handleInvoiceSelect = async (invoice) => {
     if (!invoice) return;
+
+    if (!local && !id) {
+      if (!canLink || submitting.current) return;
+      if ((shouldSaveRefundDraft(formState) || attachments.length) && !window.confirm(t('saleRefund.replace'))) return;
+      await selectSource(invoice._id);
+      return;
+    }
 
     let selectedInvoice = invoice;
 
@@ -830,14 +959,6 @@ const RefundInvoiceForm = ({
         setRefundMethod('credit');
       } catch {
         alert(t('sales.offlineReturnScope'));
-        return;
-      }
-    } else if (!Array.isArray(selectedInvoice.items) || selectedInvoice.items.length === 0) {
-      try {
-        selectedInvoice = await getInvoiceById(invoice._id, token);
-      } catch (err) {
-        console.error('Refund original invoice load failed:', err?.response?.data || err.message);
-        alert(err?.response?.data?.message || t('alerts.invoiceLoadFailed'));
         return;
       }
     }
@@ -1056,6 +1177,15 @@ const RefundInvoiceForm = ({
           </button>
         </div>
 
+        {sourcePending && <p role="status">{t('saleRefund.pending')}</p>}
+        {sourceError && <p role="alert" className="text-red-700">{t(sourceError)}</p>}
+        {linked && (
+          <p className="mb-2 text-sm">
+            {t('saleRefund.original')}: <bdi>{linked.billNo || originalInvoiceId}</bdi>
+            {linked.discount > 0 && <span> · {t('saleRefund.policy')} ({formatMoneyDisplay(linked.discount)})</span>}
+          </p>
+        )}
+        <fieldset disabled={sourcePending || (direct && !linked)} style={{ minWidth: 0 }}>
         <div className="grid grid-cols-4 gap-2 mb-4">
           <div className="relative">
             <input
@@ -1063,6 +1193,7 @@ const RefundInvoiceForm = ({
               className="border p-1 text-sm w-full"
               placeholder={t('customerName')}
               value={customerName}
+              readOnly={Boolean(linked)}
               onChange={handleCustomerInput}
               onKeyDown={handleCustomerKeyDown}
               autoComplete="off"
@@ -1105,7 +1236,7 @@ const RefundInvoiceForm = ({
           <input
             className="border p-1 text-sm bg-gray-100"
             placeholder={t('purchase.refundBillNo')}
-            value={billNo}
+            value={linked ? t('saleRefund.automatic') : billNo}
             readOnly
           />
 
@@ -1282,7 +1413,12 @@ const RefundInvoiceForm = ({
                 {items.map((item, idx) => (
                   <tr key={idx} className="even:bg-gray-50">
                     <td className="border p-1">
-                      <ProductDropdown
+                      {linked ? (
+                        <div>
+                          <bdi>{item.name}</bdi>
+                          <small className="block">{[item.description, item.unit].filter(Boolean).join(' · ')}</small>
+                        </div>
+                      ) : <ProductDropdown
                         productList={productList}
                         value={item.name}
                         onSelect={(selectedProduct) => {
@@ -1308,26 +1444,32 @@ const RefundInvoiceForm = ({
                           setItems(updated);
                           onProductChange && onProductChange(selectedProduct._id);
                         }}
-                      />
+                      />}
                     </td>
                     <td className="border p-1">
                       <input
                         type="number"
+                        min={linked ? 0 : undefined}
+                        max={linked ? item.maxQuantity : undefined}
+                        step={linked ? "any" : undefined}
                         value={item.quantity || ''}
                         onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
                         onWheel={(e) => e.target.blur()}
                         className="w-full text-center no-spinner"
                       />
+                      {linked && <small>{t('saleRefund.remaining')}: {item.maxQuantity}</small>}
                     </td>
                     <td className="border p-1">
                       <input
                         type="number"
+                        readOnly={Boolean(linked)}
                         value={item.price || ''}
                         onChange={(e) => {
                           handleItemChange(idx, 'price', e.target.value);
                         }}
                         onWheel={(e) => e.target.blur()}
                         onBlur={() => {
+                          if (linked) return;
                           const updated = [...items];
                           const q = parseFloat(updated[idx].quantity) || 0;
                           const p = parseFloat(updated[idx].price) || 0;
@@ -1337,7 +1479,15 @@ const RefundInvoiceForm = ({
                         className="w-full text-center no-spinner"
                       />
                     </td>
-                    <td className="border p-1 text-center">{item.total || '0.00'}</td>
+                    <td className="border p-1 text-center">
+                      {item.total || '0.00'}
+                      {linked && (
+                        <button type="button" className="mx-2 text-red-600" title={t('saleRefund.remove')}
+                          aria-label={t('saleRefund.remove')} onClick={() => setItems(rows => rows.filter((_, i) => i !== idx))}>
+                          ×
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1350,9 +1500,10 @@ const RefundInvoiceForm = ({
         <div className="sticky bottom-0 bg-white border-t py-3 flex flex-col md:flex-row md:justify-between md:items-center gap-2 px-4">
           {/* LEFT SIDE — Find + Print + PDF */}
           <div className="flex flex-wrap items-center gap-2 order-2 md:order-none">
-            {canViewRefunds && (
+            {canViewRefunds && (local || canLink) && (
               <button
                 type="button"
+                disabled={saveLoading}
                 onClick={() => setShowSearchModal(true)}
                 className="flex items-center gap-1 px-2 md:px-4 py-1.5 md:py-2 rounded-lg md:rounded-xl
 bg-gradient-to-r from-blue-700 to-blue-500
@@ -1549,7 +1700,7 @@ text-white transition-all duration-300 text-xs md:text-sm font-semibold shadow-m
             <button
               type="button"
               disabled={editLoading || saveLoading}
-              onClick={handleRevert}
+              onClick={direct ? () => navigate(-1) : handleRevert}
               className="px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
 bg-gradient-to-r from-gray-600 to-gray-500
 text-white
@@ -1558,7 +1709,7 @@ transition-all duration-300 font-medium
 shadow-sm hover:shadow-md
 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {editLoading ? '⏳ Loading...' : id ? t('common.revert') : t('clear')}
+              {editLoading ? '⏳ Loading...' : direct ? t('saleRefund.back') : id ? t('common.revert') : t('clear')}
             </button>
             {/* 💰 Total Amount */}
             <div className="flex items-center gap-2 text-xs md:text-sm font-semibold text-gray-700 order-1 md:order-none">
@@ -1881,6 +2032,10 @@ disabled:opacity-60 disabled:cursor-not-allowed"
           </div>
         )}
 
+        </fieldset>
+        {direct && !linked && !sourcePending && (
+          <button type="button" className="btn btn-secondary" onClick={() => navigate(-1)}>{t('saleRefund.back')}</button>
+        )}
         {canViewRefunds && showSearchModal && (
           <InvoiceSearchModal
             retainedOnly={local}

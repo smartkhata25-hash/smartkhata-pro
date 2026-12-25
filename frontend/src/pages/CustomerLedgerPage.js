@@ -856,6 +856,7 @@ export default function CustomerLedgerPage() {
         >
           <LedgerTable
             tradingColumns={trading.columns}
+            onSaleRefund={local || offlineWriter ? undefined : navigate}
             ledgerData={dateFilteredLedger}
             search={search}
             openingBalance={opening}

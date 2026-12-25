@@ -2,48 +2,57 @@
   display: none;
 }
 
-.table-wrapper {
-  display: flex;
-  flex-direction: column;
+.table-wrapper.ledger-scroll {
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  -webkit-overflow-scrolling: touch;
 }
 
-.ledger-fixed-layout {
+.ledger-scroll .ledger-unified {
   table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 0;
 }
 
-.ledger-fixed-layout .col-date {
-  width: 110px;
+.ledger-unified thead th,
+.ledger-unified tfoot td {
+  position: sticky;
+  z-index: 2;
+  background-color: #fff;
 }
 
-.ledger-fixed-layout .col-time {
-  width: 80px;
-}
-
-.ledger-fixed-layout .col-billNo,
-.ledger-fixed-layout .col-source {
-  width: 130px;
-}
-
-.ledger-fixed-layout .col-via,
-.ledger-fixed-layout .col-attachment,
-.ledger-fixed-layout .col-actions {
-  width: 110px;
-}
-
-.ledger-fixed-layout .col-description {
-  width: 230px;
-}
-
-.ledger-fixed-layout .col-debit,
-.ledger-fixed-layout .col-credit,
-.ledger-fixed-layout .col-balance {
-  width: 130px;
-}
-
-.ledger-fixed-layout .col-days {
-  width: 52px;
+.ledger-unified thead th { top: 0; }
+.ledger-unified tfoot td { bottom: 0; background-color: #f1f5f9; }
+.ledger-unified .col-date,
+.ledger-unified .col-days {
+  white-space: nowrap;
+  padding-inline: 4px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.ledger-unified .col-actions { padding-inline: 4px; }
+.ledger-unified .ledger-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.ledger-unified .ledger-actions button {
+  flex: none;
+}
+.ledger-unified .ledger-actions button:has(svg) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 !important;
+  width: 32px;
+  height: 32px;
+  min-width: 0;
 }
 
 .ledger-fixed-layout tr.trading-window-row > td {

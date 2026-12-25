@@ -54,7 +54,7 @@ jest.mock('../utils/whatsappPdf', () => ({ sendPdfToWhatsApp: jest.fn() }));
 
 const rows = [
   ['opening', '2026-01-01T01:00:00Z', '', 'Old', '', 'opening_balance', '', '', 50, 0],
-  ['bill', '2026-01-02T01:00:00Z', '', 'Test-123', '', 'sale_invoice', '', '', 100, 0],
+  ['bill', '2026-01-02T01:00:00Z', '', 'Test-123', '', 'sale_invoice', '', '', 100, 0, '', '', '', 'aaaaaaaaaaaaaaaaaaaaaaaa', 'Invoice'],
   ['receipt', '2026-01-03T01:00:00Z', '', 'Receipt', '', 'receive_payment', '', '', 0, 60],
 ];
 beforeEach(() => {
@@ -83,6 +83,12 @@ test.each([
   ['party', PartiesPage, PartyLedgerPage],
 ])('%s embedded and standalone share verified revisions and Days', async (type, Embedded, Standalone) => {
   const { unmount } = render(<Embedded />);
+  await screen.findByText('02/01/26');
+  const embeddedCount = requests().length;
+  fireEvent.scroll(screen.getByRole('table'));
+  fireEvent.click(screen.getByRole('button', { name: 'Sale Refund' }));
+  expect(mockNavigate).toHaveBeenLastCalledWith('/refunds/new?originalInvoiceId=aaaaaaaaaaaaaaaaaaaaaaaa');
+  expect(requests()).toHaveLength(embeddedCount);
   await screen.findByRole('cell', { name: '150' });
   expect(within(screen.getAllByRole('rowgroup')[1]).getAllByRole('row')).toHaveLength(2);
   expect(requests()).toHaveLength(1);
@@ -112,6 +118,12 @@ test.each([
   unmount();
 
   const { unmount: closeStandalone } = render(<Standalone />);
+  await screen.findByText('02/01/26');
+  const requestCount = requests().length;
+  fireEvent.scroll(screen.getByRole('table'));
+  fireEvent.click(screen.getByRole('button', { name: 'Sale Refund' }));
+  expect(mockNavigate).toHaveBeenLastCalledWith('/refunds/new?originalInvoiceId=aaaaaaaaaaaaaaaaaaaaaaaa');
+  expect(requests()).toHaveLength(requestCount);
   await screen.findByRole('cell', { name: '1' });
   expect(requests()).toHaveLength(4);
   expect(requests()[2][1].params).toEqual({ compact: 1, revision: 'v1' });

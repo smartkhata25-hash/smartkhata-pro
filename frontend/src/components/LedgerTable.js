@@ -1,9 +1,11 @@
+import SaleRefundButton, { ledgerSaleId, refundPath } from './SaleRefundButton';
+import { hasPermission } from '../utils/permissionHelper';
 import React, { useState, useLayoutEffect, useMemo, useRef } from 'react';
 import { FaEdit, FaTrash } from 'react-icons/fa';
 import { formatMoneyDisplay } from '../utils/money';
 import { t } from '../i18n/i18n';
 import './LedgerTable.css';
-import { formatBusinessDateForDisplay } from '../utils/localDateTime';
+import { getBusinessDateInputValue, formatBusinessDateForDisplay } from '../utils/localDateTime';
 import { formatDocumentReference, formatReferenceText } from '../utils/referenceDisplay';
 
 const FILE_BASE_URL = process.env.REACT_APP_API_BASE_URL;
@@ -54,6 +56,11 @@ const COLUMN_CONFIG = {
   actions: { hideable: false },
 };
 
+const columnWidths = {
+  date: 110, time: 80, billNo: 130, source: 130, via: 110, description: 230,
+  debit: 130, credit: 130, balance: 130, days: 52, attachment: 110, actions: 134,
+};
+
 const LedgerTable = ({
   ledgerData = [],
   search = '',
@@ -66,15 +73,15 @@ const LedgerTable = ({
   deletingEntryId = '',
   onRowClick,
   tradingColumns,
+  onSaleRefund,
   visibleColumns = ALL_COLUMNS,
   compactActions = false,
 }) => {
   const STORAGE_KEY = 'ledger_visible_columns';
 
-  const tableEndRef = useRef(null);
   const bodyScrollRef = useRef(null);
   const usesCompactRowActions = (entry) =>
-    compactActions || Boolean(onDeleteEntry && canDeleteEntry?.(entry));
+    compactActions || Boolean(tradingColumns) || Boolean(onDeleteEntry && canDeleteEntry?.(entry));
   const canEditRow = (entry) => Boolean(onEdit && (!canEditEntry || canEditEntry(entry)));
   /* 👁️ Visible Columns State */
   const [columns, setColumns] = useState(() => {
@@ -88,6 +95,10 @@ const LedgerTable = ({
   if (tradingColumns) order.splice(order.indexOf('balance') + 1, 0, 'days');
   const shown = col => col === 'days' ? tradingColumns?.days : columns.includes(col);
   const isTrading = Boolean(tradingColumns);
+  const allowRefund = isTrading && onSaleRefund && hasPermission('refunds.create') && hasPermission('sales.view');
+  const activeColumns = order.filter(shown);
+  const widths = { ...columnWidths, date: isTrading ? 94 : 110 };
+  const tableWidth = activeColumns.reduce((sum, col) => sum + widths[col], 0);
   const filteredData = useMemo(() => {
     const s = search.toLowerCase().trim();
     if (!s && isTrading) return ledgerData;
@@ -188,7 +199,7 @@ const LedgerTable = ({
 
   const spacer = height => height > 0 && (
     <tr aria-hidden="true" className="ledger-spacer">
-      <td colSpan={order.filter(shown).length} style={{ height, padding: 0, border: 0 }} />
+      <td colSpan={activeColumns.length} style={{ height, padding: 0, border: 0 }} />
     </tr>
   );
   return (
@@ -230,21 +241,22 @@ const LedgerTable = ({
         })}
       </div>
 
-      {/* 🔁 TABLE SCROLL CONTAINER */}
 
       <div
-        className="table-wrapper"
-        style={{
-          flex: 1,
-          minHeight: 0,
-
-          overflowX: 'auto',
-          overflowY: 'hidden',
-          WebkitOverflowScrolling: 'touch',
-        }}
+        className="table-wrapper ledger-scroll"
+        ref={bodyScrollRef}
+        onScroll={windowed ? event => {
+          const top = Math.floor(event.currentTarget.scrollTop / 42);
+          if (top < first + 6 || top > first + count - 18) {
+            setOffset(Math.max(0, top - 12));
+          }
+        } : undefined}
+        style={{ overflowAnchor: windowed ? 'none' : undefined }}
       >
-        {/* 🔒 HEADER */}
-        <table className="table ledger-fixed-layout w-full md:min-w-[900px] mobile-ledger">
+        <table className="table ledger-fixed-layout ledger-unified w-full" style={{ minWidth: tableWidth }}>
+          <colgroup>
+            {activeColumns.map(col => <col key={col} style={{ width: widths[col] }} />)}
+          </colgroup>
           <thead>
             <tr className="bg-white">
               {order.map((col) =>
@@ -261,26 +273,6 @@ const LedgerTable = ({
               )}
             </tr>
           </thead>
-        </table>
-
-        {/* 🔁 BODY */}
-        <div
-          ref={bodyScrollRef}
-          onScroll={windowed ? event => {
-            const top = Math.floor(event.currentTarget.scrollTop / 42);
-            if (top < first + 6 || top > first + count - 18) {
-              setOffset(Math.max(0, top - 12));
-            }
-          } : undefined}
-          style={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: 'auto',
-            overflowAnchor: windowed ? 'none' : undefined,
-            maxHeight: '100%',
-          }}
-        >
-          <table className="table ledger-fixed-layout w-full md:min-w-[900px] mobile-ledger">
             <tbody>
               {windowed && spacer(first * 42)}
               {visible.map((e, index) => (
@@ -301,7 +293,15 @@ const LedgerTable = ({
                         return <td key={col} className="col-date">-</td>;
                       }
 
-                      return <td key={col} className="col-date">{formatBusinessDateForDisplay(e.date)}</td>;
+                      const fullDate = formatBusinessDateForDisplay(e.date);
+                      const day = isTrading && fullDate !== '-' ? e.dateKey || getBusinessDateInputValue(e.date) : '';
+                      return (
+                        <td key={col} className="col-date" title={isTrading ? fullDate : undefined}>
+                          {day
+                            ? <bdi dir="ltr">{day.slice(8)}/{day.slice(5, 7)}/{day.slice(2, 4)}</bdi>
+                            : fullDate}
+                        </td>
+                      );
                     }
                     if (col === 'time')
                       return (
@@ -373,6 +373,7 @@ const LedgerTable = ({
                     if (col === 'actions')
                       return (
                         <td key={col} className="col-actions no-print">
+                          <div className="ledger-actions">
                           {canEditRow(e) &&
                             (compactActions ||
                               !(
@@ -382,13 +383,14 @@ const LedgerTable = ({
                                 )
                               )) && (
                             <button
+                              type="button"
                               className="btn btn-primary"
                               title={usesCompactRowActions(e) ? t('common.edit') : undefined}
                               aria-label={usesCompactRowActions(e) ? t('common.edit') : undefined}
                               onClick={(event) => {
                                 event.stopPropagation();
 
-                                console.log('EDIT BUTTON CLICKED', e);
+
 
                                 if (onEdit) {
                                   onEdit(e);
@@ -428,6 +430,13 @@ const LedgerTable = ({
                               🗑 {t('common.delete')}
                             </button>
                           )}
+                          {allowRefund && ledgerSaleId(e) && (
+                            <SaleRefundButton
+                              disabled={String(deletingEntryId) === String(e._id)}
+                              onClick={() => onSaleRefund(refundPath(e.invoiceId))}
+                            />
+                          )}
+                          </div>
                         </td>
                       );
                     return null;
@@ -436,17 +445,12 @@ const LedgerTable = ({
               ))}
               {windowed && spacer((filteredData.length - first - count) * 42)}
             </tbody>
-
-          </table>
-        </div>
-
-        <table className="table ledger-fixed-layout w-full shrink-0 md:min-w-[900px] mobile-ledger">
           <tfoot>
             <tr className="totals-row">
               {order.map((col) => {
                 if (!shown(col)) return null;
 
-                if (columns.indexOf(col) === 0)
+                if (activeColumns[0] === col)
                   return (
                     <td key={col} className={`col-${col}`} style={{ textAlign: 'right', fontWeight: 700 }}>
                       {t('ledger.totals')}:
@@ -483,8 +487,6 @@ const LedgerTable = ({
             </tr>
           </tfoot>
         </table>
-
-        <div ref={tableEndRef} />
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import SaleRefundButton, { eligibleSale, refundPath } from './SaleRefundButton';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentLanguage, t } from '../i18n/i18n';
 import { localInvoiceOptions, localNextNumber, saveLocalInvoice, tradingLocal, useTradingLocal, useInvoiceCorrection, submitInvoiceCorrection, InvoiceCorrectionNotice, useLocalInvoicePreview } from '../offline/tradingData';
@@ -76,6 +77,7 @@ const InvoiceForm = ({
   const canCreateSales = hasPermission('sales.create');
   const canEditSales = !local && hasPermission('sales.edit');
   const canPrintSales = hasPermission('sales.print');
+  const canRefundSale = !local && canViewSales && hasPermission('refunds.create');
   const canDeleteSales = !local && hasPermission('sales.delete');
   const canReceiveSalesPayment = hasPermission('sales.receive_payment');
   const canCreateCustomer = !local && hasPermission('customers.create');
@@ -1112,6 +1114,15 @@ const InvoiceForm = ({
     setAttachments(selectedFiles);
   };
   const isEditMode = new URLSearchParams(location.search).has('invoiceId');
+  const saleEditDirty = useRef(false);
+  const savedSaleId = editingInvoiceFromAPI?._id;
+  useEffect(() => {
+    saleEditDirty.current = Boolean(savedSaleId && sessionStorage.getItem(`sale_edit_preview_draft_${savedSaleId}`));
+  }, [savedSaleId]);
+  const canStartRefund = canRefundSale && isEditMode && !isOpeningInvoice && !activeQuotationId && !correctionDraft &&
+    new URLSearchParams(location.search).get('invoiceId') === savedSaleId &&
+    !new URLSearchParams(location.search).has('quotationId') && eligibleSale(editingInvoiceFromAPI);
+
 
   const formState = {
     billNo,
@@ -1842,6 +1853,10 @@ const InvoiceForm = ({
       />
 
       <form
+        onChangeCapture={() => { if (savedSaleId) saleEditDirty.current = true; }}
+        onClickCapture={event => {
+          if (savedSaleId && event.target.closest('tbody button, [role="option"], li')) saleEditDirty.current = true;
+        }}
         onSubmit={(e) => handleSubmit(e)}
         className="max-w-6xl mx-auto p-2 md:p-3 bg-white rounded shadow space-y-2 text-xs md:text-sm"
       >
@@ -1880,6 +1895,15 @@ const InvoiceForm = ({
                   </label>
                 )}
 
+                {canStartRefund && (
+                  <SaleRefundButton
+                    disabled={deleteLoading || editLoading || saveLoading}
+                    onClick={() => {
+                      if (saleEditDirty.current && !window.confirm(t('saleRefund.unsaved'))) return;
+                      navigate(refundPath(savedSaleId));
+                    }}
+                  />
+                )}
                 {editingInvoiceFromAPI?._id && canDeleteSales && (
                   <button
                     type="button"

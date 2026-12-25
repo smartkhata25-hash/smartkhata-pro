@@ -25,6 +25,7 @@ function ledgerPayload(ledger, context, previous) {
     /^data:/i.test(row.attachmentUrl) ? "" : row.attachmentUrl,
     row.attachmentType, row.invoiceId, row.invoiceModel, row.referenceId,
     row.partyId, row.customerId, row.supplierId,
+    ...(row.refundBlocked ? [true] : []),
   ]);
   const hashes = rows.map(row => digest(JSON.stringify(row)));
   const revision = digest(JSON.stringify([context, hashes]));

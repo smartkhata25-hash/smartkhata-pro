@@ -119,7 +119,7 @@ const getPartyLedger = async (req, res) => {
 
     const entries = await JournalEntry.find(matchFilter)
       .select(
-        "date time billNo description sourceType originModule moduleScope lines.account lines.amount lines.type lines.paymentType paymentType attachmentUrl attachmentType invoiceId invoiceModel referenceId partyId customerId supplierId",
+        "date time billNo description sourceType originModule moduleScope lines.account lines.amount lines.type lines.paymentType paymentType attachmentUrl attachmentType invoiceId invoiceModel isReversed isReversal referenceId partyId customerId supplierId",
       )
       .sort({ date: 1, time: 1, createdAt: 1, ...(moduleScope === MODULE_SCOPES.TRADING ? { _id: 1 } : {}) })
       .lean();
@@ -159,6 +159,7 @@ const getPartyLedger = async (req, res) => {
           attachmentType: entry.attachmentType || "",
           invoiceId: entry.invoiceId || null,
           invoiceModel: entry.invoiceModel || null,
+          ...(entry.isReversed || entry.isReversal || (entry.moduleScope && entry.moduleScope !== "trading") ? { refundBlocked: true } : {}),
           referenceId: entry.referenceId || null,
           moduleScope: entry.moduleScope || moduleScope,
           partyId: entry.partyId || party._id,

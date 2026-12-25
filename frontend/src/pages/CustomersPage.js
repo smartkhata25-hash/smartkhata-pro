@@ -1227,6 +1227,7 @@ const CustomersPage = () => {
                 )}
                 <LedgerTable
                   tradingColumns={trading.columns}
+                  onSaleRefund={local ? undefined : navigate}
                   ledgerData={ledgerData.ledger || []}
                   search={ledgerSearch}
                   openingBalance={opening}

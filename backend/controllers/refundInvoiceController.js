@@ -1,3 +1,33 @@
+const { loadSource, validateRequest, sourceResponse, fail } = require("../services/saleRefundSource");
+
+function refundFailure(res, err) {
+  const conflict = err.code === 112 || err.code === 11000 || err.hasErrorLabel?.("TransientTransactionError");
+  return res.status(conflict ? 409 : err.status || 422).json({
+    code: conflict ? "changed" : err.refundCode, error: "Sale refund source unavailable",
+  });
+}
+
+exports.getSaleRefundSource = async (req, res) => {
+  try {
+    const source = await loadSource(req.user.id, req.params.invoiceId);
+    return res.set("Cache-Control", "private, no-store").json(sourceResponse(source));
+  } catch (err) {
+    if (err.refundCode) return refundFailure(res, err);
+    return res.status(500).json({ code: "invalid", error: "Sale refund source unavailable" });
+  }
+};
+
+async function validateLinked(req, owner, items, session, refund) {
+  const source = await loadSource(owner, req.body.originalInvoiceId, { session, exclude: refund?._id });
+  const checked = validateRequest(source, req.body, items, Boolean(refund));
+  if (checked.amount !== Number(req.body.totalAmount)) fail("amount");
+  if (Number(req.body.paidAmount) > 0 && (String(req.body.accountId) === String(source.contact.account) ||
+    !await Account.exists({
+    _id: req.body.accountId, userId: owner, isActive: { $ne: false },
+    }).session(session))) fail();
+  return checked.items;
+}
+
 const RefundInvoice = require("../models/RefundInvoice");
 
 const JournalEntry = require("../models/JournalEntry");
@@ -14,7 +44,7 @@ const {
 const Counter = require("../models/Counter");
 
 const { createPaymentEntry } = require("../utils/paymentService");
-const { recalculateAccountBalance } = require("../utils/accountHelper");
+const { recalculateAccountBalance, recalculateAccountBalances } = require("../utils/accountHelper");
 const {
   uploadFile,
   deleteFile,
@@ -28,6 +58,7 @@ const {
 
 // ✅ Create Refund - Updated Version (with InventoryTransaction)
 exports.createRefundInvoice = async (req, res) => {
+  let session = null;
   try {
     const userId = req.user?.id || req.userId;
 
@@ -49,10 +80,16 @@ exports.createRefundInvoice = async (req, res) => {
 
     const openingRefund = isOpening === true || isOpening === "true";
 
-    const items =
+    let items =
       typeof req.body.items === "string"
         ? JSON.parse(req.body.items || "[]")
         : req.body.items || [];
+
+    if (originalInvoiceId) {
+      session = await Invoice.db.startSession();
+      session.startTransaction();
+      items = await validateLinked(req, userId, items, session);
+    }
 
     // ✅ Normal refund needs items
     if ((!openingRefund || openingRefund === "false") && items.length === 0) {
@@ -134,10 +171,10 @@ exports.createRefundInvoice = async (req, res) => {
     let counter = await Counter.findOne({
       type: "refund_invoice",
       userId,
-    });
+    }).session(session);
 
     if (!counter) {
-      counter = await Counter.create({
+      counter = new Counter({
         type: "refund_invoice",
         userId,
         seq: 1000,
@@ -145,7 +182,7 @@ exports.createRefundInvoice = async (req, res) => {
     }
 
     counter.seq += 1;
-    await counter.save();
+    await counter.save({ session });
 
     const refundBillNo = `R-${counter.seq}`;
 
@@ -165,7 +202,6 @@ exports.createRefundInvoice = async (req, res) => {
       }
     }
 
-    let originalInvoice = null;
     const refundDateTime = parseBusinessDateTime(invoiceDate || new Date(), invoiceTime, {
       defaultTime: "00:00",
       label: "refund date",
@@ -192,73 +228,13 @@ exports.createRefundInvoice = async (req, res) => {
       attachments,
     });
 
-    if (originalInvoiceId) {
-      originalInvoice = await Invoice.findOne({
-        _id: originalInvoiceId,
-        createdBy: userId,
-        isDeleted: { $ne: true },
-      }).lean();
-
-      if (!originalInvoice) {
-        return res.status(404).json({
-          error: "Original sale invoice not found",
-        });
-      }
-
-      const originalQtyMap = {};
-
-      for (const item of originalInvoice.items || []) {
-        if (!item.productId) continue;
-
-        originalQtyMap[item.productId.toString()] = Number(item.quantity || 0);
-      }
-
-      const previousRefunds = await RefundInvoice.find({
-        originalInvoiceId,
-        createdBy: userId,
-        isDeleted: { $ne: true },
-      })
-        .select("items.productId items.quantity")
-        .lean();
-
-      const refundedQtyMap = {};
-
-      for (const ref of previousRefunds) {
-        for (const item of ref.items || []) {
-          if (!item.productId) continue;
-
-          const key = item.productId.toString();
-
-          refundedQtyMap[key] =
-            Number(refundedQtyMap[key] || 0) + Number(item.quantity || 0);
-        }
-      }
-
-      for (const item of items) {
-        if (!item.productId) continue;
-
-        const key = item.productId.toString();
-
-        const originalQty = Number(originalQtyMap[key] || 0);
-        const alreadyRefunded = Number(refundedQtyMap[key] || 0);
-        const refundQty = Number(item.quantity || 0);
-
-        if (refundQty + alreadyRefunded > originalQty) {
-          return res.status(400).json({
-            error: "Refund quantity exceeds original sold quantity",
-          });
-        }
-      }
-    }
-
-    // Refund بعد میں Save ہوگی
-
-    // ✅ Date handling
     // ✅ Calculate refund cost
     let totalRefundCost = 0;
     const refundCostMap = {};
 
-    if (!openingRefund) {
+    if (session) {
+      totalRefundCost = items.reduce((sum, item) => sum + item.costPrice * item.quantity, 0);
+    } else if (!openingRefund) {
       const productIds = items.map((item) => item.productId).filter(Boolean);
 
       const products = await Product.find({
@@ -268,17 +244,9 @@ exports.createRefundInvoice = async (req, res) => {
 
       for (const item of items) {
         const productId = item.productId?.toString();
-
-        const originalItem = originalInvoice?.items?.find(
-          (i) => i.productId?.toString() === productId,
-        );
-
         const product = products.find((p) => p._id.toString() === productId);
 
-        const costRate =
-          Number(originalItem?.costPrice || 0) > 0
-            ? Number(originalItem.costPrice)
-            : Number(product?.unitCost || 0);
+        const costRate = Number(product?.unitCost || 0);
         refundCostMap[productId] = costRate;
 
         item.costPrice = costRate;
@@ -294,7 +262,7 @@ exports.createRefundInvoice = async (req, res) => {
 
     refundInvoice.markModified("items");
 
-    await refundInvoice.save();
+    await refundInvoice.save({ session });
     // ✅ JOURNAL LINES
     const lines = openingRefund
       ? [
@@ -362,8 +330,8 @@ exports.createRefundInvoice = async (req, res) => {
       lines,
     });
 
-    await journal.save();
-    await recalculateAccountBalance(counterPartyAccountId);
+    await journal.save({ session });
+    if (!session) await recalculateAccountBalance(counterPartyAccountId);
     if (
       (!openingRefund || openingRefund === "false") &&
       Number(paidAmount || 0) > 0 &&
@@ -371,6 +339,7 @@ exports.createRefundInvoice = async (req, res) => {
       accountId
     ) {
       await createPaymentEntry({
+        session,
         userId,
         referenceId: refundInvoice._id,
         sourceType: "refund_payment",
@@ -385,13 +354,14 @@ exports.createRefundInvoice = async (req, res) => {
         entryDate: refundDateTime,
         entryTime: invoiceTime || "",
       });
-      await recalculateAccountBalance(counterPartyAccountId);
-      if (accountId) await recalculateAccountBalance(accountId);
+      if (!session) await recalculateAccountBalance(counterPartyAccountId);
+      if (!session && accountId) await recalculateAccountBalance(accountId);
     }
 
     if (!openingRefund) {
       for (const item of items) {
         await createInventoryEntry({
+          session,
           productId: item.productId,
           type: "IN",
           quantity: item.quantity,
@@ -399,10 +369,16 @@ exports.createRefundInvoice = async (req, res) => {
           invoiceId: refundInvoice._id,
           invoiceModel: "RefundInvoice",
           userId,
-          rate: Number(refundCostMap[item.productId?.toString()] || 0),
+          rate: session ? item.costPrice : Number(refundCostMap[item.productId?.toString()] || 0),
           date: refundDateTime,
         });
       }
+    }
+
+    if (session) {
+      await recalculateAccountBalances([counterPartyAccountId, salesReturnAccount._id, inventoryAccount._id,
+        cogsAccount._id, accountId], session);
+      await session.commitTransaction();
     }
 
     await logActivity({
@@ -434,11 +410,15 @@ exports.createRefundInvoice = async (req, res) => {
       refundInvoice,
     });
   } catch (err) {
-    console.error("❌ Refund Save Error:", err);
-    res.status(500).json({
+    if (session?.inTransaction()) await session.abortTransaction();
+    if (err.refundCode || (session && [112, 11000].includes(err.code))) return refundFailure(res, err);
+    console.error("Refund posting error:", err);
+    return res.status(500).json({
       error: "Server Error",
       detail: err.message,
     });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 
@@ -449,6 +429,7 @@ exports.getRefundById = async (req, res) => {
 
     const refund = await RefundInvoice.findOne({
       _id: req.params.id,
+      isDeleted: { $ne: true },
       createdBy: userId,
       isDeleted: { $ne: true },
     })
@@ -552,12 +533,14 @@ exports.getRefundById = async (req, res) => {
 
 // ✅ Update Refund Invoice with Journal + Stock Update
 exports.updateRefundInvoice = async (req, res) => {
+  let session = null;
   try {
     const userId = req.user?.id || req.userId;
 
     // ✅ Refund find
     const refund = await RefundInvoice.findOne({
       _id: req.params.id,
+      isDeleted: { $ne: true },
       createdBy: userId,
     });
 
@@ -610,12 +593,18 @@ exports.updateRefundInvoice = async (req, res) => {
 
     const openingRefund = isOpening === true || isOpening === "true";
 
-    const items =
+    let items =
       typeof req.body.items === "string"
         ? JSON.parse(req.body.items || "[]")
         : req.body.items || [];
-
-    let originalInvoice = null;
+    if (String(refund.originalInvoiceId || "") !== String(originalInvoiceId || "")) {
+      fail("invalid");
+    }
+    if (originalInvoiceId) {
+      session = await Invoice.db.startSession();
+      session.startTransaction();
+      items = await validateLinked(req, userId, items, session, refund);
+    }
 
     let attachments = refund.attachments?.length
       ? refund.attachments.map((att) => ({
@@ -764,7 +753,7 @@ exports.updateRefundInvoice = async (req, res) => {
       },
     );
 
-    refund.billNo = billNo;
+    if (!session) refund.billNo = billNo;
     refund.invoiceDate = refundDateTime;
     refund.invoiceTime = resolvedInvoiceTime;
     refund.customerId = customer?._id || null;
@@ -774,12 +763,10 @@ exports.updateRefundInvoice = async (req, res) => {
     refund.totalAmount = totalAmount;
     refund.paidAmount = paidAmount;
     refund.paymentType = openingRefund ? "credit" : paymentType;
-    refund.accountId = paymentType === "cash" ? accountId : null;
+    refund.accountId = (session ? Number(paidAmount) > 0 : paymentType === "cash") ? accountId : null;
     refund.notes = notes;
     refund.originalInvoiceId = originalInvoiceId || null;
     refund.isOpening = openingRefund;
-
-    refund.items = items;
 
     refund.attachments = attachments;
 
@@ -787,66 +774,6 @@ exports.updateRefundInvoice = async (req, res) => {
       attachments.length > 0 ? getFileUrl(attachments[0].key) : "";
 
     refund.attachmentType = attachments.length > 0 ? attachments[0].type : "";
-
-    if (originalInvoiceId) {
-      originalInvoice = await Invoice.findOne({
-        _id: originalInvoiceId,
-        createdBy: userId,
-        isDeleted: { $ne: true },
-      }).lean();
-
-      if (!originalInvoice) {
-        return res.status(404).json({
-          error: "Original sale invoice not found",
-        });
-      }
-
-      const originalQtyMap = {};
-
-      for (const item of originalInvoice.items || []) {
-        if (!item.productId) continue;
-
-        originalQtyMap[item.productId.toString()] = Number(item.quantity || 0);
-      }
-
-      const previousRefunds = await RefundInvoice.find({
-        originalInvoiceId,
-        createdBy: userId,
-        isDeleted: { $ne: true },
-        _id: { $ne: refund._id },
-      })
-        .select("items.productId items.quantity")
-        .lean();
-
-      const refundedQtyMap = {};
-
-      for (const ref of previousRefunds) {
-        for (const item of ref.items || []) {
-          if (!item.productId) continue;
-
-          const key = item.productId.toString();
-
-          refundedQtyMap[key] =
-            Number(refundedQtyMap[key] || 0) + Number(item.quantity || 0);
-        }
-      }
-
-      for (const item of items) {
-        if (!item.productId) continue;
-
-        const key = item.productId.toString();
-
-        const originalQty = Number(originalQtyMap[key] || 0);
-        const alreadyRefunded = Number(refundedQtyMap[key] || 0);
-        const refundQty = Number(item.quantity || 0);
-
-        if (refundQty + alreadyRefunded > originalQty) {
-          return res.status(400).json({
-            error: "Refund quantity exceeds original sold quantity",
-          });
-        }
-      }
-    }
 
     // ✅ Delete old journal
     await JournalEntry.updateMany(
@@ -861,11 +788,13 @@ exports.updateRefundInvoice = async (req, res) => {
       {
         $set: { isDeleted: true },
       },
+      { session },
     );
 
     // ✅ Delete old inventory transactions
     if (!wasOpeningRefund) {
       await deleteTransactionsByReference({
+        session,
         referenceId: refund._id,
         invoiceModel: "RefundInvoice",
         userId,
@@ -877,7 +806,9 @@ exports.updateRefundInvoice = async (req, res) => {
     let totalRefundCost = 0;
     const refundCostMap = {};
 
-    if (!openingRefund) {
+    if (session) {
+      totalRefundCost = items.reduce((sum, item) => sum + item.costPrice * item.quantity, 0);
+    } else if (!openingRefund) {
       const productIds = items.map((item) => item.productId).filter(Boolean);
 
       const products = await Product.find({
@@ -887,17 +818,9 @@ exports.updateRefundInvoice = async (req, res) => {
 
       for (const item of items) {
         const productId = item.productId?.toString();
-
-        const originalItem = originalInvoice?.items?.find(
-          (i) => i.productId?.toString() === productId,
-        );
-
         const product = products.find((p) => p._id.toString() === productId);
 
-        const costRate =
-          Number(originalItem?.costPrice || 0) > 0
-            ? Number(originalItem.costPrice)
-            : Number(product?.unitCost || 0);
+        const costRate = Number(product?.unitCost || 0);
 
         refundCostMap[productId] = costRate;
 
@@ -914,7 +837,7 @@ exports.updateRefundInvoice = async (req, res) => {
 
     refund.markModified("items");
 
-    await refund.save();
+    await refund.save({ session });
 
     // ✅ JOURNAL LINES
     const lines = openingRefund
@@ -982,8 +905,8 @@ exports.updateRefundInvoice = async (req, res) => {
       lines,
     });
 
-    await journal.save();
-    await recalculateAccountBalance(counterPartyAccountId);
+    await journal.save({ session });
+    if (!session) await recalculateAccountBalance(counterPartyAccountId);
     if (
       !openingRefund &&
       Number(paidAmount || 0) > 0 &&
@@ -991,6 +914,7 @@ exports.updateRefundInvoice = async (req, res) => {
       accountId
     ) {
       await createPaymentEntry({
+        session,
         userId,
         referenceId: refund._id,
         sourceType: "refund_payment",
@@ -1005,14 +929,15 @@ exports.updateRefundInvoice = async (req, res) => {
         entryDate: refundDateTime,
         entryTime: resolvedInvoiceTime || "",
       });
-      await recalculateAccountBalance(counterPartyAccountId);
-      if (accountId) await recalculateAccountBalance(accountId);
+      if (!session) await recalculateAccountBalance(counterPartyAccountId);
+      if (!session && accountId) await recalculateAccountBalance(accountId);
     }
 
     // ✅ New inventory transactions
     if (!openingRefund) {
       for (const item of items) {
         await createInventoryEntry({
+          session,
           productId: item.productId,
           type: "IN",
           quantity: item.quantity,
@@ -1020,10 +945,16 @@ exports.updateRefundInvoice = async (req, res) => {
           invoiceId: refund._id,
           invoiceModel: "RefundInvoice",
           userId,
-          rate: Number(refundCostMap[item.productId?.toString()] || 0),
+          rate: session ? item.costPrice : Number(refundCostMap[item.productId?.toString()] || 0),
           date: refundDateTime,
         });
       }
+    }
+
+    if (session) {
+      await recalculateAccountBalances([counterPartyAccountId, salesReturnAccount._id, inventoryAccount._id,
+        cogsAccount._id, accountId, beforeUpdate.accountId], session);
+      await session.commitTransaction();
     }
 
     await logActivity({
@@ -1059,11 +990,15 @@ exports.updateRefundInvoice = async (req, res) => {
       refund,
     });
   } catch (err) {
-    console.error("❌ Update Refund Error:", err);
-    res.status(500).json({
+    if (session?.inTransaction()) await session.abortTransaction();
+    if (err.refundCode || (session && [112, 11000].includes(err.code))) return refundFailure(res, err);
+    console.error("Refund posting error:", err);
+    return res.status(500).json({
       error: "Server Error",
       detail: err.message,
     });
+  } finally {
+    if (session) await session.endSession();
   }
 };
 

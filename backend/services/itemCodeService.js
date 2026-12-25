@@ -4,8 +4,10 @@ const mongoose = require('mongoose');
 
 const key = userId => ({ userId, type: 'tradingItemCode' });
 
-const settings = async userId => {
-  const row = await Counter.findOne(key(userId)).lean();
+const settings = async (userId, session = null) => {
+  const query = Counter.findOne(key(userId));
+  if (session) query.session(session);
+  const row = await query.lean();
   return {
     enabled: row?.enabled === true,
     lastUsed: row?.seq ?? 0,

@@ -85,6 +85,7 @@ const productSchema = new mongoose.Schema(
 );
 
 // 🔐 Prevent duplicate product names per user
+productSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 productSchema.index({ name: 1, userId: 1 }, { unique: true });
 
 // ⚡ Faster queries

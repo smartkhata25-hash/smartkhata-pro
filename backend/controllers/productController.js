@@ -1,5 +1,6 @@
 const itemCodes = require("../services/itemCodeService");
 const Product = require("../models/Product");
+const { stockPipeline } = require("../services/inventorySync");
 const InventoryTransaction = require("../models/InventoryTransaction");
 const {
   uploadFile,
@@ -226,48 +227,7 @@ exports.getProducts = async (req, res) => {
     // ✅ InventoryTransaction سے stock calculate کریں
     const productIds = products.map((p) => p._id);
 
-    const transactions = await InventoryTransaction.aggregate([
-      {
-        $match: {
-          productId: { $in: productIds },
-          userId: userId,
-        },
-      },
-      {
-        $group: {
-          _id: "$productId",
-          stock: {
-            $sum: {
-              $switch: {
-                branches: [
-                  // Purchase / Refund
-                  {
-                    case: { $eq: ["$type", "IN"] },
-                    then: "$quantity",
-                  },
-                  // Sale
-                  {
-                    case: { $eq: ["$type", "OUT"] },
-                    then: { $multiply: ["$quantity", -1] },
-                  },
-                  // Inventory Adjust +
-                  {
-                    case: { $eq: ["$type", "ADJUST_IN"] },
-                    then: "$quantity",
-                  },
-                  // Inventory Adjust -
-                  {
-                    case: { $eq: ["$type", "ADJUST_OUT"] },
-                    then: { $multiply: ["$quantity", -1] },
-                  },
-                ],
-                default: 0,
-              },
-            },
-          },
-        },
-      },
-    ]);
+    const transactions = await InventoryTransaction.aggregate(stockPipeline(userId, productIds));
 
     const stockMap = {};
     transactions.forEach((t) => {

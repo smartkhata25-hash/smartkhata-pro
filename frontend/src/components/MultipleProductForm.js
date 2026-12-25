@@ -7,6 +7,7 @@ import CategoryDropdown from '../components/CategoryDropdown';
 import HighlightWrapper from '../components/HighlightWrapper';
 import ProductDropdown from '../components/ProductDropdown';
 import useFormPersist from '../hooks/useFormPersist';
+import { inventoryChanged } from '../utils/inventorySync';
 
 const blankProduct = () => ({
   name: '',
@@ -50,10 +51,11 @@ const hasMeaningfulProductDraft = (product = {}) =>
 const shouldSaveBulkProductDraft = (rows) =>
   Array.isArray(rows) && rows.some(hasMeaningfulProductDraft);
 
-const MultipleProductForm = ({ codeSettings, onBulkAdd, onClose }) => {
+const MultipleProductForm = ({ codeSettings, inventoryProducts, onBulkAdd, onClose }) => {
   const [products, setProducts] = useState(() => createDefaultRows());
   const [categories, setCategories] = useState([]);
-  const [allProducts, setAllProducts] = useState([]);
+  const [loadedProducts, setAllProducts] = useState([]);
+  const allProducts = inventoryProducts || loadedProducts;
   const [activeCell, setActiveCell] = useState(null);
   const userId = localStorage.getItem('userId') || 'default';
   const businessOwnerId = localStorage.getItem('businessOwnerId') || '';
@@ -79,7 +81,8 @@ const MultipleProductForm = ({ codeSettings, onBulkAdd, onClose }) => {
 
   useEffect(() => {
     loadCategories();
-    loadAllProducts();
+    if (!inventoryProducts) loadAllProducts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const loadCategories = async () => {
     const data = await getCategories();
@@ -125,9 +128,8 @@ const MultipleProductForm = ({ codeSettings, onBulkAdd, onClose }) => {
 
         const newProducts = Array.isArray(created) ? created : [created];
 
-        const refreshedProducts = await fetchProducts();
-
-        onBulkAdd(refreshedProducts);
+        inventoryChanged();
+        if (onBulkAdd) onBulkAdd(inventoryProducts ? null : await fetchProducts());
 
         // 🔥 NEW: categories بھی update کرو
         setCategories((prev) => {

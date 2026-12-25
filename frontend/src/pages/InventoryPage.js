@@ -9,30 +9,19 @@ import MultipleProductForm from '../components/MultipleProductForm';
 import DeletedProductsTable from '../components/DeletedProductsTable';
 
 import { useLocation, useNavigate } from 'react-router-dom';
-import { fetchProducts, fetchDeletedProducts, fetchInventoryVersion, fetchItemCodeSettings, saveItemCodeSettings } from '../services/inventoryService';
+import { fetchDeletedProducts, fetchItemCodeSettings, saveItemCodeSettings } from '../services/inventoryService';
 import { hasPermission, isOwner } from '../utils/permissionHelper';
 
-import {
-  getCachedProducts,
-  setCachedProducts,
-  hasInventoryCache,
-  getInventoryVersion,
-  setInventoryVersion,
-  isInventoryVersionChanged,
-  removeCachedProduct,
-} from '../utils/inventoryCache';
+import { useInventorySync } from '../utils/inventorySync';
 
 const InventoryPage = () => {
   const local = useTradingLocal();
-  const [codeSettings, setCodeSettings] = useState({ enabled: false, lastUsed: 0 });
+  const [deletedSettings, setDeletedSettings] = useState({ enabled: false, lastUsed: 0 });
   const [lastUsed, setLastUsed] = useState(0);
   const [draftEnabled, setDraftEnabled] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [localProducts, setLocalProducts] = useState(null);
-  const [products, setProducts] = useState(() => {
-    return getCachedProducts();
-  });
   const [showModal, setShowModal] = useState(false);
   const [editProduct, setEditProduct] = useState(null);
   const [showLowStock, setShowLowStock] = useState(false);
@@ -43,19 +32,29 @@ const InventoryPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const showSettings = !local && isOwner() && new URLSearchParams(location.search).get("settings") === "true";
+  const showDeletedItems = new URLSearchParams(location.search).get('deleted') === 'true';
+  const active = !local && !showDeletedItems;
+  const inventory = useInventorySync(active, location.key);
+  const products = inventory.products;
+  const codeSettings = active ? inventory.settings : deletedSettings;
   const refreshCodes = useCallback(async () => {
     if (local) return;
-    const data = await fetchItemCodeSettings();
-    setCodeSettings(data);
-    setDraftEnabled(data.enabled);
-    setLastUsed(data.lastUsed);
-    setSettingsReady(true);
+    setDeletedSettings(await fetchItemCodeSettings());
   }, [local]);
+
   useEffect(() => {
-    setSettingsReady(false);
-    refreshCodes().catch(console.error);
-  }, [refreshCodes, location]);
-  const showDeletedItems = new URLSearchParams(location.search).get('deleted') === 'true';
+    if (!local && showDeletedItems) refreshCodes().catch(() => {});
+  }, [local, showDeletedItems, refreshCodes]);
+
+  useEffect(() => {
+    if (!showSettings || inventory.status !== 'ready') {
+      setSettingsReady(false);
+      return;
+    }
+    setDraftEnabled(codeSettings.enabled);
+    setLastUsed(codeSettings.lastUsed);
+    setSettingsReady(true);
+  }, [showSettings, inventory.status, codeSettings]);
 
   const canViewInventory = hasPermission('inventory.view');
 
@@ -73,66 +72,11 @@ const InventoryPage = () => {
     }
   };
 
-  const loadProducts = async (inventoryVersion = null) => {
-    const data = await fetchProducts();
-
-    setProducts(data);
-    setCachedProducts(data);
-
-    if (inventoryVersion !== null && inventoryVersion !== undefined) {
-      setInventoryVersion(inventoryVersion);
-    }
-
-    return data;
-  };
-
   useEffect(() => {
-    const prepareInventory = async () => {
-      try {
-        const cacheExists = hasInventoryCache();
-
-        if (cacheExists) {
-          setProducts(getCachedProducts());
-        }
-
-        const versionData = await fetchInventoryVersion();
-
-        const serverVersion = versionData?.version ?? versionData?.inventoryVersion ?? null;
-
-        if (!cacheExists) {
-          await loadProducts(serverVersion);
-          return;
-        }
-
-        if (isInventoryVersionChanged(serverVersion)) {
-          await loadProducts(serverVersion);
-          return;
-        }
-
-        if (
-          serverVersion !== null &&
-          serverVersion !== undefined &&
-          getInventoryVersion() === null
-        ) {
-          setInventoryVersion(serverVersion);
-        }
-      } catch (error) {
-        console.error('Inventory preparation failed:', error);
-
-        if (!hasInventoryCache()) {
-          try {
-            await loadProducts();
-          } catch (loadError) {
-            console.error('Inventory load failed:', loadError);
-          }
-        }
-      }
-    };
-
     if (local) void loadOfflineInventory();
     else if (showDeletedItems) {
       fetchDeletedProducts().then(setDeletedProducts).catch((error) => alert(error.response?.data?.message || 'Could not load Deleted Items.'));
-    } else prepareInventory();
+    }
 
     const query = new URLSearchParams(location.search);
 
@@ -152,34 +96,12 @@ const InventoryPage = () => {
 
   // ➕ Add Product
   const handleAdd = async (closeModal = true) => {
-    refreshCodes().catch(console.error);
     if (local) await loadOfflineInventory();
-    else await loadProducts();
-
-    if (closeModal) {
-      setShowModal(false);
-    }
-  };
-  // ✏️ Update Product
-  const handleUpdate = (updatedProducts) => {
-    refreshCodes().catch(console.error);
-    setProducts(updatedProducts);
-
-    setCachedProducts(updatedProducts);
-
-    setShowModal(false);
+    if (closeModal) setShowModal(false);
   };
 
-  // ❌ Delete Product
-  const handleDelete = (id) => {
-    const updatedProducts = products.filter((p) => p._id !== id);
+  const handleUpdate = () => setShowModal(false);
 
-    setProducts(updatedProducts);
-
-    removeCachedProduct(id);
-  };
-
-  // ✏️ Edit Product
   const handleEdit = (product) => {
     if (!canEditProducts) {
       alert('You do not have permission to edit products');
@@ -194,8 +116,7 @@ const InventoryPage = () => {
     setSavingSettings(true);
     try {
       await saveItemCodeSettings({ enabled: draftEnabled, ...(draftEnabled ? { lastUsed: Number(lastUsed) } : {}) });
-      await refreshCodes();
-      await loadProducts();
+
       navigate("/inventory");
     } catch (error) {
       alert(error.response?.data?.message || error.message);
@@ -216,6 +137,12 @@ const InventoryPage = () => {
       }}
     >
       {local && <p className="text-sm" role="status">{t(localProducts ? 'inventory.offlineStockScope' : 'inventory.offlineStockUnavailable')}</p>}
+      {['stale', 'denied'].includes(inventory.status) && (
+        <div role="alert" className="flex items-center justify-between text-xs text-amber-800">
+          {t(inventory.status === 'denied' ? 'inventory.accessLost' : 'inventory.notRefreshed')}
+          <button type="button" className="underline" onClick={inventory.retry}>{t('inventory.tryAgain')}</button>
+        </div>
+      )}
       {showSettings ? <section className="p-4 bg-white rounded border">
         <h2 className="font-bold mb-4">Inventory Settings</h2>
         <fieldset disabled={!settingsReady || savingSettings}>
@@ -243,6 +170,7 @@ const InventoryPage = () => {
 
           {/* 🟢 Product Modal */}
           <ProductModal
+            inventoryProducts={local ? undefined : products}
             codeSettings={local ? undefined : codeSettings}
             open={showModal}
             onClose={() => {
@@ -261,7 +189,8 @@ const InventoryPage = () => {
             localInventory={local}
             products={local ? localProducts || [] : products}
             onEdit={handleEdit}
-            onDelete={handleDelete}
+            syncStatus={inventory.status}
+            onRetry={inventory.retry}
             onAddClick={() => {
               if (!canCreateProducts) return;
 
@@ -287,13 +216,8 @@ const InventoryPage = () => {
       {/* 🧾 Bulk Add Products */}
       {!showSettings && canBulkCreateProducts && showMultipleForm && (
         <MultipleProductForm
+          inventoryProducts={local ? undefined : products}
             codeSettings={local ? undefined : codeSettings}
-          onBulkAdd={(updatedProducts) => {
-            refreshCodes().catch(console.error);
-            setProducts(updatedProducts);
-
-            setCachedProducts(updatedProducts);
-          }}
           onClose={() => setShowMultipleForm(false)}
         />
       )}

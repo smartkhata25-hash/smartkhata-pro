@@ -11,8 +11,9 @@ import { t } from '../i18n/i18n';
 import ProductDropdown from './ProductDropdown';
 import { localInvoiceOptions, tradingLocal, useTradingLocal } from '../offline/tradingData';
 import CategoryDropdown from './CategoryDropdown';
+import { inventoryChanged } from '../utils/inventorySync';
 
-const ProductForm = ({ codeSettings: parentCodeSettings, onAdd, editProduct, onUpdate, clearEdit, closeModal, isMobile }) => {
+const ProductForm = ({ codeSettings: parentCodeSettings, inventoryProducts, onAdd, editProduct, onUpdate, clearEdit, closeModal, isMobile }) => {
   const [itemCode, setItemCode] = useState("");
   useEffect(() => setItemCode(editProduct?.itemCode || ""), [editProduct]);
   const local = useTradingLocal();
@@ -44,7 +45,9 @@ const ProductForm = ({ codeSettings: parentCodeSettings, onAdd, editProduct, onU
   });
 
   const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
+  const [loadedProducts, setProducts] = useState([]);
+  // The Items page already holds the synced list; avoid a second full download.
+  const products = !local && inventoryProducts ? inventoryProducts : loadedProducts;
 
   const [newCategory, setNewCategory] = useState('');
 
@@ -64,8 +67,9 @@ const ProductForm = ({ codeSettings: parentCodeSettings, onAdd, editProduct, onU
       return () => { active = false; };
     }
     loadCategories();
-    loadProducts();
+    if (!inventoryProducts) loadProducts();
     return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [local]);
 
   useEffect(() => {
@@ -189,10 +193,9 @@ const ProductForm = ({ codeSettings: parentCodeSettings, onAdd, editProduct, onU
 
       if (editProduct) {
         await updateProduct(editProduct._id, formData);
+        inventoryChanged();
 
-        const refreshedProducts = await fetchProducts();
-
-        onUpdate?.(refreshedProducts);
+        onUpdate?.();
 
         clearEdit?.();
       } else {
@@ -209,6 +212,7 @@ const ProductForm = ({ codeSettings: parentCodeSettings, onAdd, editProduct, onU
           setProducts((current) => [...current, created]);
         } else {
           created = await createProduct(formData);
+          inventoryChanged();
           if (!parentCodeSettings && !local) fetchItemCodeSettings().then(setDirectCodeSettings).catch(console.error);
         }
 

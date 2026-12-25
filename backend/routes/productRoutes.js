@@ -9,6 +9,10 @@ const upload = require("../middleware/upload");
 const { requirePermission, ownerOnly } = require("../middleware/permissionMiddleware");
 
 const itemCodes = require('../services/itemCodeService');
+router.get('/sync', authMiddleware, requirePermission(
+  'products.view', 'inventory.view', 'inventory.adjust', 'inventory.view_history',
+), require('../services/inventorySync').syncInventory);
+
 router.get('/item-code-settings', authMiddleware, requirePermission('products.view', 'inventory.view', 'products.create', 'products.edit', 'products.bulk_create'), async (req, res) => {
   try { res.json(await itemCodes.settings(req.user.id)); } catch (error) { res.status(500).json({ message: error.message }); }
 });

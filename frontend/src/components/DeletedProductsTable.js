@@ -2,7 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaUndo } from 'react-icons/fa';
 import { restoreProduct } from '../services/inventoryService';
-import { clearInventoryCache } from '../utils/inventoryCache';
+import { inventoryChanged } from '../utils/inventorySync';
 
 const DeletedProductsTable = ({ codeSettings, products, onRestored }) => {
   const navigate = useNavigate();
@@ -10,7 +10,7 @@ const DeletedProductsTable = ({ codeSettings, products, onRestored }) => {
     if (!window.confirm('Restore Item?\n\nThis item will become available again in Inventory, Sales and Purchases.')) return;
     try {
       await restoreProduct(product._id);
-      clearInventoryCache();
+      inventoryChanged();
       onRestored(product._id);
     } catch (error) {
       alert(error.response?.data?.message || 'Could not restore this item.');

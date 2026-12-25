@@ -587,11 +587,23 @@ const generatePreviewSettingsHtml = async (req, res) => {
           invoiceDate: new Date(),
           customer: { name: "Preview Customer", phone: "03000000000" },
           bookingItems: [
+            ...(settings.settings?.packagePriceMode === "services" ? [{
+              itemType: "umrah_package", title: lang === "ur" ? "عمرہ پیکیج" : "Umrah Package",
+              estimatedSellingBase: 25000,
+              umrahDetails: {
+                packageMode: "custom_component_package",
+                components: [
+                  { componentType: "air_ticket", label: lang === "ur" ? "ٹکٹ" : "Ticket", estimatedSellingBase: 18000 },
+                  { componentType: "hotel", label: lang === "ur" ? "ہوٹل" : "Hotel", estimatedSellingBase: 7000 },
+                ],
+              },
+            }] : [
             {
               itemType: "air_ticket",
               title: "Sample Travel Service",
               estimatedSellingBase: 25000,
             },
+          ]),
           ],
           sellingTotal: 25000,
           netSale: 25000,
@@ -602,6 +614,7 @@ const generatePreviewSettingsHtml = async (req, res) => {
         },
         previewPrintSetting,
       );
+      built.lang = lang || "en";
       return res.type("html").send(renderTravelInvoiceHtml(built));
     } else {
       return res.status(400).send("Unsupported preview type");

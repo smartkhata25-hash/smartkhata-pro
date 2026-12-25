@@ -321,13 +321,30 @@ const PrintSettingsPage = () => {
         <div className="card space-y-2">
           <h3 className="font-semibold">{t('print.columnVisibility')}</h3>
 
+          {selectedType === 'travelInvoice' && (
+            <label className="flex flex-wrap items-center gap-2 text-sm">
+              {t('travel.ops.print')}
+              <select className="rounded border p-1" value={currentDoc.settings.packagePriceMode || 'total'}
+                onChange={event => {
+                  const packagePriceMode = event.target.value;
+                  setSettings(prev => ({
+                    ...prev, travelInvoice: { ...prev.travelInvoice,
+                      settings: { ...prev.travelInvoice.settings, packagePriceMode },
+                    },
+                  }));
+                }}>
+                <option value="total">{t('travel.ops.total')}</option>
+                <option value="services">{t('travel.ops.breakdown')}</option>
+              </select>
+            </label>
+          )}
           {selectedType === 'sales' && bookAccess?.value && (
             <BillNumberMode settings={currentDoc.settings} onChange={billNumberMode =>
               setSettings(prev => ({ ...prev, sales: { ...prev.sales,
                 settings: { ...prev.sales.settings, billNumberMode },
               } }))} />
           )}
-          {Object.keys(currentDoc.settings).filter(key => key !== 'billNumberMode').map((key) => (
+          {Object.keys(currentDoc.settings).filter(key => key !== 'billNumberMode' && key !== 'packagePriceMode').map((key) => (
             <label key={key} className="flex items-center gap-2">
               <input
                 type="checkbox"

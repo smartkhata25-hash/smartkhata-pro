@@ -1,3 +1,5 @@
+import { stayNights, updateStay } from '../../components/travel/bookings/form/travelInvoiceStay';
+import TravelOperationFields from '../../components/travel/bookings/form/TravelOperationFields';
 import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -439,6 +441,7 @@ const getBookingOptionalReferenceKeys = (bookingState = {}) => {
     if (itemType === 'umrah_package') {
       keys.add('airlines');
       keys.add('hotels');
+      keys.add('cities');
     }
 
     const umrahDetails = item.umrahDetails || {};
@@ -453,6 +456,7 @@ const getBookingOptionalReferenceKeys = (bookingState = {}) => {
     (umrahDetails.components || []).forEach((component = {}) => {
       if (component.componentType === 'hotel' || hasRecordReference(component.hotelId)) {
         keys.add('hotels');
+        keys.add('cities');
       }
     });
   });
@@ -1455,6 +1459,9 @@ const TravelBookingFormPage = () => {
         const nextItem = {
           ...item,
           itemType: value,
+          ...(value === 'umrah_package' && !item.umrahDetails?.packageName ? {
+            umrahDetails: { ...item.umrahDetails, packageName: t('travel.ops.packageDefault') },
+          } : {}),
         };
 
         if (
@@ -1583,6 +1590,8 @@ const TravelBookingFormPage = () => {
           originAirportId: ticketDetails.originAirportId || '',
           destination: ticketDetails.destination || '',
           destinationAirportId: ticketDetails.destinationAirportId || '',
+          flightNumber: ticketDetails.flightNumber || '',
+          arrivalDateTime: ticketDetails.arrivalDateTime || '',
           departureDateTime: ticketDetails.departureDateTime || '',
           vendorType: item.vendorType || 'vendor',
           vendorId: item.vendorId || '',
@@ -1791,21 +1800,6 @@ const TravelBookingFormPage = () => {
     }));
   };
 
-  const calculateHotelNightsForForm = (checkIn, checkOut) => {
-    if (!checkIn || !checkOut) {
-      return '';
-    }
-
-    const start = new Date(`${checkIn}T00:00:00`);
-    const end = new Date(`${checkOut}T00:00:00`);
-
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
-      return '';
-    }
-
-    return Math.ceil((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000));
-  };
-
   const updateHotelDate = (itemIndex, field, value) => {
     updateItem(itemIndex, (item) => {
       const hotelDetails = {
@@ -1813,10 +1807,8 @@ const TravelBookingFormPage = () => {
         [field]: value,
       };
 
-      hotelDetails.nights = calculateHotelNightsForForm(
-        hotelDetails.checkIn,
-        hotelDetails.checkOut
-      );
+      const nights = stayNights(hotelDetails.checkIn, hotelDetails.checkOut);
+      if (nights) hotelDetails.nights = nights;
 
       return {
         ...item,
@@ -2125,6 +2117,21 @@ const TravelBookingFormPage = () => {
     });
   };
 
+  const updatePackageStay = (itemIndex, componentIndex, changes) => {
+    updateItem(itemIndex, item => {
+      const components = [...item.umrahDetails.components];
+      const component = components[componentIndex];
+      if (!component) return item;
+      const pricing = updateStay(component.hotelPricing || {}, changes);
+      components[componentIndex] = {
+        ...component,
+        ...(changes.city !== undefined && changes.city !== component.hotelPricing?.city ? { hotelId: '' } : {}),
+        hotelPricing: pricing,
+      };
+      return { ...item, umrahDetails: { ...item.umrahDetails, components } };
+    });
+  };
+
   const updateUmrahHotelPricingField = (itemIndex, componentIndex, field, value) => {
     updateItem(itemIndex, (item) => {
       const umrahDetails = {
@@ -2342,7 +2349,12 @@ const TravelBookingFormPage = () => {
     });
   };
 
-  const addUmrahComponent = (itemIndex) => {
+  const addUmrahComponent = (itemIndex, type = 'service', city = '') => {
+    const component = createEmptyUmrahComponent(type);
+    if (city) {
+      component.hotelPricing.city = city;
+      component.label = t('travel.ops.' + city);
+    }
     updateItem(itemIndex, (item) => ({
       ...item,
 
@@ -2353,7 +2365,7 @@ const TravelBookingFormPage = () => {
 
         components: [
           ...(item.umrahDetails?.components || []),
-          createEmptyUmrahComponent('service'),
+          component,
         ],
       },
     }));
@@ -2386,7 +2398,7 @@ const TravelBookingFormPage = () => {
   const addAnotherHotel = () => {
     const newIndex = (formState.bookingItems || []).length;
     setFormState((current) => appendHotelBookingItem(current, createEmptyBookingItem));
-    setExpandedItems((current) => ({ ...current, [newIndex]: true }));
+    setExpandedItems((current) => ({ ...current, [newIndex]: false }));
     void ensureReferencesLoaded(['hotels', 'cities']);
     window.setTimeout(() => {
       document.getElementById(`travel-booking-item-${newIndex}`)?.scrollIntoView({
@@ -3051,12 +3063,32 @@ const TravelBookingFormPage = () => {
     for (let index = 0; index < formState.bookingItems.length; index += 1) {
       const item = formState.bookingItems[index];
 
+      const stays = item.itemType === 'hotel' ? [item.hotelDetails] : [];
+      if (item.itemType === 'umrah_package') {
+        const details = item.umrahDetails || {};
+        if (details.packageMode === 'custom_component_package') {
+          (details.components || []).forEach(row => {
+            if (row.componentType === 'hotel') stays.push(row.hotelPricing);
+          });
+        } else {
+          ['makkah', 'madinah'].forEach(city => stays.push({
+            checkIn: details[city + 'CheckIn'], checkOut: details[city + 'CheckOut'],
+          }));
+        }
+      }
+      if (stays.some(stay => stay?.checkIn && stay.checkOut && stay.checkOut <= stay.checkIn)) {
+        return t('travel.ops.invalidStay');
+      }
+
       const useComponents =
         item.itemType === 'umrah_package' &&
         item.umrahDetails?.packageMode === 'custom_component_package' &&
         Array.isArray(item.umrahDetails?.components) &&
         item.umrahDetails.components.length > 0;
 
+      if (item.itemType === 'umrah_package' && item.umrahDetails?.packageMode === 'custom_component_package' && !useComponents) {
+        return t('travel.ops.packageEmpty');
+      }
       if (useComponents) {
         for (
           let componentIndex = 0;
@@ -3693,7 +3725,7 @@ const TravelBookingFormPage = () => {
             </div>
 
             <label>
-              <FieldLabel>Qty</FieldLabel>
+              <FieldLabel>{t('travel.ops.systemQty')}</FieldLabel>
 
               <input
                 type="number"
@@ -3762,9 +3794,9 @@ const TravelBookingFormPage = () => {
       };
 
       return (
-        <div className="mt-3 rounded-lg border border-cyan-100 bg-cyan-50/40 p-3">
+        <div className="mt-2 overflow-x-auto rounded-lg border border-cyan-100 bg-cyan-50/40 p-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-black text-slate-800">Passenger Pricing</p>
+            <p className="text-xs font-black text-slate-800">{t('travel.ops.paxRates')}</p>
 
             {!accountingLocked && (
               <div className="flex gap-2">
@@ -3813,7 +3845,7 @@ const TravelBookingFormPage = () => {
       };
 
       return (
-        <div className="mt-3 grid grid-cols-1 gap-3 rounded-lg border border-emerald-100 bg-emerald-50/30 p-3 sm:grid-cols-3">
+        <div className="mt-2 grid grid-cols-1 gap-3 rounded-lg border border-emerald-100 bg-emerald-50/30 p-3 sm:grid-cols-3">
           <label>
             <FieldLabel>{pricing.unitLabel || 'Quantity'}</FieldLabel>
 
@@ -3877,30 +3909,30 @@ const TravelBookingFormPage = () => {
       const showSavedBreakdown = hotelPricing.usesNightlyBreakdown === true;
 
       return (
-        <div className="mt-3 rounded-lg border border-violet-100 bg-violet-50/30 p-3">
+        <div className="mt-2 overflow-x-auto rounded-lg border border-violet-100 bg-violet-50/30 p-2">
           {showSavedBreakdown && (
             <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-amber-100 bg-white p-2 text-xs font-bold text-slate-700 sm:grid-cols-4">
-              <span>Normal: {hotelPricing.normalNights || 0} night(s)</span>
-              <span>Weekend: {hotelPricing.weekendNights || 0} night(s)</span>
+              <span>{t('travel.ops.nightsNormal')}: {hotelPricing.normalNights || 0}</span>
+              <span>{t('travel.ops.nightsWeekend')}: {hotelPricing.weekendNights || 0}</span>
               <span>
-                Normal Rate: {formatMoney(hotelPricing.normalRate, component.sellingCurrency)}
+                {t('travel.ops.normalPrice')}: {formatMoney(hotelPricing.normalRate, component.sellingCurrency)}
               </span>
               <span>
-                Total: {formatMoney(hotelPricing.sellingSubtotal, component.sellingCurrency)}
+                {t('travel.ops.sumPrice')}: {formatMoney(hotelPricing.sellingSubtotal, component.sellingCurrency)}
               </span>
             </div>
           )}
 
           <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label>
-              <FieldLabel>Nights</FieldLabel>
+              <FieldLabel>{t('travel.ops.nights')}</FieldLabel>
 
               <input
                 type="number"
                 min="0"
                 step="1"
                 value={hotelPricing.nights ?? ''}
-                disabled={accountingLocked}
+                disabled={accountingLocked || Boolean(hotelPricing.checkIn && hotelPricing.checkOut)}
                 onChange={(event) =>
                   updateUmrahHotelPricingField(
                     itemIndex,
@@ -3930,7 +3962,7 @@ const TravelBookingFormPage = () => {
                   className="h-4 w-4 accent-violet-600"
                 />
 
-                <span className="text-xs font-extrabold text-slate-700">Charge Per Room</span>
+                <span className="text-xs font-extrabold text-slate-700">{t('travel.ops.perRoom')}</span>
               </span>
             </label>
 
@@ -3959,7 +3991,7 @@ const TravelBookingFormPage = () => {
                     className="grid grid-cols-[140px_90px_90px_minmax(120px,1fr)_minmax(120px,1fr)_40px] items-end gap-2 rounded-lg border border-slate-200 bg-white p-2"
                   >
                     <label>
-                      <FieldLabel>Room Type</FieldLabel>
+                      <FieldLabel>{t('travel.ops.roomKind')}</FieldLabel>
 
                       <select
                         value={room.roomType || 'double'}
@@ -3984,7 +4016,7 @@ const TravelBookingFormPage = () => {
                     </label>
 
                     <label>
-                      <FieldLabel>Persons</FieldLabel>
+                      <FieldLabel>{t('travel.ops.perPerson')}</FieldLabel>
 
                       <input
                         type="number"
@@ -4006,7 +4038,7 @@ const TravelBookingFormPage = () => {
                     </label>
 
                     <label>
-                      <FieldLabel>Rooms</FieldLabel>
+                      <FieldLabel>{t('travel.ops.paxRooms')}</FieldLabel>
 
                       <input
                         type="number"
@@ -4110,13 +4142,20 @@ const TravelBookingFormPage = () => {
       <div className="col-span-full mt-1 rounded-xl border border-violet-100 bg-gradient-to-br from-violet-50/70 via-white to-indigo-50/60 p-3">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-black text-slate-900">Umrah Package Components</p>
+            <p className="text-xs font-black text-slate-900">{t('travel.ops.quick')}</p>
 
-            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
-              Ticket/Visa passenger wise, Hotel stay wise اور باقی quantity wise
-            </p>
+
           </div>
 
+          {!accountingLocked && [
+            ['air_ticket', 'air'], ['hotel', 'makkah'], ['hotel', 'madinah'],
+            ['visit_visa', 'visa'], ['transport', 'route'],
+          ].map(([type, key]) => (
+            <button key={key} type="button" className="rounded-md border border-violet-200 bg-white px-2 py-1 text-xs font-bold text-violet-800"
+              onClick={() => addUmrahComponent(itemIndex, type, type === 'hotel' ? key : '')}>
+              + {t('travel.ops.' + key)}
+            </button>
+          ))}
           {!accountingLocked && (
             <button
               type="button"
@@ -4124,14 +4163,14 @@ const TravelBookingFormPage = () => {
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 px-3 text-xs font-extrabold text-white shadow-sm"
             >
               <FaPlus aria-hidden="true" />
-              Add Component
+              {t('travel.ops.add')}
             </button>
           )}
         </div>
 
         {components.length === 0 ? (
           <div className="rounded-lg border border-dashed border-violet-200 bg-white px-3 py-4 text-center text-xs font-semibold text-slate-500">
-            No package components added.
+            {t('travel.ops.begin')}
           </div>
         ) : (
           <div className="space-y-3">
@@ -4158,7 +4197,7 @@ const TravelBookingFormPage = () => {
                 >
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <label>
-                      <FieldLabel>Component</FieldLabel>
+                      <FieldLabel>{t('travel.booking.fields.component')}</FieldLabel>
 
                       <select
                         value={component.componentType || 'service'}
@@ -4183,7 +4222,7 @@ const TravelBookingFormPage = () => {
 
                     <TextField
                       labelKey="travel.booking.fields.itemTitle"
-                      value={component.label}
+                      value={component.label || ''}
                       disabled={accountingLocked}
                       onChange={(value) =>
                         updateUmrahComponent(itemIndex, componentIndex, 'label', value)
@@ -4240,11 +4279,28 @@ const TravelBookingFormPage = () => {
                       )}
                     </div>
 
+                    {usesHotel && expandedItems[itemIndex] && (
+                      <TravelCityAutocomplete
+                        inputId={'package-city-' + itemIndex + '-' + componentIndex}
+                        value={component.hotelPricing?.city || ''}
+                        cities={activeCities}
+                        hotels={activeHotels}
+                        disabled={accountingLocked}
+                        onCreate={canManageHotels ? createCityInline : null}
+                        onChange={city => updatePackageStay(itemIndex, componentIndex, { city })}
+                      />
+                    )}
+                    {usesHotel && component.hotelPricing?.city && !expandedItems[itemIndex] && (
+                      <span className="self-center text-xs font-semibold capitalize text-slate-600">
+                        {t('travel.ops.city')}: {component.hotelPricing.city}
+                      </span>
+                    )}
                     {usesHotel && (
                       <TravelCompactAutocomplete
                         labelKey="travel.booking.fields.hotel"
                         value={getRecordId(component.hotelId) || ''}
                         records={activeHotels.filter((hotel) => {
+                          if (String(hotel._id) === String(getRecordId(component.hotelId))) return true;
                           const city = String(hotel?.city || '').toLowerCase();
                           const componentCity = String(
                             component.hotelPricing?.city || ''
@@ -4262,7 +4318,7 @@ const TravelBookingFormPage = () => {
                             );
                           }
 
-                          return true;
+                          return !componentCity || city === componentCity.toLowerCase();
                         })}
                         disabled={accountingLocked}
                         getLabel={getHotelLabel}
@@ -4303,7 +4359,7 @@ const TravelBookingFormPage = () => {
 
                     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                       <p className="text-[10px] font-bold uppercase text-slate-400">
-                        Component Cost
+                        {t('travel.ops.costAmount')}
                       </p>
 
                       <p className="text-sm font-black text-slate-800">
@@ -4313,7 +4369,7 @@ const TravelBookingFormPage = () => {
 
                     <div className="rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2">
                       <p className="text-[10px] font-bold uppercase text-cyan-500">
-                        Component Sale
+                        {t('travel.ops.saleAmount')}
                       </p>
 
                       <p className="text-sm font-black text-cyan-700">
@@ -4322,6 +4378,19 @@ const TravelBookingFormPage = () => {
                     </div>
                   </div>
 
+                  {expandedItems[itemIndex] && (
+                    <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
+                      {usesHotel && ['checkIn', 'checkOut'].map(key => (
+                        <TextField key={key} labelKey={'travel.ops.' + key} type="date"
+                          value={component.hotelPricing?.[key]} disabled={accountingLocked}
+                          onChange={value => updatePackageStay(itemIndex, componentIndex, { [key]: value })} />
+                      ))}
+                      <TravelOperationFields type={component.componentType} data={component.operations}
+                        disabled={accountingLocked}
+                        onEdit={(key, value) => updateUmrahComponent(itemIndex, componentIndex, 'operations',
+                          { ...component.operations, [key]: value })} />
+                    </div>
+                  )}
                   {usesPax && renderComponentPaxPricing(component, componentIndex)}
 
                   {usesHotel && renderComponentHotelPricing(component, componentIndex)}
@@ -4449,18 +4518,18 @@ const TravelBookingFormPage = () => {
               type="button"
               onClick={() => addMultiCitySector(itemIndex)}
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 px-3 text-xs font-extrabold text-white shadow-sm"
-              title="Add new sector"
-              aria-label="Add new sector"
+              title={t('travel.ops.addSector')}
+              aria-label={t('travel.ops.addSector')}
             >
               <FaPlus aria-hidden="true" />
-              Add Sector
+              {t('travel.ops.addSector')}
             </button>
           )}
         </div>
 
         {sectors.map((sector, sectorIndex) => {
           const sectorKey = sector._id || sector.uiKey || `sector-${sectorIndex}`;
-          const collapsed = Boolean(collapsedSectorKeys[sectorKey]);
+          const collapsed = collapsedSectorKeys[sectorKey] === true;
           const rows = Array.isArray(sector.paxPricing) ? sector.paxPricing : [];
           const sectorTotals = rows.reduce(
             (result, row) => {
@@ -4481,7 +4550,7 @@ const TravelBookingFormPage = () => {
                   </span>
                   <div className="min-w-0">
                     <p className="truncate text-xs font-black text-slate-800">
-                      Sector {sectorIndex + 1} — {sector.origin || 'Origin'} → {sector.destination || 'Destination'}
+                      {t('travel.ops.sectorOf')} {sectorIndex + 1} — {sector.origin || 'Origin'} → {sector.destination || 'Destination'}
                     </p>
                     <p className="text-[10px] font-semibold text-slate-500">
                       Cost {formatMoney(sectorTotals.cost, item.costCurrency)} · Sale {formatMoney(sectorTotals.selling, item.sellingCurrency)}
@@ -4490,7 +4559,7 @@ const TravelBookingFormPage = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
+                  {expandedItems[itemIndex] && <button
                     type="button"
                     onClick={() =>
                       setCollapsedSectorKeys((current) => ({
@@ -4499,18 +4568,18 @@ const TravelBookingFormPage = () => {
                       }))
                     }
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-100 bg-white text-cyan-700"
-                    title={collapsed ? 'Expand sector' : 'Collapse sector'}
-                    aria-label={collapsed ? `Expand sector ${sectorIndex + 1}` : `Collapse sector ${sectorIndex + 1}`}
+                    title={t(collapsed ? 'travel.ops.openSector' : 'travel.ops.closeSector')}
+                    aria-label={t(collapsed ? 'travel.ops.openSector' : 'travel.ops.closeSector') + ' ' + (sectorIndex + 1)}
                   >
                     {collapsed ? <FaChevronDown aria-hidden="true" /> : <FaChevronUp aria-hidden="true" />}
-                  </button>
+                  </button>}
                   {!accountingLocked && (
                     <button
                       type="button"
                       onClick={() => removeMultiCitySector(itemIndex, sectorIndex)}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-600"
-                      title="Delete sector"
-                      aria-label={`Delete sector ${sectorIndex + 1}`}
+                      title={t('travel.ops.removeSector')}
+                      aria-label={t('travel.ops.removeSector') + ' ' + (sectorIndex + 1)}
                     >
                       <FaTrash aria-hidden="true" />
                     </button>
@@ -4518,9 +4587,10 @@ const TravelBookingFormPage = () => {
                 </div>
               </header>
 
-              {!collapsed && (
+
                 <div className="space-y-3 p-3">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    {expandedItems[itemIndex] && !collapsed && <>
                     <TravelCompactAutocomplete
                       labelKey="travel.booking.fields.airline"
                       value={sector.airlineId || ''}
@@ -4610,6 +4680,9 @@ const TravelBookingFormPage = () => {
                       onChange={(value) => updateMultiCitySector(itemIndex, sectorIndex, { departureDateTime: value })}
                     />
 
+                    <TravelOperationFields type="flight" data={sector} disabled={accountingLocked}
+  onEdit={(key, value) => updateMultiCitySector(itemIndex, sectorIndex, { [key]: value })} />
+                    </>}
                     <TravelCompactAutocomplete
                       labelKey="travel.booking.fields.vendor"
                       value={getVendorCounterpartyValue(sector)}
@@ -4625,7 +4698,7 @@ const TravelBookingFormPage = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                    <p className="text-xs font-black text-slate-800">Passenger Pricing</p>
+                    <p className="text-xs font-black text-slate-800">{t('travel.ops.paxRates')}</p>
                     {!accountingLocked && (
                       <div className="flex gap-2">
                         {[
@@ -4657,7 +4730,7 @@ const TravelBookingFormPage = () => {
                         return (
                           <div key={rowKey} className={`grid items-end gap-2 rounded-lg border border-slate-200 p-2 ${showVendor ? 'grid-cols-[75px_70px_1fr_1fr_1.4fr_112px]' : 'grid-cols-[75px_70px_1fr_1fr_112px]'}`}>
                             <span className="pb-3 text-xs font-black capitalize text-slate-700">{row.paxType || 'adult'}</span>
-                            <label><FieldLabel>Qty</FieldLabel><input type="number" min="0" step="1" value={row.count ?? ''} disabled={accountingLocked} onChange={(event) => updateMultiCityPricingRow(itemIndex, sectorIndex, rowIndex, { count: event.target.value })} className={fieldClass} /></label>
+                            <label><FieldLabel>{t('travel.ops.systemQty')}</FieldLabel><input type="number" min="0" step="1" value={row.count ?? ''} disabled={accountingLocked} onChange={(event) => updateMultiCityPricingRow(itemIndex, sectorIndex, rowIndex, { count: event.target.value })} className={fieldClass} /></label>
                             <MoneyField labelKey="travel.booking.fields.costPrice" value={row.costPrice} disabled={accountingLocked} currency={item.costCurrency} side="cost" baseCurrency={baseCurrency} onRateClick={openCurrencyRateModal} onChange={(value) => updateMultiCityPricingRow(itemIndex, sectorIndex, rowIndex, { costPrice: value })} />
                             <MoneyField labelKey="travel.booking.fields.sellingPrice" value={row.sellingPrice} disabled={accountingLocked} currency={item.sellingCurrency} side="sale" baseCurrency={baseCurrency} onRateClick={openCurrencyRateModal} onChange={(value) => updateMultiCityPricingRow(itemIndex, sectorIndex, rowIndex, { sellingPrice: value })} />
                             {showVendor && <TravelCompactAutocomplete labelKey="travel.booking.fields.vendor" value={getVendorCounterpartyValue(row)} records={vendorCounterparties} disabled={accountingLocked} getLabel={getVendorLabel} getMeta={getVendorMeta} placeholderKey="travel.placeholders.vendorName" onChange={(value, record) => updateMultiCityRowVendor(itemIndex, sectorIndex, rowIndex, value, record)} onQuickAdd={canManageVendors ? (query) => quickAddRecord('vendor', query, { itemIndex, sectorIndex, sectorRowIndex: rowIndex }) : null} onAddDetails={canManageVendors ? (query) => openModal('vendor', 'details', { query, itemIndex, sectorIndex, sectorRowIndex: rowIndex }) : null} />}
@@ -4674,7 +4747,7 @@ const TravelBookingFormPage = () => {
                     </div>
                   </div>
                 </div>
-              )}
+
             </section>
           );
         })}
@@ -4687,7 +4760,7 @@ const TravelBookingFormPage = () => {
 
         <div className="grid grid-cols-1 gap-2 border-t border-cyan-100 pt-3 sm:grid-cols-4">
           <label><FieldLabel>{t('travel.fields.currency')}</FieldLabel><CurrencySelect value={item.costCurrency} disabled={accountingLocked} onChange={(value) => updateItemCurrency(itemIndex, value)} /></label>
-          <div className="rounded-lg border bg-white px-3 py-2"><p className="flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400"><FaCoins /> Total Cost</p><p className="font-black">{formatMoney(totals.cost, item.costCurrency)}</p></div>
+          <div className="rounded-lg border bg-white px-3 py-2"><p className="flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400"><FaCoins /> {t('travel.ops.costTotal')}</p><p className="font-black">{formatMoney(totals.cost, item.costCurrency)}</p></div>
           <div className="rounded-lg border border-cyan-100 bg-white px-3 py-2"><p className="flex items-center gap-1 text-[10px] font-bold uppercase text-cyan-500"><FaFileInvoiceDollar /> Total Sale</p><p className="font-black text-cyan-700">{formatMoney(totals.selling, item.sellingCurrency)}</p></div>
           <div className="rounded-lg border border-emerald-100 bg-white px-3 py-2"><p className="flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-500"><FaMoneyBillWave /> Profit</p><p className="font-black text-emerald-700">{formatMoney(totals.selling - totals.cost, item.sellingCurrency)}</p></div>
         </div>
@@ -4695,8 +4768,93 @@ const TravelBookingFormPage = () => {
     );
   };
 
+  const operationGrid = 'col-span-full grid grid-cols-2 gap-2 lg:grid-cols-4';
+
+  const renderPackageAllocations = (item, index) => {
+    const allocations = item.umrahDetails?.allocations || [];
+    const changeRows = rows => updateItemDetails(index, 'umrahDetails', 'allocations', rows);
+    return (
+      <details className="col-span-full rounded-lg border border-slate-200 p-2">
+        <summary className="cursor-pointer text-xs font-bold text-slate-600">{t('travel.ops.alloc')}</summary>
+        <p className="mt-1 text-xs text-slate-500">{t('travel.ops.allocationHint')}</p>
+        {allocations.map((row, position) => {
+          const changeField = (key, value) => changeRows(allocations.map((entry, i) =>
+            i === position ? { ...entry, [key]: value } : entry));
+          return (
+            <div key={position} className="mt-2 grid grid-cols-[minmax(0,2fr)_1fr_1fr_auto] items-end gap-2">
+              <TextField labelKey="travel.ops.service" value={row.label} disabled={accountingLocked}
+                onChange={value => changeField('label', value)} />
+              {['cost', 'sale'].map(side => (
+                <label key={side} className="min-w-0">
+                  <FieldLabel>{t('travel.ops.' + side)} ({side === 'sale' ? item.sellingCurrency : item.costCurrency})</FieldLabel>
+                  <input className={fieldClass} type="number" min="0" step="0.01" value={row[side] ?? ''}
+                    disabled={accountingLocked} onChange={event => changeField(side, event.target.value)} />
+                </label>
+              ))}
+              {!accountingLocked && <button type="button" className="p-2 text-rose-600"
+                aria-label={t('travel.ops.clear')}
+                onClick={() => changeRows(allocations.filter((_, i) => i !== position))}>
+                <FaTrash aria-hidden="true" />
+              </button>}
+            </div>
+          );
+        })}
+        {!accountingLocked && <button type="button" className="mt-2 text-xs font-bold text-cyan-700"
+          onClick={() => changeRows([...allocations, { label: '', cost: '', sale: '' }])}>
+          + {t('travel.ops.allocate')}
+        </button>}
+      </details>
+    );
+  };
+
+  const renderCompleteServiceDetails = (item, index) => {
+    const details = item.umrahDetails || {};
+    const ticket = item.ticketDetails || {};
+    const update = group => (key, value) => updateItemDetails(index, group, key, value);
+    const stay = (city, key, value) => {
+      const changed = { ...details, [city + key]: value };
+      const nights = stayNights(changed[city + 'CheckIn'], changed[city + 'CheckOut']);
+      updateItemDetailFields(index, 'umrahDetails', {
+        [city + key]: value,
+        ...(nights ? { [city + 'Nights']: nights } : {}),
+      });
+    };
+    return (
+      <>
+        <TextField labelKey="travel.booking.fields.originText" disabled={accountingLocked}
+          value={ticket.origin} onChange={value => update('ticketDetails')('origin', value)} />
+        <TextField labelKey="travel.booking.fields.destinationText" disabled={accountingLocked}
+          value={ticket.destination} onChange={value => update('ticketDetails')('destination', value)} />
+        <TextField labelKey="travel.booking.fields.departureDateTime" type="datetime-local"
+          value={ticket.departureDateTime} disabled={accountingLocked} onChange={value => update('ticketDetails')('departureDateTime', value)} />
+        <TravelOperationFields type="flight" data={ticket} disabled={accountingLocked} onEdit={update('ticketDetails')} />
+        <TextField labelKey="travel.booking.fields.returnDateTime" type="datetime-local"
+          value={ticket.returnDateTime} disabled={accountingLocked} onChange={value => update('ticketDetails')('returnDateTime', value)} />
+        <TravelOperationFields type="inbound" data={ticket} disabled={accountingLocked} onEdit={update('ticketDetails')} />
+        {['pnr', 'baggage'].map(key => (
+          <TextField key={key} labelKey={'travel.booking.fields.' + key} disabled={accountingLocked}
+            value={ticket[key] || ''} onChange={value => update('ticketDetails')(key, value)} />
+        ))}
+        {['makkah', 'madinah'].map(city => (
+          <fieldset key={city} disabled={accountingLocked} className="min-w-0 rounded-lg border p-2 sm:col-span-2">
+            <legend className="px-1 text-xs font-bold">{t('travel.ops.' + city)}</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {['CheckIn', 'CheckOut', 'Confirmation'].map(key => (
+                <TextField key={key} type={key === 'Confirmation' ? 'text' : 'date'}
+                  labelKey={'travel.booking.fields.' + key[0].toLowerCase() + key.slice(1) + (key === 'Confirmation' ? 'Number' : '')}
+                  value={details[city + key]} onChange={value => stay(city, key, value)} />
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        <TravelOperationFields type="visit_visa" data={item.visaDetails} disabled={accountingLocked} onEdit={update('visaDetails')} />
+        <TravelOperationFields type="transport" data={item.transportDetails} disabled={accountingLocked} onEdit={update('transportDetails')} />
+      </>
+    );
+  };
+
   const renderAdvancedDetails = (item, index) => {
-    if (!expandedItems[index]) {
+    if (!expandedItems[index] && !['air_ticket', 'umrah_package'].includes(item.itemType)) {
       return null;
     }
 
@@ -4710,7 +4868,7 @@ const TravelBookingFormPage = () => {
         <div className="space-y-3 border-t border-slate-100 pt-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label>
-              <FieldLabel>Journey Type</FieldLabel>
+              <FieldLabel>{t('travel.ops.journey')}</FieldLabel>
 
               <select
                 value={details.journeyType || 'one_way'}
@@ -4720,16 +4878,13 @@ const TravelBookingFormPage = () => {
               >
                 {JOURNEY_TYPES.map((type) => (
                   <option key={type} value={type}>
-                    {type === 'one_way'
-                      ? 'One Way'
-                      : type === 'round_trip'
-                        ? 'Round Trip'
-                        : 'Multi City'}
+                    {t('travel.ops.' + type)}
                   </option>
                 ))}
               </select>
             </label>
 
+            {expandedItems[index] && <>
             <label className="flex items-end">
               <span className="inline-flex h-10 w-full items-center gap-2 rounded-lg border border-cyan-200 bg-cyan-50/50 px-3">
                 <input
@@ -4747,7 +4902,7 @@ const TravelBookingFormPage = () => {
                   className="h-4 w-4 accent-cyan-600"
                 />
 
-                <span className="text-xs font-extrabold text-slate-700">Same Flight For All</span>
+                <span className="text-xs font-extrabold text-slate-700">{t('travel.ops.sameFlight')}</span>
               </span>
             </label>
 
@@ -4764,12 +4919,15 @@ const TravelBookingFormPage = () => {
               disabled={accountingLocked}
               onChange={(value) => updateItemDetails(index, 'ticketDetails', 'baggage', value)}
             />
+            </>}
           </div>
 
           {details.journeyType === 'multi_city' && renderMultiCitySectors(item, index)}
 
-          {details.journeyType !== 'multi_city' && details.sameFlightForAll !== false && (
+          {expandedItems[index] && details.journeyType !== 'multi_city' && details.sameFlightForAll !== false && (
             <div className="grid grid-cols-1 gap-3 rounded-lg border border-cyan-100 bg-cyan-50/30 p-3 sm:grid-cols-2 lg:grid-cols-4">
+              <TravelOperationFields type="flight" data={item.ticketDetails} disabled={accountingLocked}
+                onEdit={(key, value) => updateItemDetails(index, 'ticketDetails', key, value)} />
               <TravelCompactAutocomplete
                 labelKey="travel.booking.fields.airline"
                 value={details.airlineId || ''}
@@ -4871,6 +5029,8 @@ const TravelBookingFormPage = () => {
 
               {details.journeyType === 'round_trip' && (
                 <>
+                  <TravelOperationFields type="inbound" data={item.ticketDetails} disabled={accountingLocked}
+  onEdit={(key, value) => updateItemDetails(index, 'ticketDetails', key, value)} />
                   <TravelCompactAutocomplete
                     labelKey="travel.booking.fields.returnOriginAirport"
                     value={details.returnOriginAirportId || ''}
@@ -4947,7 +5107,7 @@ const TravelBookingFormPage = () => {
             </div>
           )}
 
-          {selectedTravelerIds.length > 0 && (
+          {expandedItems[index] && selectedTravelerIds.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs font-black text-slate-800">Passenger Ticket Details</p>
 
@@ -5011,6 +5171,21 @@ const TravelBookingFormPage = () => {
                         }
                       />
 
+                      {details.sameFlightForAll === false && (
+                        <>
+                          <TravelOperationFields type="flight" data={passenger} disabled={accountingLocked}
+                          onEdit={(key, value) => updateTicketPassengerDetail(index, absoluteIndex, key, value)} />
+                          {details.journeyType === 'round_trip' && (
+                            <>
+                              <TextField labelKey="travel.booking.fields.returnDateTime" type="datetime-local"
+                                value={passenger.returnDateTime} disabled={accountingLocked}
+                                onChange={value => updateTicketPassengerDetail(index, absoluteIndex, 'returnDateTime', value)} />
+                              <TravelOperationFields type="inbound" data={passenger} disabled={accountingLocked}
+                          onEdit={(key, value) => updateTicketPassengerDetail(index, absoluteIndex, key, value)} />
+                            </>
+                          )}
+                        </>
+                      )}
                       {details.sameFlightForAll === false && (
                         <>
                           <TravelCompactAutocomplete
@@ -5164,6 +5339,8 @@ const TravelBookingFormPage = () => {
               disabled={accountingLocked}
               onChange={(value) => updateItemDetails(index, 'visaDetails', 'duration', value)}
             />
+            <TravelOperationFields type="visa" data={item.visaDetails} disabled={accountingLocked}
+                onEdit={(key, value) => updateItemDetails(index, 'visaDetails', key, value)} />
           </div>
 
           {selectedTravelerIds.length > 0 ? (
@@ -5208,6 +5385,8 @@ const TravelBookingFormPage = () => {
                         </select>
                       </label>
 
+                      <TravelOperationFields type="visa" data={visaTraveler} disabled={accountingLocked}
+                        onEdit={(key, value) => updateVisaTravelerDetail(index, absoluteIndex, key, value)} />
                       <TextField
                         labelKey="travel.booking.fields.passportNumber"
                         value={visaTraveler.passportNumber || traveler?.passportNumber || ''}
@@ -5339,17 +5518,7 @@ const TravelBookingFormPage = () => {
               onChange={(value) => updateHotelDate(index, 'checkOut', value)}
             />
 
-            <label className="min-w-0">
-              <FieldLabel>Nights</FieldLabel>
 
-              <input
-                type="number"
-                min="0"
-                value={details.nights ?? ''}
-                disabled
-                className={`${fieldClass} bg-slate-50`}
-              />
-            </label>
 
             <TextField
               labelKey="travel.booking.fields.confirmationNumberOptional"
@@ -5394,9 +5563,9 @@ const TravelBookingFormPage = () => {
       });
 
       return (
-        <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           <label className="min-w-0">
-            <FieldLabel>Package Mode</FieldLabel>
+            <FieldLabel>{t('travel.booking.fields.packageMode')}</FieldLabel>
 
             <select
               value={details.packageMode || 'complete_vendor_package'}
@@ -5414,13 +5583,18 @@ const TravelBookingFormPage = () => {
             </select>
           </label>
 
-          <TextField
-            labelKey="travel.booking.fields.packageName"
-            value={details.packageName}
-            disabled={accountingLocked}
-            onChange={(value) => updateItemDetails(index, 'umrahDetails', 'packageName', value)}
-          />
+          <label className="min-w-0">
+            <FieldLabel>{t('travel.booking.fields.packageName')}</FieldLabel>
+            <input className={fieldClass} list={'umrah-names-' + index} value={details.packageName || ''}
+              disabled={accountingLocked}
+              onChange={event => updateItemDetails(index, 'umrahDetails', 'packageName', event.target.value)} />
+            <datalist id={'umrah-names-' + index}>
+              {['packageDefault', 'economy', 'standard', 'vip', 'ramadan'].map(key =>
+                <option key={key} value={t('travel.ops.' + key)} />)}
+            </datalist>
+          </label>
 
+          {expandedItems[index] && <>
           <TextField
             labelKey="travel.booking.fields.departureDate"
             type="date"
@@ -5457,6 +5631,8 @@ const TravelBookingFormPage = () => {
             }
           />
 
+          {details.packageMode !== 'custom_component_package' && <>
+          {renderCompleteServiceDetails(item, index)}
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_96px] items-end gap-2 lg:col-span-2">
             <TravelCompactAutocomplete
               labelKey="travel.booking.fields.makkahHotel"
@@ -5497,7 +5673,7 @@ const TravelBookingFormPage = () => {
               step="1"
               inputMode="numeric"
               value={details.makkahNights}
-              disabled={accountingLocked}
+              disabled={accountingLocked || Boolean(details.makkahCheckIn && details.makkahCheckOut)}
               onChange={(value) => {
                 if (value === '' || /^\d+$/.test(value)) {
                   updateItemDetails(index, 'umrahDetails', 'makkahNights', value);
@@ -5546,7 +5722,7 @@ const TravelBookingFormPage = () => {
               step="1"
               inputMode="numeric"
               value={details.madinahNights}
-              disabled={accountingLocked}
+              disabled={accountingLocked || Boolean(details.madinahCheckIn && details.madinahCheckOut)}
               onChange={(value) => {
                 if (value === '' || /^\d+$/.test(value)) {
                   updateItemDetails(index, 'umrahDetails', 'madinahNights', value);
@@ -5555,6 +5731,9 @@ const TravelBookingFormPage = () => {
             />
           </div>
 
+          {renderPackageAllocations(item, index)}
+          </>}
+          </>}
           {renderUmrahComponents(item, index)}
         </div>
       );
@@ -5599,6 +5778,12 @@ const TravelBookingFormPage = () => {
 
     return (
       <div className="border-t border-slate-100 pt-3">
+        {item.itemType === 'appointment' && (
+          <div className={operationGrid}>
+            <TravelOperationFields type="appointment" data={item.appointmentDetails} disabled={accountingLocked}
+  onEdit={(key, value) => updateItemDetails(index, 'appointmentDetails', key, value)} />
+          </div>
+        )}
         <label className="block">
           <FieldLabel>{t('travel.booking.fields.description')}</FieldLabel>
 
@@ -5679,7 +5864,7 @@ const TravelBookingFormPage = () => {
           </div>
 
           <label className="min-w-0">
-            <FieldLabel>Qty</FieldLabel>
+            <FieldLabel>{t('travel.ops.systemQty')}</FieldLabel>
 
             <input
               type="number"
@@ -5792,7 +5977,7 @@ const TravelBookingFormPage = () => {
       <div className="relative z-10 mt-3 overflow-visible rounded-xl border border-cyan-100 bg-gradient-to-br from-cyan-50/60 via-white to-sky-50/50 p-3">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-black text-slate-900">Passenger Pricing</p>
+            <p className="text-xs font-black text-slate-900">{t('travel.ops.paxRates')}</p>
           </div>
 
           {!accountingLocked && (
@@ -5837,7 +6022,7 @@ const TravelBookingFormPage = () => {
 
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <p className="text-[10px] font-extrabold uppercase text-slate-400">Total Cost</p>
+              <p className="text-[10px] font-extrabold uppercase text-slate-400">{t('travel.ops.costTotal')}</p>
 
               <p className="mt-1 text-sm font-black text-slate-800">
                 {formatMoney(sourceTotals.cost, item.costCurrency)}
@@ -5845,7 +6030,7 @@ const TravelBookingFormPage = () => {
             </div>
 
             <div className="rounded-lg border border-cyan-100 bg-white px-3 py-2">
-              <p className="text-[10px] font-extrabold uppercase text-cyan-500">Total Sale</p>
+              <p className="text-[10px] font-extrabold uppercase text-cyan-500">{t('travel.ops.saleTotal')}</p>
 
               <p className="mt-1 text-sm font-black text-cyan-700">
                 {formatMoney(sourceTotals.selling, item.sellingCurrency)}
@@ -5885,8 +6070,8 @@ const TravelBookingFormPage = () => {
                 min="0"
                 step="1"
                 value={details.nights ?? ''}
-                disabled={accountingLocked}
-                placeholder="Nights"
+                disabled={accountingLocked || Boolean(details.checkIn && details.checkOut)}
+                placeholder={t('travel.ops.nights')}
                 onChange={(event) =>
                   updateItemDetails(itemIndex, 'hotelDetails', 'nights', event.target.value)
                 }
@@ -5910,7 +6095,7 @@ const TravelBookingFormPage = () => {
                 className="h-4 w-4 accent-violet-600"
               />
 
-              <span className="text-xs font-extrabold text-slate-700">Charge Per Room</span>
+              <span className="text-xs font-extrabold text-slate-700">{t('travel.ops.perRoom')}</span>
             </label>
 
             {!accountingLocked && (
@@ -5951,7 +6136,7 @@ const TravelBookingFormPage = () => {
                     className="grid grid-cols-[150px_100px_100px_minmax(140px,1fr)_minmax(140px,1fr)_40px] items-end gap-2 rounded-lg border border-slate-200 bg-white p-2"
                   >
                     <label className="min-w-0">
-                      <FieldLabel>Room Type</FieldLabel>
+                      <FieldLabel>{t('travel.ops.roomKind')}</FieldLabel>
 
                       <select
                         value={room.roomType || 'double'}
@@ -5975,7 +6160,7 @@ const TravelBookingFormPage = () => {
                     </label>
 
                     <label className="min-w-0">
-                      <FieldLabel>Persons</FieldLabel>
+                      <FieldLabel>{t('travel.ops.perPerson')}</FieldLabel>
 
                       <input
                         type="number"
@@ -5996,7 +6181,7 @@ const TravelBookingFormPage = () => {
                     </label>
 
                     <label className="min-w-0">
-                      <FieldLabel>Rooms</FieldLabel>
+                      <FieldLabel>{t('travel.ops.paxRooms')}</FieldLabel>
 
                       <input
                         type="number"
@@ -6089,7 +6274,7 @@ const TravelBookingFormPage = () => {
 
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <p className="text-[10px] font-extrabold uppercase text-slate-400">Total Cost</p>
+              <p className="text-[10px] font-extrabold uppercase text-slate-400">{t('travel.ops.costTotal')}</p>
 
               <p className="mt-1 text-sm font-black text-slate-800">
                 {formatMoney(sourceTotals.cost, item.costCurrency)}
@@ -6097,7 +6282,7 @@ const TravelBookingFormPage = () => {
             </div>
 
             <div className="rounded-lg border border-violet-100 bg-white px-3 py-2">
-              <p className="text-[10px] font-extrabold uppercase text-violet-500">Total Sale</p>
+              <p className="text-[10px] font-extrabold uppercase text-violet-500">{t('travel.ops.saleTotal')}</p>
 
               <p className="mt-1 text-sm font-black text-violet-700">
                 {formatMoney(sourceTotals.selling, item.sellingCurrency)}
@@ -6127,7 +6312,7 @@ const TravelBookingFormPage = () => {
         {renderInvoiceAdditionalChargesFields(itemIndex)}
 
         <label className="min-w-0">
-          <FieldLabel>Quantity</FieldLabel>
+          <FieldLabel>{t('travel.ops.systemQty')}</FieldLabel>
 
           <input
             type="number"
@@ -6174,7 +6359,7 @@ const TravelBookingFormPage = () => {
 
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <p className="text-[10px] font-extrabold uppercase text-slate-400">Total Cost</p>
+            <p className="text-[10px] font-extrabold uppercase text-slate-400">{t('travel.ops.costTotal')}</p>
 
             <p className="mt-1 text-sm font-black text-slate-800">
               {formatMoney(sourceTotals.cost, item.costCurrency)}
@@ -6182,7 +6367,7 @@ const TravelBookingFormPage = () => {
           </div>
 
           <div className="rounded-lg border border-cyan-100 bg-white px-3 py-2">
-            <p className="text-[10px] font-extrabold uppercase text-cyan-500">Total Sale</p>
+            <p className="text-[10px] font-extrabold uppercase text-cyan-500">{t('travel.ops.saleTotal')}</p>
 
             <p className="mt-1 text-sm font-black text-cyan-700">
               {formatMoney(sourceTotals.selling, item.sellingCurrency)}
@@ -6222,9 +6407,11 @@ const TravelBookingFormPage = () => {
             <button
               type="button"
               onClick={() => toggleItemDetails(index)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-100 bg-white text-cyan-700 transition hover:bg-cyan-50"
+              className="inline-flex h-8 gap-1 px-2 text-xs font-bold items-center justify-center rounded-lg border border-cyan-100 bg-white text-cyan-700 transition hover:bg-cyan-50"
               title={t('travel.booking.actions.optionalDetails')}
+              aria-expanded={Boolean(expandedItems[index])}
             >
+              <span>{t(expandedItems[index] ? 'travel.ops.collapse' : 'travel.booking.actions.optionalDetails')}</span>
               {expandedItems[index] ? (
                 <FaChevronUp aria-hidden="true" />
               ) : (

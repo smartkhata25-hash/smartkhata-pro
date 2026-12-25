@@ -1,3 +1,4 @@
+const { t } = require("../i18n/i18n");
 const escapeHtml = (value) =>
   String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -244,7 +245,7 @@ const renderTravelInvoiceHtml = (data, options = {}) => `
         <h3>Booked Services</h3>
         <table class="services-table">
           <thead>
-            <tr><th class="center" style="width: 40px;">#</th><th>Service</th><th class="right" style="width: 145px;">Pax &times; Rate</th><th class="right" style="width: 125px;">Amount</th></tr>
+            <tr><th class="center" style="width: 40px;">#</th><th>Service</th><th class="right" style="width: 145px;">${data.packageServices ? t("travel.ops.saleHeader", data.lang || "en") : "Pax &times; Rate"}</th><th class="right" style="width: 125px;">Amount</th></tr>
           </thead>
           <tbody>
             ${renderRows(data.items)}

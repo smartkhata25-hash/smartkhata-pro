@@ -181,7 +181,10 @@ const updatePrintSetting = async (req, res) => {
     }
 
     if (req.body.settings && setting[type]?.settings) {
-      const { billNumberMode, ...flags } = req.body.settings;
+      const { billNumberMode, packagePriceMode, ...flags } = req.body.settings;
+      if (type === "travelInvoice" && ["total", "services"].includes(packagePriceMode)) {
+        setting[type].settings.packagePriceMode = packagePriceMode;
+      }
       Object.assign(setting[type].settings, flags);
       if (type === "sales" && req.user?.billBookEnabled && ["system", "book", "both"].includes(billNumberMode) &&
           (req.user.accountRole === "owner" || req.user.permissions?.includes("settings.print"))) {

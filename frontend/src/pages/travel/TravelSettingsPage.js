@@ -129,6 +129,20 @@ const TravelSettingsPage = () => {
     };
   }, [branding]);
 
+  const savePackagePriceMode = async (packagePriceMode) => {
+    if (!canManage || brandingLoading) return;
+    setBrandingLoading(true);
+    setError('');
+    try {
+      const saved = await updatePrintSettings('travelInvoice', { settings: { packagePriceMode } });
+      setBranding(saved);
+    } catch {
+      setError(t('travel.settings.brandingSaveFailed'));
+    } finally {
+      setBrandingLoading(false);
+    }
+  };
+
   const saveBrandingVisibility = async (field, checked) => {
     if (!canManage || brandingLoading) return;
 
@@ -289,6 +303,16 @@ const TravelSettingsPage = () => {
           </div>
         </div>
 
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-bold">
+          {t('travel.ops.print')}
+          <select disabled={!canManage || brandingLoading || !branding}
+            value={branding?.settings?.packagePriceMode || 'total'}
+            className="rounded-lg border border-slate-200 p-2 text-sm"
+            onChange={event => savePackagePriceMode(event.target.value)}>
+            <option value="total">{t('travel.ops.total')}</option>
+            <option value="services">{t('travel.ops.breakdown')}</option>
+          </select>
+        </label>
         <div className="mt-4 grid gap-3 md:grid-cols-[160px_minmax(0,1fr)]">
           <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-2">
             {normalizedBrandingHeader.logoUrl ? (

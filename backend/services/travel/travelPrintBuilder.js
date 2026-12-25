@@ -833,6 +833,33 @@ const buildItemDetails = (booking, item) => {
   return dedupeDetails(details);
 };
 
+// The amount column remains authoritative. Only present saved sale values,
+// never supplier rates or a reconstructed currency conversion.
+const packageSaleLines = (item, baseCurrency, mode) => {
+  if (mode !== "services") return [];
+  const details = item.umrahDetails || {};
+  const custom = details.packageMode === "custom_component_package";
+  const rows = custom ? details.components : details.allocations;
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const currency = custom ? baseCurrency : item.sellingCurrency || baseCurrency;
+  const total = Number(custom ? item.estimatedSellingBase : item.sellingPrice);
+  if (!(total > 0) || !Number.isFinite(total)) return [];
+
+  const lines = [];
+  let cents = 0;
+  for (const row of rows) {
+    const amount = custom ? row?.estimatedSellingBase : row?.sale;
+    if (amount == null || amount === "" || !Number.isFinite(Number(amount)) || Number(amount) < 0) return [];
+    const name = sanitizeCustomerFacingDescription(row.label || "") || (custom && (
+      getName(row.hotelId) || getName(row.serviceId) || humanize(row.componentType)
+    ));
+    if (!name) return [];
+    cents += Math.round(Number(amount) * 100);
+    lines.push(name + ": " + formatMoney(Number(amount), currency));
+  }
+  return cents === Math.round(total * 100) ? lines : [];
+};
+
 const buildTravelInvoicePrint = (booking, printSetting) => {
   if (!printSetting?.travelInvoice) {
     throw new Error("Travel invoice print settings missing");
@@ -855,6 +882,8 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
       : [];
 
   return {
+    packageServices: settings.packagePriceMode === "services" &&
+      booking.bookingItems?.some(item => item.itemType === "umrah_package"),
     documentTitle: "Travel Invoice",
     header: buildTravelHeader(settings, headerSettings),
     documentInfo: {
@@ -875,7 +904,11 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
       mobile: traveler.mobile || "",
     })),
     items: (booking.bookingItems || []).map((item, index) => {
-      const paxRateLines = buildPaxRateLines(item, currency);
+      // Older rows without package metadata retain the saved passenger-rate presentation.
+      const hasPackage = item.itemType === "umrah_package" && (item.umrahDetails || settings.packagePriceMode);
+      const paxRateLines = hasPackage
+        ? packageSaleLines(item, currency, settings.packagePriceMode)
+        : buildPaxRateLines(item, currency);
 
       return {
         index: index + 1,

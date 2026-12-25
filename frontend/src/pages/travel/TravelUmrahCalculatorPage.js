@@ -382,7 +382,7 @@ const TravelUmrahCalculatorPage = () => {
 
   const [rates, setRates] = useState(DEFAULT_UMRAH_RATES);
 
-  const [packageName, setPackageName] = useState(t('travel.umrah.packageTitle'));
+  const [packageName, setPackageName] = useState(t('travel.ops.packageDefault'));
 
   const [markWeekend, setMarkWeekend] = useState(true);
 
@@ -677,7 +677,7 @@ const TravelUmrahCalculatorPage = () => {
     setDefaultVisaSAR(300);
     setManualVisaSAR(0);
 
-    setPackageName(t('travel.umrah.packageTitle'));
+    setPackageName(t('travel.ops.packageDefault'));
 
     setMarkWeekend(true);
 
@@ -801,6 +801,10 @@ const TravelUmrahCalculatorPage = () => {
       {
         componentType: 'air_ticket',
 
+        operations: {
+          airline: selectedAirlineName || '',
+          departureDateTime: startDate ? startDate + 'T00:00' : '',
+        },
         label: selectedAirlineName
           ? `${t('travel.umrah.components.ticket')} - ${selectedAirlineName}`
           : t('travel.umrah.components.ticket'),
@@ -860,7 +864,7 @@ const TravelUmrahCalculatorPage = () => {
 
           itemType: 'umrah_package',
 
-          title: packageName || t('travel.umrah.packageTitle'),
+          title: packageName?.trim() || t('travel.ops.packageDefault'),
 
           description: [
             `${t('travel.umrah.summary.totalSar')}: ${formatMoney(totals.totalSAR, 'SAR')}`,
@@ -907,7 +911,7 @@ const TravelUmrahCalculatorPage = () => {
 
             packageMode: 'custom_component_package',
 
-            packageName: packageName || t('travel.umrah.packageTitle'),
+            packageName: packageName?.trim() || t('travel.ops.packageDefault'),
 
             departureDate: startDate,
 

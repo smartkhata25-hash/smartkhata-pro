@@ -266,6 +266,24 @@ const hotelRoomPricingRowSchema = new mongoose.Schema(
   },
 );
 
+const flightFields = {
+  flightNumber: String,
+  arrivalDateTime: Date,
+};
+const visaFields = { visaNumber: String, visaExpiry: Date };
+const serviceFields = {
+  ...flightFields,
+  airline: String, origin: String, destination: String, departureDateTime: Date, pnr: String, baggage: String,
+  ...visaFields, country: String, visaType: String, duration: String, passportNumber: String,
+  reference: String, pickup: String, dropoff: String, dateTime: Date, vehicleType: String,
+  confirmationNumber: String,
+};
+const packageAllocationSchema = new mongoose.Schema({
+  label: String,
+  cost: { type: Number, min: 0 },
+  sale: { type: Number, min: 0 },
+}, { _id: false });
+
 const ticketPassengerSchema = new mongoose.Schema(
   {
     travelerId: {
@@ -324,6 +342,7 @@ const ticketPassengerSchema = new mongoose.Schema(
       default: null,
     },
 
+    ...flightFields,
     departureDateTime: {
       type: Date,
       default: null,
@@ -355,6 +374,8 @@ const ticketPassengerSchema = new mongoose.Schema(
       default: null,
     },
 
+    returnFlightNumber: String,
+    returnArrivalDateTime: Date,
     returnDateTime: {
       type: Date,
       default: null,
@@ -414,6 +435,7 @@ const multiCitySectorSchema = new mongoose.Schema(
     originAirportId: { type: mongoose.Schema.Types.ObjectId, ref: "TravelAirport", default: null },
     destination: { type: String, trim: true, uppercase: true, default: "" },
     destinationAirportId: { type: mongoose.Schema.Types.ObjectId, ref: "TravelAirport", default: null },
+    ...flightFields,
     departureDateTime: { type: Date, default: null },
     vendorId: { type: mongoose.Schema.Types.ObjectId, ref: "Supplier", default: null },
     vendorType: { type: String, enum: ["vendor", "party"], default: "vendor" },
@@ -443,6 +465,7 @@ const visaTravelerSchema = new mongoose.Schema(
       default: "",
     },
 
+    ...visaFields,
     passportNumber: {
       type: String,
       trim: true,
@@ -529,6 +552,7 @@ const umrahHotelPricingSchema = new mongoose.Schema(
 
 const umrahComponentSchema = new mongoose.Schema(
   {
+    operations: serviceFields,
     componentType: {
       type: String,
       enum: UMRAH_COMPONENT_TYPES,
@@ -741,6 +765,7 @@ const bookingItemSchema = new mongoose.Schema(
         default: null,
       },
 
+      ...flightFields,
       departureDateTime: {
         type: Date,
         default: null,
@@ -772,6 +797,8 @@ const bookingItemSchema = new mongoose.Schema(
         default: null,
       },
 
+      returnFlightNumber: String,
+      returnArrivalDateTime: Date,
       returnDateTime: {
         type: Date,
         default: null,
@@ -841,6 +868,7 @@ const bookingItemSchema = new mongoose.Schema(
         default: "",
       },
 
+      ...visaFields,
       passportNumber: {
         type: String,
         trim: true,
@@ -935,6 +963,13 @@ const bookingItemSchema = new mongoose.Schema(
     },
 
     umrahDetails: {
+      allocations: { type: [packageAllocationSchema], default: undefined },
+      makkahCheckIn: Date,
+      makkahCheckOut: Date,
+      madinahCheckIn: Date,
+      madinahCheckOut: Date,
+      makkahConfirmation: String,
+      madinahConfirmation: String,
       packageMode: {
         type: String,
         enum: UMRAH_PACKAGE_MODES,
@@ -1010,6 +1045,7 @@ const bookingItemSchema = new mongoose.Schema(
       },
     },
 
+    appointmentDetails: { dateTime: Date, reference: String },
     transportDetails: {
       pickup: {
         type: String,

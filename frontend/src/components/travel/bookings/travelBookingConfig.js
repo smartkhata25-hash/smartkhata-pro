@@ -1,3 +1,4 @@
+import { t } from '../../../i18n/i18n';
 import { DEFAULT_TRAVEL_CURRENCY, getTravelCurrencyOptions } from '../../../config/travelConfig';
 import { formatTravelCurrencyAmount } from '../../../utils/travelDisplay';
 
@@ -593,6 +594,7 @@ export const createEmptyBookingItem = (itemType = 'air_ticket') => {
 
     umrahDetails: {
       ...defaultUmrahDetails,
+      packageName: itemType === 'umrah_package' ? t('travel.ops.packageDefault') : '',
       components: [],
     },
 
@@ -755,6 +757,14 @@ const prepareHotelRoomPricingForForm = (rows = []) => {
   }));
 };
 
+const flightInputs = (data = {}) => ({
+  flightNumber: data.flightNumber || '',
+  arrivalDateTime: normalizeDateForInput(data.arrivalDateTime, true),
+});
+const visaInputs = (data = {}) => ({
+  visaNumber: data.visaNumber || '',
+  visaExpiry: normalizeDateForInput(data.visaExpiry),
+});
 const prepareTicketPassengerForForm = (passenger = {}) => ({
   ...createEmptyTicketPassenger(passenger.paxType || 'adult'),
 
@@ -776,6 +786,8 @@ const prepareTicketPassengerForForm = (passenger = {}) => ({
 
   passengerName: passenger.passengerName || '',
 
+  ...flightInputs(passenger),
+  returnArrivalDateTime: normalizeDateForInput(passenger.returnArrivalDateTime, true),
   departureDateTime: normalizeDateForInput(passenger.departureDateTime, true),
 
   returnDateTime: normalizeDateForInput(passenger.returnDateTime, true),
@@ -791,6 +803,7 @@ const prepareMultiCitySectorForForm = (sector = {}) => ({
   vendorType: sector.vendorType === 'party' || sector.vendorPartyId ? 'party' : 'vendor',
   vendorId: getRecordId(sector.vendorId),
   vendorPartyId: getRecordId(sector.vendorPartyId),
+  ...flightInputs(sector),
   departureDateTime: normalizeDateForInput(sector.departureDateTime, true),
   paxPricing: Array.isArray(sector.paxPricing) && sector.paxPricing.length
     ? preparePaxPricingForForm(sector.paxPricing)
@@ -798,6 +811,7 @@ const prepareMultiCitySectorForForm = (sector = {}) => ({
 });
 
 const prepareVisaTravelerForForm = (traveler = {}) => ({
+  ...visaInputs(traveler),
   ...createEmptyVisaTraveler(traveler.paxType || 'adult'),
 
   ...traveler,
@@ -858,6 +872,13 @@ const prepareUmrahComponentForForm = (component = {}) => ({
   ...createEmptyUmrahComponent(component.componentType || 'other'),
 
   ...component,
+  ...(component.operations ? { operations: {
+    ...component.operations,
+    ...flightInputs(component.operations),
+    ...visaInputs(component.operations),
+    departureDateTime: normalizeDateForInput(component.operations.departureDateTime, true),
+    dateTime: normalizeDateForInput(component.operations.dateTime, true),
+  } } : {}),
 
   vendorId: getRecordId(component.vendorId),
 
@@ -989,6 +1010,8 @@ const prepareBookingItemForForm = (item = {}) => {
 
       returnDestinationAirportId: getRecordId(item.ticketDetails?.returnDestinationAirportId),
 
+      ...flightInputs(item.ticketDetails || {}),
+      returnArrivalDateTime: normalizeDateForInput(item.ticketDetails?.returnArrivalDateTime, true),
       departureDateTime: normalizeDateForInput(item.ticketDetails?.departureDateTime, true),
 
       returnDateTime: normalizeDateForInput(item.ticketDetails?.returnDateTime, true),
@@ -1002,6 +1025,7 @@ const prepareBookingItemForForm = (item = {}) => {
       ...defaultVisaDetails,
 
       ...(item.visaDetails || {}),
+      ...visaInputs(item.visaDetails || {}),
 
       travelerId: getRecordId(item.visaDetails?.travelerId),
 
@@ -1031,6 +1055,10 @@ const prepareBookingItemForForm = (item = {}) => {
 
       ...(item.umrahDetails || {}),
 
+      makkahCheckIn: normalizeDateForInput(item.umrahDetails?.makkahCheckIn),
+      makkahCheckOut: normalizeDateForInput(item.umrahDetails?.makkahCheckOut),
+      madinahCheckIn: normalizeDateForInput(item.umrahDetails?.madinahCheckIn),
+      madinahCheckOut: normalizeDateForInput(item.umrahDetails?.madinahCheckOut),
       departureDate: normalizeDateForInput(item.umrahDetails?.departureDate),
 
       returnDate: normalizeDateForInput(item.umrahDetails?.returnDate),
@@ -1054,6 +1082,10 @@ const prepareBookingItemForForm = (item = {}) => {
       pricingSummary: item.umrahDetails?.pricingSummary || null,
     },
 
+    appointmentDetails: {
+      ...(item.appointmentDetails || {}),
+      dateTime: normalizeDateForInput(item.appointmentDetails?.dateTime, true),
+    },
     transportDetails: {
       ...defaultTransportDetails,
 

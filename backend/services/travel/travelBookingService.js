@@ -888,6 +888,21 @@ const addReference = (collector, key, value) => {
   }
 };
 
+const flightInfo = (data) => ({
+  flightNumber: cleanString(data.flightNumber),
+  arrivalDateTime: nullableDate(data.arrivalDateTime),
+});
+
+const visaInfo = (data) => ({
+  visaNumber: cleanString(data.visaNumber),
+  visaExpiry: nullableDate(data.visaExpiry),
+});
+
+const appointmentInfo = (data = {}) => ({
+  dateTime: nullableDate(data.dateTime),
+  reference: cleanString(data.reference),
+});
+
 const normalizeTicketPassenger = (passenger = {}) => ({
   travelerId: ensureObjectIdString(passenger.travelerId, "traveler ID") || null,
 
@@ -913,6 +928,9 @@ const normalizeTicketPassenger = (passenger = {}) => ({
       "destination airport ID",
     ) || null,
 
+  ...flightInfo(passenger),
+  returnFlightNumber: cleanString(passenger.returnFlightNumber),
+  returnArrivalDateTime: nullableDate(passenger.returnArrivalDateTime),
   departureDateTime: nullableDate(passenger.departureDateTime),
 
   returnOrigin: cleanUpperString(passenger.returnOrigin),
@@ -957,6 +975,7 @@ const normalizeMultiCitySector = (sector = {}) => {
     destination: cleanUpperString(sector.destination),
     destinationAirportId:
       ensureObjectIdString(sector.destinationAirportId, "sector destination airport ID") || null,
+    ...flightInfo(sector),
     departureDateTime: nullableDate(sector.departureDateTime),
     vendorType: vendorCounterparty.vendorType,
     vendorId: vendorCounterparty.vendorId || null,
@@ -1032,6 +1051,9 @@ const normalizeTicketDetails = (details = {}) => {
         "destination airport ID",
       ) || null,
 
+    ...flightInfo(details),
+    returnFlightNumber: cleanString(details.returnFlightNumber),
+    returnArrivalDateTime: nullableDate(details.returnArrivalDateTime),
     departureDateTime,
 
     returnOrigin: cleanUpperString(details.returnOrigin),
@@ -1075,6 +1097,7 @@ const normalizeVisaTraveler = (traveler = {}) => ({
 
   passengerName: cleanString(traveler.passengerName),
 
+  ...visaInfo(traveler),
   passportNumber: cleanUpperString(traveler.passportNumber),
 
   reference: cleanString(traveler.reference),
@@ -1089,6 +1112,7 @@ const normalizeVisaDetails = (details = {}) => ({
 
   duration: cleanString(details.duration),
 
+  ...visaInfo(details),
   passportNumber: cleanUpperString(details.passportNumber),
 
   reference: cleanString(details.reference),
@@ -1172,21 +1196,11 @@ const normalizeUmrahHotelPricing = (pricing) => {
     throw createHttpError(400, "Invalid Umrah hotel pricing");
   }
 
-  const nights = nonNegativeInteger(pricing.nights, 0, "Hotel nights");
-  const normalized = {
-    city: cleanString(pricing.city).toLowerCase(),
-
-    checkIn: nullableDate(pricing.checkIn),
-
-    checkOut: nullableDate(pricing.checkOut),
-
-    nights,
-
-    chargePerRoom:
-      pricing.chargePerRoom === true || pricing.chargePerRoom === "true",
-
-    roomPricing: normalizeHotelRoomPricing(pricing.roomPricing),
-  };
+  const checkIn = nullableDate(pricing.checkIn);
+  const checkOut = nullableDate(pricing.checkOut);
+  if (checkIn && checkOut && checkOut <= checkIn) {
+    throw createHttpError(400, "Hotel checkout must be after checkin");
+  }
   const explicitlyGenericPricing =
     pricing.usesNightlyBreakdown === false ||
     pricing.usesNightlyBreakdown === "false";
@@ -1196,6 +1210,22 @@ const normalizeUmrahHotelPricing = (pricing) => {
       pricing.usesNightlyBreakdown === "true" ||
       hasExplicitUmrahHotelBreakdown(pricing));
 
+  // A planner can count discontinuous nights within a wider travel window.
+  const nights = usesNightlyBreakdown
+    ? nonNegativeInteger(pricing.nights, 0, "Hotel nights")
+    : calculateNights(checkIn, checkOut, pricing.nights);
+  const normalized = {
+    city: cleanString(pricing.city).toLowerCase(),
+    checkIn,
+    checkOut,
+
+    nights,
+
+    chargePerRoom:
+      pricing.chargePerRoom === true || pricing.chargePerRoom === "true",
+
+    roomPricing: normalizeHotelRoomPricing(pricing.roomPricing),
+  };
   if (!usesNightlyBreakdown) {
     return normalized;
   }
@@ -1272,6 +1302,24 @@ const normalizeUmrahComponentType = (value = "other") => {
   return componentType;
 };
 
+const normalizePackageOperations = (data) => ({
+  ...flightInfo(data),
+  airline: cleanString(data.airline),
+  departureDateTime: nullableDate(data.departureDateTime),
+  origin: cleanString(data.origin),
+  destination: cleanString(data.destination),
+  pnr: cleanString(data.pnr),
+  baggage: cleanString(data.baggage),
+  ...visaInfo(data),
+  country: cleanString(data.country),
+  visaType: cleanString(data.visaType),
+  duration: cleanString(data.duration),
+  passportNumber: cleanString(data.passportNumber),
+  ...appointmentInfo(data),
+  ...normalizeTransportDetails(data),
+  confirmationNumber: cleanString(data.confirmationNumber),
+});
+
 const normalizeUmrahComponent = (component = {}) => {
   const vendorPaidAmount = moneyNumber(component.vendorPaidAmount);
 
@@ -1281,6 +1329,7 @@ const normalizeUmrahComponent = (component = {}) => {
 
   const normalized = {
     componentType: normalizeUmrahComponentType(component.componentType),
+    ...(component.operations ? { operations: normalizePackageOperations(component.operations) } : {}),
 
     label: cleanString(component.label),
 
@@ -1347,6 +1396,18 @@ const normalizeUmrahDetails = (details = {}) => {
     packageMode: normalizePackageMode(details.packageMode),
 
     packageName: cleanString(details.packageName),
+    makkahCheckIn: nullableDate(details.makkahCheckIn),
+    makkahCheckOut: nullableDate(details.makkahCheckOut),
+    madinahCheckIn: nullableDate(details.madinahCheckIn),
+    madinahCheckOut: nullableDate(details.madinahCheckOut),
+    makkahConfirmation: cleanString(details.makkahConfirmation),
+    madinahConfirmation: cleanString(details.madinahConfirmation),
+    // Notes for presentation only. These never enter component or journal calculations.
+    allocations: Array.isArray(details.allocations) ? details.allocations.map(row => ({
+      label: cleanString(row.label),
+      cost: moneyNumber(row.cost),
+      sale: moneyNumber(row.sale),
+    })).filter(row => row.label || row.cost || row.sale) : undefined,
 
     departureDate,
 
@@ -1358,9 +1419,13 @@ const normalizeUmrahDetails = (details = {}) => {
     madinahHotelId:
       ensureObjectIdString(details.madinahHotelId, "Madinah hotel ID") || null,
 
-    makkahNights: optionalNonNegativeInteger(details.makkahNights, "Makkah nights"),
+    makkahNights: details.makkahCheckIn && details.makkahCheckOut
+      ? calculateNights(nullableDate(details.makkahCheckIn), nullableDate(details.makkahCheckOut), details.makkahNights)
+      : optionalNonNegativeInteger(details.makkahNights, "Makkah nights"),
 
-    madinahNights: optionalNonNegativeInteger(details.madinahNights, "Madinah nights"),
+    madinahNights: details.madinahCheckIn && details.madinahCheckOut
+      ? calculateNights(nullableDate(details.madinahCheckIn), nullableDate(details.madinahCheckOut), details.madinahNights)
+      : optionalNonNegativeInteger(details.madinahNights, "Madinah nights"),
 
     syncPassengerCountsToComponents:
       details.syncPassengerCountsToComponents !== false &&
@@ -1463,6 +1528,7 @@ const normalizeBookingItem = (rawItem = {}, rootServiceType) => {
 
     umrahDetails: normalizeUmrahDetails(rawItem.umrahDetails || {}),
 
+    ...(itemType === "appointment" ? { appointmentDetails: appointmentInfo(rawItem.appointmentDetails || {}) } : {}),
     transportDetails: normalizeTransportDetails(rawItem.transportDetails || {}),
   };
 

@@ -1,3 +1,4 @@
+import { OperationSummary } from '../../components/travel/bookings/form/TravelOperationFields';
 import { getTravelAccountReturnTo } from '../../utils/travelContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
@@ -1098,6 +1099,8 @@ const renderUmrahComponent = (component, index) => {
           )}
         </div>
 
+        <OperationSummary data={component.operations} />
+        {type === 'hotel' && <OperationSummary data={component.hotelPricing} fields={['city','checkIn','checkOut']} />}
         {['air_ticket', 'visit_visa'].includes(type) && (
           <PaxPricingTable rows={component.paxPricing} currency={currency} />
         )}
@@ -1111,6 +1114,45 @@ const renderUmrahComponent = (component, index) => {
         )}
       </div>
     </article>
+  );
+};
+
+const operationDisplay = item => {
+  const ticket = item.ticketDetails || {};
+  const visa = item.visaDetails || {};
+  const times = ['flightNumber', 'arrivalDateTime', 'returnFlightNumber', 'returnArrivalDateTime'];
+  const fields = ['visaNumber', 'visaExpiry'];
+  return (
+    <>
+      {item.itemType === 'air_ticket' && <>
+        {ticket.journeyType === 'multi_city'
+          ? (ticket.sectors || []).map((sector, i) => (
+            <OperationSummary key={i} data={sector} fields={['origin', 'destination', ...times]} />
+          ))
+          : ticket.sameFlightForAll !== false
+            ? <OperationSummary data={ticket} fields={times} />
+            : (ticket.passengerTickets || []).map((row, i) => (
+              <OperationSummary key={i} data={row} fields={['passengerName', ...times]} />
+            ))}
+      </>}
+      {item.itemType === 'visit_visa' && <>
+        <OperationSummary data={visa} fields={fields} />
+        {(visa.travelerVisas || []).map((row, i) => row.visaNumber || row.visaExpiry ?
+          <OperationSummary key={i} data={row} fields={['passengerName', ...fields]} /> : null)}
+      </>}
+      {item.itemType === 'appointment' && <OperationSummary data={item.appointmentDetails} />}
+      {item.itemType === 'umrah_package' && item.umrahDetails?.packageMode !== 'custom_component_package' && <>
+        <OperationSummary data={item.umrahDetails} />
+        <OperationSummary data={ticket} />
+        <OperationSummary data={visa} />
+        <OperationSummary data={item.transportDetails} />
+        {(item.umrahDetails?.allocations || []).map((row, i) =>
+          <div key={i} className="text-sm">
+            {row.label} · {t('travel.ops.cost')}: {formatPlainMoney(row.cost, item.costCurrency)}
+            {' · '}{t('travel.ops.sale')}: {formatPlainMoney(row.sale, item.sellingCurrency)}
+          </div>)}
+      </>}
+    </>
   );
 };
 
@@ -1972,6 +2014,7 @@ const TravelBookingDetailPage = () => {
                 )}
 
               {renderItemSpecificDetails(booking, item)}
+              {operationDisplay(item)}
             </div>
           </section>
         );

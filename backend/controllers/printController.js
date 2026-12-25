@@ -124,7 +124,7 @@ const getSaleInvoicePrint = async (req, res) => {
       }
     }
 
-    const formattedData = buildSaleInvoicePrint(invoice, printSetting);
+    const formattedData = buildSaleInvoicePrint(invoice, printSetting, req.user?.billBookEnabled);
 
     return res.json(formattedData);
   } catch (error) {
@@ -197,7 +197,7 @@ const salePreview = async (req, res) => {
       }
     }
 
-    const built = buildSaleInvoicePrint(invoice, printSetting);
+    const built = buildSaleInvoicePrint(invoice, printSetting, req.user?.billBookEnabled);
 
     built.lang = invoice.lang;
 
@@ -258,7 +258,7 @@ const generateSalePdf = async (req, res) => {
       });
     }
 
-    const built = buildSaleInvoicePrint(invoice, printSetting);
+    const built = buildSaleInvoicePrint(invoice, printSetting, req.user?.billBookEnabled);
 
     built.lang = invoice.lang;
 
@@ -319,7 +319,7 @@ const generateSavedSalePdf = async (req, res) => {
       userId,
     );
 
-    const built = buildSaleInvoicePrint(invoiceWithBalance, printSetting);
+    const built = buildSaleInvoicePrint(invoiceWithBalance, printSetting, req.user?.billBookEnabled);
 
     built.lang = resolvePrintLanguage(req.query.lang, invoice.lang);
 
@@ -462,7 +462,7 @@ const getSaleInvoiceHtml = async (req, res) => {
     // Same account balance as the saved PDF: read from the accounting entries, never added to the invoice again.
     const invoiceWithBalance = await attachCustomerTotalBalance(invoice, userId);
 
-    const built = buildSaleInvoicePrint(invoiceWithBalance, printSetting);
+    const built = buildSaleInvoicePrint(invoiceWithBalance, printSetting, req.user?.billBookEnabled);
 
     built.lang = resolvePrintLanguage(req.query.lang, invoice.lang);
 
@@ -533,6 +533,7 @@ const generatePreviewSettingsHtml = async (req, res) => {
       invoiceDate: new Date(),
       invoiceTime: new Date().toLocaleTimeString(),
       billNo: "PREVIEW",
+      billBookNo: "A-00125",
       customerName: "Preview Customer",
       customerPhone: "03000000000",
       by: "Admin User",
@@ -575,7 +576,7 @@ const generatePreviewSettingsHtml = async (req, res) => {
     let built;
 
     if (type === "sales") {
-      built = buildSaleInvoicePrint(previewInvoice, previewPrintSetting);
+      built = buildSaleInvoicePrint(previewInvoice, previewPrintSetting, req.user?.billBookEnabled);
     } else if (type === "saleReturn") {
       built = buildSaleReturnPrint(previewInvoice, previewPrintSetting);
     } else if (type === "travelInvoice") {

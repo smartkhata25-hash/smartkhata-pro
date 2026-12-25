@@ -181,7 +181,12 @@ const updatePrintSetting = async (req, res) => {
     }
 
     if (req.body.settings && setting[type]?.settings) {
-      Object.assign(setting[type].settings, req.body.settings);
+      const { billNumberMode, ...flags } = req.body.settings;
+      Object.assign(setting[type].settings, flags);
+      if (type === "sales" && req.user?.billBookEnabled && ["system", "book", "both"].includes(billNumberMode) &&
+          (req.user.accountRole === "owner" || req.user.permissions?.includes("settings.print"))) {
+        setting.sales.settings.billNumberMode = billNumberMode;
+      }
     }
 
     if (req.body.layout && setting[type]?.layout) {
@@ -218,6 +223,10 @@ const resetPrintSetting = async (req, res) => {
 
     const defaults = await defaultSettings(userId);
     const oldLogoKey = setting[type]?.header?.logoKey || "";
+
+    if (type === "sales") {
+      defaults.sales.settings.billNumberMode = req.user?.billBookEnabled ? "system" : setting.sales?.settings?.billNumberMode;
+    }
 
     setting[type] = defaults[type];
 

@@ -1,3 +1,4 @@
+const { readBookNumber } = require("../services/billBook");
 const mongoose = require("mongoose");
 const Customer = require("../models/Customer");
 const Party = require("../models/Party");
@@ -106,6 +107,8 @@ exports.createInvoice = async (req, res) => {
     }
 
     const userId = new mongoose.Types.ObjectId(rawUserId);
+    const external = readBookNumber(req);
+    if (!external) return res.status(400).json({ code: "invalidBookNo" });
 
     const {
       customerName,
@@ -480,6 +483,7 @@ exports.createInvoice = async (req, res) => {
 
       const invoice = new Invoice({
         billNo,
+        ...(!openingInvoice ? external : {}),
         customerName: customerName.trim(),
         accountingRuleVersion: openingInvoice ? undefined : SALE_RULE,
         customerPhone,
@@ -764,6 +768,7 @@ exports.getInvoices = async (req, res) => {
     if (safeSearch) {
       filter.$and.push({
         $or: [
+          ...(req.user?.billBookEnabled ? [{ billBookNo: { $regex: safeSearch, $options: "i" } }] : []),
           {
             billNo: {
               $regex: safeSearch,
@@ -802,6 +807,7 @@ exports.getInvoices = async (req, res) => {
         .select(
           [
             "billNo",
+            ...(req.user?.billBookEnabled ? ["billBookNo"] : []),
             "invoiceDate",
             "customerName",
             "customerPhone",
@@ -887,6 +893,7 @@ exports.getInvoiceById = async (req, res) => {
       createdBy: userId,
       isDeleted: { $ne: true },
     })
+      .select(req.user?.billBookEnabled ? "" : "-billBookNo")
       .populate({
         path: "items.productId",
         select: "name description uom unit unitCost salePrice",
@@ -1098,6 +1105,8 @@ exports.updateInvoice = async (req, res) => {
     }
 
     const userId = new mongoose.Types.ObjectId(rawUserId);
+    const external = readBookNumber(req);
+    if (!external) return res.status(400).json({ code: "invalidBookNo" });
 
     const existingInvoice = await Invoice.findOne({
       _id: req.params.id,
@@ -1590,6 +1599,7 @@ exports.updateInvoice = async (req, res) => {
       invoice.invoiceTime = resolvedInvoiceTime || "";
       invoice.dueDate = dueDate || null;
 
+      if (!openingInvoice && "billBookNo" in external) invoice.billBookNo = external.billBookNo;
       invoice.items = snapshotItems;
 
       invoice.totalAmount = numericTotalAmount;
@@ -2044,7 +2054,8 @@ exports.searchInvoices = async (req, res) => {
       isDeleted: { $ne: true },
     };
 
-    queryText.split(" ").forEach((pair) => {
+    const queryParts = req.user?.billBookEnabled ? queryText.split(/ (?=\w+:)/) : queryText.split(" ");
+    queryParts.forEach((pair) => {
       const separatorIndex = pair.indexOf(":");
 
       if (separatorIndex <= 0) {
@@ -2059,7 +2070,8 @@ exports.searchInvoices = async (req, res) => {
       }
 
       if (key === "billNo") {
-        filters.billNo = value;
+        if (req.user?.billBookEnabled) filters.$or = [{ billNo: value }, { billBookNo: value.trim() }];
+        else filters.billNo = value;
       }
 
       if (key === "customerName") {
@@ -2097,6 +2109,7 @@ exports.searchInvoices = async (req, res) => {
       .select(
         [
           "billNo",
+          ...(req.user?.billBookEnabled ? ["billBookNo"] : []),
           "customerName",
           "customerPhone",
           "invoiceDate",

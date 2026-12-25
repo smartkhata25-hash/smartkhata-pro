@@ -42,6 +42,7 @@ exports.getSalesHistoryByCustomerProduct = async (req, res) => {
       {
         $project: {
           billNo: 1,
+          ...(req.user?.billBookEnabled ? { billBookNo: 1 } : {}),
           invoiceDate: 1,
           invoiceTime: 1,
           createdAt: 1,
@@ -77,6 +78,7 @@ exports.getSalesHistoryByCustomerProduct = async (req, res) => {
         $project: {
           _id: 1,
           billNo: 1,
+          ...(req.user?.billBookEnabled ? { billBookNo: 1 } : {}),
           rate: "$matchedItem.price",
           quantity: "$matchedItem.quantity",
           invoiceDate: 1,

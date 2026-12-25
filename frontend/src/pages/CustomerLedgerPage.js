@@ -310,6 +310,7 @@ export default function CustomerLedgerPage() {
     const query = buildPrintQuery({
       startDate: start || '',
       endDate: end || '',
+      ...(trading.book ? { book: 1 } : {}),
       ...(trading.days ? { days: 1 } : {}),
       size: printSize,
       lang: getCurrentLanguage(),
@@ -645,6 +646,7 @@ export default function CustomerLedgerPage() {
                 const query = buildPrintQuery({
                   startDate: start || '',
                   endDate: end || '',
+                  ...(trading.book ? { book: 1 } : {}),
                   ...(trading.days ? { days: 1 } : {}),
                   size: printSize,
                   lang: getCurrentLanguage(),
@@ -964,6 +966,7 @@ export default function CustomerLedgerPage() {
           const query = buildPrintQuery({
             startDate: start || '',
             endDate: end || '',
+            ...(trading.book ? { book: 1 } : {}),
             ...(trading.days ? { days: 1 } : {}),
             size: printSize,
             lang: getCurrentLanguage(),

@@ -89,6 +89,9 @@ export function loadTradingLedger(type, id, dates = false, asOfDate = '') {
       result = { revision: data.revision, pairs, asOfDate: data.asOfDate, weight: pairs.length + 1 };
     } else {
       result = mergeLedger(previous, data);
+      if (data.bookEnabled || result.bookEnabled) {
+        result = { ...result, bookEnabled: data.bookEnabled === true };
+      }
     }
     // Reuse decoded rows only after the server verified the entire revision.
     if (!dates && !result.ledger) result.ledger = unpackLedger(result.rows, type);
@@ -112,7 +115,7 @@ export function unpackLedger(rows, type) {
   const debits = new Set();
   return rows.map(([_id, date, time, billNo, description, sourceType, originModule, sourceLabel,
     debit, credit, paymentType, attachmentUrl, attachmentType, invoiceId, invoiceModel, referenceId,
-    partyId, customerId, supplierId, refundBlocked]) => {
+    partyId, customerId, supplierId, refundBlocked, billBookNo]) => {
     balance += debit - credit;
     const sequence = occurrences.get(_id) || 0;
     occurrences.set(_id, sequence + 1);
@@ -123,7 +126,7 @@ export function unpackLedger(rows, type) {
       _id, rowKey: _id + ':' + sequence, date, dateKey: businessDate(date),
       time, billNo, description, sourceType, originModule, sourceLabel, debit, credit, paymentType,
       attachmentUrl, attachmentType, invoiceId, invoiceModel, referenceId, partyId, customerId, supplierId,
-      refundBlocked, moduleScope: 'trading', balance: type === 'party' ? Number(balance.toFixed(2)) : balance,
+      refundBlocked, billBookNo, moduleScope: 'trading', balance: type === 'party' ? Number(balance.toFixed(2)) : balance,
       runningBalance: Number(balance.toFixed(2)),
     };
   });

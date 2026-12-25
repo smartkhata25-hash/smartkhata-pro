@@ -1021,27 +1021,15 @@ const TopHeader = ({
                 {t('backup.title')}
               </div>
 
-              <div
-                onClick={() => {
-                  navigateFromHeader('/print-settings');
-                  setShowUserMenu(false);
-                }}
-                className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer"
-              >
-                {t('print.salesSettings')}
-              </div>
-
-              <div
-                onClick={() => {
-                  navigateFromHeader('/whatsapp-settings');
-                  setShowUserMenu(false);
-                }}
-                className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer"
-              >
-                {t('whatsappSettings.menu')}
-              </div>
-
-              {isOwner && !localTrading && activeWorkspace === MODULE_KEYS.TRADING && <div className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer" onClick={() => { navigate("/inventory?settings=true"); setShowUserMenu(false); }}>Inventory Settings</div>}
+              {(hasPermission('settings.print', user) || (isOwner && !localTrading && activeWorkspace === MODULE_KEYS.TRADING)) && (
+                <button type="button" className="block w-full text-start px-4 py-2 text-sm hover:bg-gray-100"
+                  onClick={() => {
+                    navigateFromHeader(activeWorkspace === MODULE_KEYS.TRADING ? '/settings' : '/settings?workspace=' + activeWorkspace);
+                    setShowUserMenu(false);
+                  }}>
+                  {t('book.settings')}
+                </button>
+              )}
               <OfflineMenuLink
                 onOpen={() => {
                   navigate('/offline');

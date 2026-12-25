@@ -46,6 +46,7 @@ const invoiceItemSchema = new mongoose.Schema({
 // Main Invoice Schema
 const invoiceSchema = new mongoose.Schema(
   {
+    billBookNo: { type: String, trim: true, maxlength: 40 },
     billNo: {
       type: String,
       required: true,
@@ -220,6 +221,7 @@ const invoiceSchema = new mongoose.Schema(
 );
 
 // ✅ Correct UNIQUE rule (per user, per bill)
+invoiceSchema.index({ createdBy: 1, billBookNo: 1 }, { partialFilterExpression: { billBookNo: { $type: "string" } } });
 invoiceSchema.index({ createdBy: 1, billNo: 1 }, { unique: true });
 
 invoiceSchema.index({

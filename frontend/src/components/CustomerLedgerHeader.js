@@ -33,6 +33,7 @@ const CustomerLedgerHeader = ({
   setShowSuggestions,
   printSize,
   showAgingLedger = true,
+  showBook = false,
   showDays = false,
   moduleScope = '',
 }) => {
@@ -47,6 +48,7 @@ const CustomerLedgerHeader = ({
     endDate: end || '',
     size: printSize || 'A5',
     lang: getCurrentLanguage(),
+    ...(showBook ? { book: 1 } : {}),
     ...(showDays && (!moduleScope || moduleScope === 'trading') ? { days: 1 } : {}),
   }).toString();
 

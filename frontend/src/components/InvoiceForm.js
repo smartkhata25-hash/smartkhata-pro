@@ -1,3 +1,5 @@
+import useBillBook from '../hooks/useBillBook';
+import BillNumberMode from '../components/BillNumberMode';
 import SaleRefundButton, { eligibleSale, refundPath } from './SaleRefundButton';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentLanguage, t } from '../i18n/i18n';
@@ -86,6 +88,9 @@ const InvoiceForm = ({
 
   const [editingInvoiceFromAPI, setEditingInvoiceFromAPI] = useState(null);
 
+  const bookAccess = useBillBook(!local);
+  const [billBookNo, setBillBookNo] = useState('');
+  const [bookEdited, setBookEdited] = useState(false);
   const [billNo, setBillNo] = useState('Auto');
   // Offline only: the number the next invoice will receive, read from the verified local counters (nothing is reserved).
   const [localBill, setLocalBill] = useState('');
@@ -360,6 +365,8 @@ const InvoiceForm = ({
 
       setActiveQuotationId(quotation._id || '');
       setActiveQuotationNo(quotation.quotationNo || '');
+      setBillBookNo('');
+      setBookEdited(false);
       setCustomerName(quotation.customerName || '');
       setCustomerPhone(quotation.customerPhone || '');
       setSelectedCustomerType(quotation.customerType === 'party' ? 'party' : 'customer');
@@ -582,6 +589,8 @@ const InvoiceForm = ({
       try {
         const draft = JSON.parse(savedDraft);
 
+        setBillBookNo(draft.billBookNo ?? editingInvoiceFromAPI.billBookNo ?? '');
+        setBookEdited(Boolean(draft.bookEdited));
         setBillNo(draft.billNo || editingInvoiceFromAPI.billNo);
         setInvoiceDate(draft.invoiceDate || '');
         setInvoiceTime(draft.invoiceTime || '');
@@ -610,6 +619,8 @@ const InvoiceForm = ({
       }
     } else {
       // ✅ عام Edit Mode میں Database والا محفوظ Data
+      setBillBookNo(editingInvoiceFromAPI.billBookNo || '');
+      setBookEdited(false);
       setBillNo(editingInvoiceFromAPI.billNo);
       setInvoiceDate(getBusinessDateInputValue(editingInvoiceFromAPI.invoiceDate) || '');
       setInvoiceTime(editingInvoiceFromAPI.invoiceTime?.slice(0, 5) || '');
@@ -1124,7 +1135,11 @@ const InvoiceForm = ({
     !new URLSearchParams(location.search).has('quotationId') && eligibleSale(editingInvoiceFromAPI);
 
 
+  const showBook = !local && bookAccess?.value && !isOpeningInvoice && !correctionDraft;
+  const duplicateBook = showBook && billBookNo.trim() && salesHistory.some(row =>
+    row.billBookNo === billBookNo.trim() && String(row._id) !== String(editingInvoiceFromAPI?._id));
   const formState = {
+    ...(billBookNo || bookEdited ? { billBookNo, bookEdited } : {}),
     billNo,
     customerName,
     customerPhone,
@@ -1164,6 +1179,8 @@ const InvoiceForm = ({
 
     if (!data || typeof data !== 'object') return;
 
+    setBillBookNo(data.billBookNo || '');
+    setBookEdited(Boolean(data.bookEdited));
     setBillNo(data.billNo || 'Auto');
     setCustomerName(data.customerName || '');
     setCustomerPhone(data.customerPhone || '');
@@ -1220,7 +1237,7 @@ const InvoiceForm = ({
       Number(draft.discountAmount || 0) > 0 ||
       Number(draft.paidAmount || 0) > 0;
 
-    return hasCustomer || hasItems || hasOtherData;
+    return hasCustomer || hasItems || hasOtherData || Boolean(draft.billBookNo?.trim());
   }, []);
 
   const { clear } = useFormPersist(
@@ -1384,6 +1401,8 @@ const InvoiceForm = ({
       navigate('/create-sale', { replace: true });
     }
 
+    setBillBookNo('');
+    setBookEdited(false);
     setBillNo('Auto');
     void refreshLocalBill();
 
@@ -1619,6 +1638,14 @@ const InvoiceForm = ({
 
     const formData = new FormData();
 
+    if (showBook && bookEdited) {
+      if (/[<>]/.test(billBookNo) || Array.from(billBookNo).some(char => char.charCodeAt(0) < 32) || billBookNo.trim().length > 40) {
+        alert(t('book.invalid'));
+        setSaveLoading(false);
+        return;
+      }
+      formData.append('billBookNo', billBookNo.trim());
+    }
     formData.append('invoiceDate', invoiceDate);
     formData.append('invoiceTime', invoiceTime);
     formData.append('customerName', customerName);
@@ -1743,6 +1770,8 @@ const InvoiceForm = ({
       const resetSavedInvoiceForm = () => {
         setActiveQuotationId('');
         setActiveQuotationNo('');
+        setBillBookNo('');
+        setBookEdited(false);
         setBillNo('Auto');
         void refreshLocalBill();
         setInvoiceDate(getBusinessDateInputValue());
@@ -1821,7 +1850,7 @@ const InvoiceForm = ({
       return true;
     } catch (err) {
       console.error('Save error:', err);
-      alert(t('alerts.invoiceSaveFailed'));
+      alert(t(err.response?.data?.code === 'invalidBookNo' ? 'book.invalid' : 'alerts.invoiceSaveFailed'));
       return false;
     } finally {
       setSaveLoading(false);
@@ -1878,12 +1907,26 @@ const InvoiceForm = ({
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  placeholder={t('billNo')}
+                  aria-label={showBook ? t('book.systemLabel') : undefined}
+                  placeholder={showBook ? t('book.systemLabel') : t('billNo')}
+                  title={showBook ? t('book.systemLabel') : undefined}
                   value={(local ? localBill : billNo) || 'Auto'}
                   readOnly
-                  className="border px-2 py-1 h-8 w-full text-sm bg-gray-100"
+                  className={showBook ? "border px-2 py-1 h-8 w-24 text-sm bg-gray-100" : "border px-2 py-1 h-8 w-full text-sm bg-gray-100"}
                 />
 
+                {showBook && (
+                  <input type="text" dir="ltr" maxLength={40} value={billBookNo}
+                    placeholder={t('book.label')} aria-label={t('book.label')} title={t('book.label')}
+                    className="border px-2 py-1 h-8 w-28 text-sm rounded"
+                    onChange={event => {
+                      setBillBookNo(event.target.value);
+                      setBookEdited(true);
+                    }}
+                    onBlur={() => setBillBookNo(value => value.trim())}
+                  />
+                )}
+                {duplicateBook && <span role="status" className="text-xs text-amber-700">{t('book.duplicate')}</span>}
                 {canViewCost && (
                   <label className="flex items-center gap-1 text-xs">
                     <input
@@ -2638,6 +2681,12 @@ const InvoiceForm = ({
               <div className="space-y-2">
                 <h4 className="font-semibold">{t('print.columnVisibility')}</h4>
 
+                {bookAccess?.value && (
+                  <BillNumberMode settings={printSettings.sales.settings} onChange={billNumberMode =>
+                    setPrintSettings(prev => ({ ...prev, sales: { ...prev.sales,
+                      settings: { ...prev.sales.settings, billNumberMode },
+                    } }))} />
+                )}
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
@@ -2960,6 +3009,8 @@ const InvoiceForm = ({
                     <li key={h._id} className="border rounded p-2 bg-gray-50">
                       <div className="text-xs text-gray-600">
                         {safeDate} | Bill #{h.billNo}
+                        {showBook && h.billBookNo && <span> · {t('book.label')}: <bdi dir="ltr">{h.billBookNo}</bdi></span>}
+                        {showBook && h.billBookNo && <span> · {t('book.label')}: <bdi dir="ltr">{h.billBookNo}</bdi></span>}
                       </div>
 
                       <div className="font-semibold text-gray-800">{h.rate}</div>

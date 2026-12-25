@@ -148,7 +148,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
         print-color-adjust: exact;
       }
     }
-  ${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} table th,table td{padding-inline:2px;overflow-wrap:anywhere}" : ""}
+  ${(data.showDays || data.showBook) ? "thead{display:table-header-group} tr{break-inside:avoid} table th,table td{padding-inline:2px;overflow-wrap:anywhere}" : ""}
 </style>
 </head>
 
@@ -174,6 +174,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
         <tr>
           <th>${escapeHtml(t("date", lang))}</th>
           <th>${escapeHtml(t("billNo", lang))}</th>
+          ${data.showBook ? '<th style="width:11%">' + (t("book.short", lang)) + "</th>" : ""}
           <th>${escapeHtml(t("source", lang))}</th>
           <th>${escapeHtml(t("debit", lang))}</th>
           <th>${escapeHtml(t("credit", lang))}</th>
@@ -203,6 +204,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
                     <tr>
                       <td>${escapeHtml(row.date || "-")}</td>
                       <td>${escapeHtml(row.billNo || "-")}</td>
+                      ${data.showBook ? '<td dir="ltr" style="overflow-wrap:anywhere">' + escapeHtml(row.billBookNo || "") + "</td>" : ""}
                       <td>
                         ${escapeHtml(row.source || "-")}
                         ${
@@ -221,7 +223,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
                 .join("")
             : `
               <tr>
-                <td colspan="${data.showDays ? 7 : 6}" style="text-align:center;">
+                <td colspan="${6 + Number(Boolean(data.showDays)) + Number(Boolean(data.showBook))}" style="text-align:center;">
                   ${escapeHtml(t("ledger.noTransactions", lang))}
                 </td>
               </tr>
@@ -229,7 +231,7 @@ const generateCustomerLedgerHTML = (data, pageSize = "A5") => {
         }
 
         <tr class="totals-row">
-          <td colspan="3" class="right">
+          <td colspan="${data.showBook ? 4 : 3}" class="right">
             ${escapeHtml(t("totals", lang))}:
           </td>
 

@@ -347,6 +347,7 @@ const PartyLedgerPage = () => {
     <PageLayout
       headerContent={
         <PartyLedgerHeader
+          showBook={trading.book}
           showDays={trading.days}
           ledgerPending={online && Boolean(loading || trading.status)}
           parties={parties}

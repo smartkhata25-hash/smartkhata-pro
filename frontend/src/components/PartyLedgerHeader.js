@@ -34,6 +34,7 @@ const PartyLedgerHeader = ({
   printSize = 'A5',
   moduleScope = '',
   showAgingLedger = true,
+  showBook = false,
   showDays = false,
   ledgerPending = false,
 }) => {
@@ -55,6 +56,7 @@ const PartyLedgerHeader = ({
     const params = new URLSearchParams({
       startDate: start || '',
       endDate: end || '',
+      ...(showBook ? { book: 1 } : {}),
       ...(showDays ? { days: 1 } : {}),
       size: printSize || 'A5',
       lang: getCurrentLanguage(),
@@ -596,6 +598,7 @@ const PartyLedgerHeader = ({
           const queryParams = new URLSearchParams({
             startDate: start || '',
             endDate: end || '',
+            ...(showBook ? { book: 1 } : {}),
             ...(showDays ? { days: 1 } : {}),
             size: printSize || 'A5',
             lang: getCurrentLanguage(),

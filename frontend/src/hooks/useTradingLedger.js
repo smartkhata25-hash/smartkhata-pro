@@ -22,7 +22,7 @@ export default function useTradingLedger(type, id, start, end, enabled) {
     setSnapshot(null);
     if (key) {
       loadTradingLedger(type, id).then(data => {
-        if (active) setSnapshot({ key, rows: data.ledger });
+        if (active) setSnapshot({ key, rows: data.ledger, bookEnabled: data.bookEnabled });
       }).catch(() => {
         if (active) setSnapshot({ key, error: true });
       });
@@ -75,8 +75,16 @@ export default function useTradingLedger(type, id, start, end, enabled) {
   }, [ageKey, date, type, id]);
 
   const status = current?.error ? 'ledger.unverified' : '';
+  const bookKey = preference + ':book';
+  const [bookChoice, setBookChoice] = useState(null);
+  const bookEnabled = Boolean(current?.bookEnabled);
+  const book = bookEnabled && (bookChoice?.key === bookKey ? bookChoice.visible : localStorage.getItem(bookKey) !== '0');
   const columns = enabled ? {
-    days,
+    days, bookEnabled, book,
+    toggleBook: () => {
+      localStorage.setItem(bookKey, book ? '0' : '1');
+      setBookChoice({ key: bookKey, visible: !book });
+    },
     toggle: () => {
       localStorage.setItem(preference, days ? '0' : '1');
       setChoice({ preference, days: !days });
@@ -85,5 +93,5 @@ export default function useTradingLedger(type, id, start, end, enabled) {
     message: ageKey && ages?.key !== ageKey ? 'ledger.ageLoading' :
       ageKey && ages?.error ? 'ledger.ageUnavailable' : '',
   } : null;
-  return { ...range, columns, days, reload, status, loading: Boolean(key && !current) };
+  return { ...range, columns, days, book, reload, status, loading: Boolean(key && !current) };
 }

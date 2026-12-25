@@ -1174,6 +1174,7 @@ const CustomersPage = () => {
             <>
               {/* 🔒 FIXED LEDGER HEADER */}
               <CustomerLedgerHeader
+                showBook={trading.book}
                 showDays={trading.days}
                 customers={customers}
                 cid={selectedCustomerId}

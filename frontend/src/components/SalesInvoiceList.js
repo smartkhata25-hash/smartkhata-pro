@@ -1,3 +1,5 @@
+import useBillBook from '../hooks/useBillBook';
+import { useTradingLocal } from '../offline/tradingData';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatMoneyDisplay } from '../utils/money';
 import { getInvoices, deleteInvoice } from '../services/salesService';
@@ -8,6 +10,7 @@ import { formatBusinessDateForDisplay } from '../utils/localDateTime';
 import { FaEdit, FaTrash } from 'react-icons/fa';
 
 const SalesInvoiceList = () => {
+  const bookAccess = useBillBook(!useTradingLocal());
   const [invoices, setInvoices] = useState([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -425,7 +428,7 @@ const SalesInvoiceList = () => {
                 <tr key={inv._id} className="text-center hover:bg-gray-50">
                   <td className="sales-col-bill sales-mobile-bill border">
                     <div className="flex flex-col items-center justify-center">
-                      <span>{inv.billNo}</span>
+                      <span>{bookAccess?.value && inv.billBookNo ? <>{t('book.systemLabel')}: {inv.billNo}<br />{t('book.label')}: <bdi dir="ltr">{inv.billBookNo}</bdi></> : inv.billNo}</span>
 
                       {inv.isOpening && (
                         <span className="text-[8px] bg-yellow-100 text-yellow-700 px-1 rounded mt-0.5">
@@ -526,7 +529,7 @@ const SalesInvoiceList = () => {
                   <tr key={inv._id} className="text-center text-sm hover:bg-gray-50">
                     <td className="border p-2">
                       <div className="flex flex-col items-center">
-                        <span>{inv.billNo}</span>
+                        <span>{bookAccess?.value && inv.billBookNo ? <>{t('book.systemLabel')}: {inv.billNo}<br />{t('book.label')}: <bdi dir="ltr">{inv.billBookNo}</bdi></> : inv.billNo}</span>
 
                         {inv.isOpening && (
                           <span className="text-xs bg-yellow-100 text-yellow-700 px-1 rounded mt-1">

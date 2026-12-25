@@ -203,7 +203,7 @@ td.left {
     print-color-adjust: exact;
   }
 }
-${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} table th,table td{padding-inline:2px;overflow-wrap:anywhere}" : ""}
+${(data.showDays || data.showBook) ? "thead{display:table-header-group} tr{break-inside:avoid} table th,table td{padding-inline:2px;overflow-wrap:anywhere}" : ""}
 </style>
 </head>
 
@@ -280,6 +280,7 @@ ${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} tabl
         <th style="width:15%">
           ${escapeHtml(t("billNo", lang))}
         </th>
+          ${data.showBook ? '<th style="width:11%">' + (t("book.short", lang)) + "</th>" : ""}
 
         <th style="width:${data.showDays ? 18 : 25}%">
           ${escapeHtml(t("source", lang))}
@@ -324,6 +325,7 @@ ${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} tabl
                     <td>
                       ${escapeHtml(row.billNo || "-")}
                     </td>
+                      ${data.showBook ? '<td dir="ltr" style="overflow-wrap:anywhere">' + escapeHtml(row.billBookNo || "") + "</td>" : ""}
 
                     <td class="left">
                       ${escapeHtml(row.source || "-")}
@@ -361,7 +363,7 @@ ${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} tabl
               .join("")
           : `
             <tr>
-              <td colspan="${data.showDays ? 7 : 6}">
+              <td colspan="${6 + Number(Boolean(data.showDays)) + Number(Boolean(data.showBook))}">
                 ${escapeHtml(t("ledger.noTransactions", lang))}
               </td>
             </tr>
@@ -370,7 +372,7 @@ ${data.showDays ? "thead{display:table-header-group} tr{break-inside:avoid} tabl
 
       <tr class="totals-row">
 
-        <td colspan="3" class="right">
+        <td colspan="${data.showBook ? 4 : 3}" class="right">
           ${escapeHtml(t("totals", lang))}:
         </td>
 

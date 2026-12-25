@@ -1,6 +1,10 @@
 /* eslint-disable testing-library/no-unnecessary-act, testing-library/prefer-find-by, testing-library/await-async-query */
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import InvoiceForm from './InvoiceForm';
+import useBillBook from '../hooks/useBillBook';
+import { t } from '../i18n/i18n';
+
+jest.mock('../hooks/useBillBook', () => jest.fn());
 
 const mockCalls = { updated: [], navigated: [], fetched: [], downloads: [], optionFetches: 0 };
 const mockSaved = { _id: 'inv1', billNo: 'INV-77', customerName: 'Ali', customerPhone: '', customerId: '', paidAmount: 0, totalAmount: 100,
@@ -58,6 +62,7 @@ beforeEach(() => {
   Object.assign(mockCalls, { updated: [], navigated: [], fetched: [], downloads: [], optionFetches: 0 });
   mockUpdate = async () => ({});
   mockSlowOptions = null;
+  useBillBook.mockReturnValue({ value: false });
   localStorage.setItem('token', 't');
   localStorage.setItem('lang', 'ur');
   window.alert = () => {};
@@ -79,6 +84,7 @@ test('PDF saves the invoice exactly once, then downloads the saved invoice by it
   await act(async () => { fireEvent.click(pdfButton()); fireEvent.click(pdfButton()); });
   await waitFor(() => expect(mockCalls.downloads).toEqual(['Invoice-INV-77.pdf']));
   expect(mockCalls.updated).toHaveLength(1);
+  expect(mockCalls.updated[0][1].has('billBookNo')).toBe(false);
   expect(mockCalls.fetched).toHaveLength(1);
   expect(mockCalls.fetched[0]).toMatch(/\/api\/print\/sale-pdf\/inv1\?lang=ur$/);
   expect(mockCalls.navigated).toContain('/create-sale');
@@ -103,4 +109,17 @@ test('if the PDF fails after saving, the saved invoice opens for a retry and is 
   await waitFor(() => expect(mockCalls.navigated).toContain('/print/sale/inv1'));
   expect(mockCalls.updated).toHaveLength(1);
   expect(mockCalls.downloads).toEqual([]);
+});
+
+test('book number stays text and does not replace the saved invoice identifier', async () => {
+  useBillBook.mockReturnValue({ value: true });
+  render(<InvoiceForm token="t" />);
+  await screen.findByDisplayValue('INV-77');
+  expect(t('book.label')).toBe('بل بک نمبر');
+  fireEvent.change(screen.getByLabelText(t('book.label')), { target: { value: ' 00125 ' } });
+  await act(async () => { fireEvent.click(pdfButton()); });
+  await waitFor(() => expect(mockCalls.updated).toHaveLength(1));
+  expect(mockCalls.updated[0][0]).toBe('inv1');
+  expect(mockCalls.updated[0][1].get('billBookNo')).toBe('00125');
+  expect(mockCalls.updated[0][1].has('billNo')).toBe(false);
 });

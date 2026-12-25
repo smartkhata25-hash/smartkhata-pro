@@ -1,3 +1,4 @@
+import useBillBook from '../hooks/useBillBook';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import InvoiceForm from '../components/InvoiceForm';
@@ -8,6 +9,7 @@ const API = process.env.REACT_APP_API_BASE_URL;
 export default function SalesPage() {
   const token = localStorage.getItem('token');
   const local = useTradingLocal();
+  const bookAccess = useBillBook(!local);
   const [searchParams] = useSearchParams();
   const invoiceId = searchParams.get('invoiceId');
 
@@ -162,6 +164,7 @@ export default function SalesPage() {
                     <li key={h._id} className="border rounded p-2 hover:bg-yellow-50">
                       <div className="text-xs text-gray-600">
                         {safeDate} | Bill #{h.billNo}
+                        {bookAccess?.value && h.billBookNo && <span> · {t('book.label')}: <bdi dir="ltr">{h.billBookNo}</bdi></span>}
                       </div>
 
                       {/* ✅ Rate (display only) */}

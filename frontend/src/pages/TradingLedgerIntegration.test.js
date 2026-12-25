@@ -54,7 +54,7 @@ jest.mock('../utils/whatsappPdf', () => ({ sendPdfToWhatsApp: jest.fn() }));
 
 const rows = [
   ['opening', '2026-01-01T01:00:00Z', '', 'Old', '', 'opening_balance', '', '', 50, 0],
-  ['bill', '2026-01-02T01:00:00Z', '', 'Test-123', '', 'sale_invoice', '', '', 100, 0, '', '', '', 'aaaaaaaaaaaaaaaaaaaaaaaa', 'Invoice'],
+  ['bill', '2026-01-02T01:00:00Z', '', 'Test-123', '', 'sale_invoice', '', '', 100, 0, '', '', '', 'aaaaaaaaaaaaaaaaaaaaaaaa', 'Invoice', null, null, null, null, false, '00125'],
   ['receipt', '2026-01-03T01:00:00Z', '', 'Receipt', '', 'receive_payment', '', '', 0, 60],
 ];
 beforeEach(() => {
@@ -73,7 +73,7 @@ beforeEach(() => {
     if (url.endsWith('/customers')) return { data: mockList };
     if (url.endsWith('/profile')) return { data: {} };
     if (params?.daysOnly) return { data: { revision: 'ages', dates: [['bill', '2026-01-02']], asOfDate: '2026-01-03' } };
-    return { data: params?.revision ? { revision: 'v1' } : { revision: 'v1', rows } };
+    return { data: params?.revision ? { revision: 'v1', bookEnabled: true } : { revision: 'v1', bookEnabled: true, rows } };
   });
 });
 const requests = () => axios.get.mock.calls.filter(([url]) => /-ledger\/|bill-wise-aging/.test(url));
@@ -84,6 +84,7 @@ test.each([
 ])('%s embedded and standalone share verified revisions and Days', async (type, Embedded, Standalone) => {
   const { unmount } = render(<Embedded />);
   await screen.findByText('02/01/26');
+  expect(screen.getByRole('cell', { name: '00125' })).toBeTruthy();
   const embeddedCount = requests().length;
   fireEvent.scroll(screen.getByRole('table'));
   fireEvent.click(screen.getByRole('button', { name: 'Sale Refund' }));
@@ -99,12 +100,16 @@ test.each([
   expect(screen.queryByRole('columnheader', { name: 'Days' })).toBeNull();
   fireEvent.click(screen.getByText('share fixture'));
   expect(sendPdfToWhatsApp.mock.calls[0][0].pdfUrl).not.toContain('days=');
+  expect(sendPdfToWhatsApp.mock.calls[0][0].pdfUrl).toContain('book=1');
+  fireEvent.click(screen.getByLabelText('Book No'));
+  expect(screen.queryByRole('columnheader', { name: 'Book No' })).toBeNull();
   fireEvent.click(screen.getByLabelText('Days'));
   await screen.findByRole('cell', { name: '1' });
   expect(requests()).toHaveLength(2);
   expect(requests()[1][1].params).toMatchObject({ daysOnly: 1, asOfDate: '2026-01-03' });
   fireEvent.click(screen.getByText('share fixture'));
   expect(sendPdfToWhatsApp.mock.calls[1][0].pdfUrl).toContain('days=1');
+  expect(sendPdfToWhatsApp.mock.calls[1][0].pdfUrl).not.toContain('book=1');
   fireEvent.click(screen.getByText(t('print')));
   fireEvent.click(screen.getByText(t('pdf')));
   await waitFor(() => expect(window.URL.revokeObjectURL).toHaveBeenCalled());
@@ -119,12 +124,16 @@ test.each([
 
   const { unmount: closeStandalone } = render(<Standalone />);
   await screen.findByText('02/01/26');
+  expect(screen.queryByRole('cell', { name: '00125' })).toBeNull();
   const requestCount = requests().length;
   fireEvent.scroll(screen.getByRole('table'));
   fireEvent.click(screen.getByRole('button', { name: 'Sale Refund' }));
   expect(mockNavigate).toHaveBeenLastCalledWith('/refunds/new?originalInvoiceId=aaaaaaaaaaaaaaaaaaaaaaaa');
   expect(requests()).toHaveLength(requestCount);
   await screen.findByRole('cell', { name: '1' });
+  expect(screen.getByLabelText('Book No').checked).toBe(false);
+  fireEvent.click(screen.getByLabelText('Book No'));
+  expect(screen.getByRole('cell', { name: '00125' })).toBeTruthy();
   expect(requests()).toHaveLength(4);
   expect(requests()[2][1].params).toEqual({ compact: 1, revision: 'v1' });
   expect(requests()[3][1].params.revision).toBe('ages');

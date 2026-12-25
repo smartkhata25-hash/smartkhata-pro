@@ -9,6 +9,15 @@ function outstandingDates(data) {
 }
 
 async function addLedgerDays(req, entityType, ledger, built) {
+  if (req.user?.billBookEnabled && req.query.book === "1" && (!req.query.moduleScope || req.query.moduleScope === "trading")) {
+    const refs = await require("./billBook").references(req.user.id, ledger);
+    built.showBook = true;
+    ledger.forEach((row, index) => {
+      if (row.sourceType === "sale_invoice" && built.rows[index]) {
+        built.rows[index].billBookNo = refs.get(String(row.invoiceId));
+      }
+    });
+  }
   if (req.query.days !== "1" || (req.query.moduleScope && req.query.moduleScope !== "trading")) return;
   const data = await getBillWiseReceivableAging({
     userId: req.user.id, entityType, entityId: req.params[entityType + "Id"],

@@ -27,6 +27,7 @@ const ALL_COLUMNS = [
 
 /* 🔤 Column Labels */
 const columnLabels = () => ({
+  book: t('book.short'),
   days: t('ledger.days'),
   date: t('common.date'),
   time: t('common.time'),
@@ -57,7 +58,7 @@ const COLUMN_CONFIG = {
 };
 
 const columnWidths = {
-  date: 110, time: 80, billNo: 130, source: 130, via: 110, description: 230,
+  date: 110, time: 80, billNo: 130, book: 102, source: 130, via: 110, description: 230,
   debit: 130, credit: 130, balance: 130, days: 52, attachment: 110, actions: 134,
 };
 
@@ -93,7 +94,9 @@ const LedgerTable = ({
   const labels = columnLabels();
   const order = tradingColumns ? [...ALL_COLUMNS] : ALL_COLUMNS;
   if (tradingColumns) order.splice(order.indexOf('balance') + 1, 0, 'days');
-  const shown = col => col === 'days' ? tradingColumns?.days : columns.includes(col);
+  const bookEnabled = Boolean(tradingColumns?.bookEnabled);
+  if (bookEnabled) order.splice(order.indexOf('billNo') + 1, 0, 'book');
+  const shown = col => col === 'book' ? tradingColumns.book : col === 'days' ? tradingColumns?.days : columns.includes(col);
   const isTrading = Boolean(tradingColumns);
   const allowRefund = isTrading && onSaleRefund && hasPermission('refunds.create') && hasPermission('sales.view');
   const activeColumns = order.filter(shown);
@@ -107,6 +110,7 @@ const LedgerTable = ({
       if (!s) return true;
 
       return (
+        (bookEnabled && e.billBookNo?.toLowerCase().includes(s)) ||
         (e.billNo || '').toString().toLowerCase().includes(s) ||
         (e.description || '').toLowerCase().includes(s) ||
         (e.sourceType || '').toLowerCase().includes(s) ||
@@ -116,7 +120,7 @@ const LedgerTable = ({
         (e.balance || 0).toString().includes(s)
       );
     });
-  }, [ledgerData, search, isTrading]);
+  }, [ledgerData, search, isTrading, bookEnabled]);
 
   /* 📎 Attachment */
   const detectFileType = (url) => {
@@ -215,7 +219,7 @@ const LedgerTable = ({
       <div style={{ marginBottom: 8 }}>
         {tradingColumns?.message && <span role="status">{t(tradingColumns.message)} </span>}
         {order.map((col) => {
-          if (col !== 'days' && !COLUMN_CONFIG[col]?.hideable) return null;
+          if (col !== 'book' && col !== 'days' && !COLUMN_CONFIG[col]?.hideable) return null;
 
           return (
             <label key={col} style={{ marginRight: 12, fontSize: 12 }}>
@@ -224,6 +228,7 @@ const LedgerTable = ({
                 checked={shown(col)}
                 title={col === 'days' ? t('ledger.ageHint') : undefined}
                 onChange={() => {
+                  if (col === 'book') return tradingColumns.toggleBook();
                   if (col === 'days') return tradingColumns.toggle();
                   setColumns((prev) => {
                     const updated = prev.includes(col)
@@ -309,6 +314,7 @@ const LedgerTable = ({
                           {e.time || '-'}
                         </td>
                       );
+                    if (col === 'book') return <td key={col} dir="ltr" style={{ overflowWrap: 'anywhere' }}>{e.billBookNo || ''}</td>;
                     if (col === 'billNo') return <td key={col} className="col-billNo">{formatDocumentReference(e.billNo) || '-'}</td>;
                     if (col === 'source')
                       return (

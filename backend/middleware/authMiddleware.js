@@ -21,7 +21,7 @@ const protect = async (req, res, next) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
     const user = await User.findById(decoded.id).select(
-      "_id role accountRole businessOwnerId staffStatus permissions permissionModules isDeleted adminBlocked deletionPending enabledModules defaultModule",
+      "_id role accountRole billBookEnabled businessOwnerId staffStatus permissions permissionModules isDeleted adminBlocked deletionPending enabledModules defaultModule",
     );
 
     // Deleted یا موجود نہ ہونے والا User
@@ -58,7 +58,7 @@ const protect = async (req, res, next) => {
       businessOwner = await User.findOne({
         _id: businessOwnerId,
         isDeleted: { $ne: true },
-      }).select("_id accountRole enabledModules defaultModule adminBlocked deletionPending");
+      }).select("_id accountRole billBookEnabled enabledModules defaultModule adminBlocked deletionPending");
 
       if (!businessOwner) {
         return res.status(403).json({
@@ -82,6 +82,7 @@ const protect = async (req, res, next) => {
       id: businessOwnerId,
       role: user.role,
       accountRole,
+      billBookEnabled: moduleConfig.enabledModules.trading && (businessOwner || user).billBookEnabled === true,
       permissions:
         accountRole === "staff"
           ? getEffectivePermissions(

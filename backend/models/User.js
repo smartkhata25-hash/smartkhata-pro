@@ -32,6 +32,7 @@ const userSchema = new mongoose.Schema(
       default: "staff",
     },
 
+    billBookEnabled: { type: Boolean, default: false },
     accountRole: {
       type: String,
       enum: ["owner", "staff"],

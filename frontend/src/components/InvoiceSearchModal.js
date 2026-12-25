@@ -1,3 +1,4 @@
+import useBillBook from '../hooks/useBillBook';
 import React, { useState, useEffect } from 'react';
 import { searchInvoices } from '../services/salesService';
 import {
@@ -18,6 +19,7 @@ const InvoiceSearchModal = ({ onSelect, onClose, retainedOnly = false }) => {
   });
 
   const local = useTradingLocal();
+  const bookAccess = useBillBook(!local);
   const [results, setResults] = useState([]);
   const [next, setNext] = useState(null);
   const [allCustomers, setAllCustomers] = useState([]);
@@ -145,7 +147,7 @@ const InvoiceSearchModal = ({ onSelect, onClose, retainedOnly = false }) => {
           <input
             type="text"
             name="billNo"
-            placeholder={t('billNo')}
+            placeholder={bookAccess?.value ? t('book.systemLabel') + ' / ' + t('book.label') : t('billNo')}
             value={query.billNo}
             onChange={handleChange}
             className="border p-2 rounded"
@@ -255,7 +257,9 @@ const InvoiceSearchModal = ({ onSelect, onClose, retainedOnly = false }) => {
                 onClick={() => { if (!local || (retainedOnly ? inv.retained : inv.printable)) onSelect(inv); }}
                 className="p-2 hover:bg-blue-100 cursor-pointer border-b"
               >
-                {inv.billNo} - {inv.customerName} {local && inv.amount != null ? ' · ' + inv.amount : ''}
+                {bookAccess?.value && inv.billBookNo ? (
+                  <span>{t('book.systemLabel')}: <bdi>{inv.billNo}</bdi> · {t('book.label')}: <bdi dir="ltr">{inv.billBookNo}</bdi> · {inv.customerPhone} · {inv.totalAmount}</span>
+                ) : inv.billNo} - {inv.customerName} {local && inv.amount != null ? ' · ' + inv.amount : ''}
                 {local && inv.status === 'queued' ? (getCurrentLanguage() === 'ur' ? ' · زیرِ التوا' : ' · Pending') : ''}
                 {local && inv.status === 'rejected' ? (getCurrentLanguage() === 'ur' ? ' · مسترد' : ' · Rejected') : ''} (
                 {inv.invoiceDate ? formatBusinessDateForDisplay(inv.invoiceDate, { fallback: '' }) : ''})

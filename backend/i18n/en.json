@@ -1,4 +1,7 @@
 {
+  "book.label": "Bill Book No",
+  "book.short": "Book No",
+  "book.systemLabel": "System Bill No",
   "ledger.days": "Days",
   "dashboard": "Dashboard",
   "customers": "Customers",

@@ -1,3 +1,6 @@
+import useBillBook from '../hooks/useBillBook';
+import BillNumberMode from '../components/BillNumberMode';
+import { useTradingLocal } from '../offline/tradingData';
 import React, { useEffect, useState, useCallback } from 'react';
 import { getPrintSettings, updatePrintSettings } from '../services/printSettingService';
 import { resetPrintSettings } from '../services/printSettingService';
@@ -14,6 +17,7 @@ const DOCUMENT_TYPES = [
 ];
 
 const PrintSettingsPage = () => {
+  const bookAccess = useBillBook(!useTradingLocal());
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedType, setSelectedType] = useState('sales');
@@ -317,7 +321,13 @@ const PrintSettingsPage = () => {
         <div className="card space-y-2">
           <h3 className="font-semibold">{t('print.columnVisibility')}</h3>
 
-          {Object.keys(currentDoc.settings).map((key) => (
+          {selectedType === 'sales' && bookAccess?.value && (
+            <BillNumberMode settings={currentDoc.settings} onChange={billNumberMode =>
+              setSettings(prev => ({ ...prev, sales: { ...prev.sales,
+                settings: { ...prev.sales.settings, billNumberMode },
+              } }))} />
+          )}
+          {Object.keys(currentDoc.settings).filter(key => key !== 'billNumberMode').map((key) => (
             <label key={key} className="flex items-center gap-2">
               <input
                 type="checkbox"

@@ -940,6 +940,7 @@ const PartiesPage = () => {
           {canViewPartyLedger && !ledgerLoading && ledgerData && (
             <>
               <PartyLedgerHeader
+                showBook={trading.book}
                 showDays={trading.days}
                 parties={parties}
                 partyId={selectedPartyId}

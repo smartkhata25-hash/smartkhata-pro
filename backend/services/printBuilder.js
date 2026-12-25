@@ -237,8 +237,10 @@ const buildPurchaseInvoicePrint = (invoice, printSetting) => {
 const { formatReferencesForDisplay } = require("../utils/referenceDisplay");
 
 module.exports = {
-  buildSaleInvoicePrint: (invoice, settings) => {
+  buildSaleInvoicePrint: (invoice, settings, enabled = false) => {
+    const refs = require("./billBook").printReferences(invoice, settings.sales?.settings?.billNumberMode, enabled);
     const result = formatReferencesForDisplay(buildSaleInvoicePrint(invoice, settings));
+    Object.assign(result.documentInfo, refs);
     if (invoice.offlineNumberAllocation) result.documentInfo.billNo = invoice.billNo;
     return result;
   },

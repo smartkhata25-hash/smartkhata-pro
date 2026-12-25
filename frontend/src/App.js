@@ -52,6 +52,7 @@ const InventoryAdjustPage = lazy(() => import('./pages/InventoryAdjustPage'));
 const PurchaseInvoicePage = lazy(() => import('./pages/PurchaseInvoicePage'));
 const PurchaseReturnPage = lazy(() => import('./pages/PurchaseReturnPage'));
 const RefundPage = lazy(() => import('./pages/RefundPage'));
+const SettingsHome = lazy(() => import('./pages/SettingsHome'));
 const PrintSettingsPage = lazy(() => import('./pages/PrintSettingsPage'));
 const WhatsAppSettingsPage = lazy(() => import('./pages/WhatsAppSettingsPage'));
 const BackupPage = lazy(() => import('./pages/BackupPage'));
@@ -1898,6 +1899,8 @@ function App() {
               }
             />
 
+            <Route path="/settings" element={<SettingsHome />} />
+            <Route path="/settings/sales" element={<SettingsHome sales />} />
             <Route
               path="/print-settings"
               element={

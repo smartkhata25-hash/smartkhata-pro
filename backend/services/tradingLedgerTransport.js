@@ -25,7 +25,7 @@ function ledgerPayload(ledger, context, previous) {
     /^data:/i.test(row.attachmentUrl) ? "" : row.attachmentUrl,
     row.attachmentType, row.invoiceId, row.invoiceModel, row.referenceId,
     row.partyId, row.customerId, row.supplierId,
-    ...(row.refundBlocked ? [true] : []),
+    ...(row.billBookNo ? [Boolean(row.refundBlocked), row.billBookNo] : row.refundBlocked ? [true] : []),
   ]);
   const hashes = rows.map(row => digest(JSON.stringify(row)));
   const revision = digest(JSON.stringify([context, hashes]));
@@ -55,10 +55,18 @@ async function sendCompact(req, res, payload) {
   return res.type("application/json").send(json);
 }
 
-function sendLedger(req, res, type, entity, ledger) {
+async function sendLedger(req, res, type, entity, ledger) {
+  if (req.user?.billBookEnabled) {
+    const refs = await require("./billBook").references(req.user.id, ledger);
+    for (const row of ledger) {
+      if (row.sourceType === "sale_invoice") row.billBookNo = refs.get(String(row.invoiceId));
+    }
+  }
   const context = digest(JSON.stringify([req.user.id, req.actorId, req.user.permissions, req.headers.authorization,
     "trading", type, entity._id, entity.account?._id || entity.account]));
-  return sendCompact(req, res, ledgerPayload(ledger, context, req.query.revision));
+  const result = ledgerPayload(ledger, context, req.query.revision);
+  if (req.user?.billBookEnabled) result.bookEnabled = true;
+  return sendCompact(req, res, result);
 }
 
 module.exports = { digest, ledgerPayload, sendCompact, sendLedger };

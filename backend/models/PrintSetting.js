@@ -11,6 +11,7 @@ const documentSettingSchema = new mongoose.Schema({
   showStatus: { type: Boolean, default: true },
   showPaymentType: { type: Boolean, default: true },
   showBalance: { type: Boolean, default: true },
+  billNumberMode: { type: String, enum: ["system", "book", "both"] },
   showCustomerTotalBalance: { type: Boolean, default: true },
 
   showStamp: { type: Boolean, default: true },

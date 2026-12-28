@@ -5,7 +5,7 @@ const fields = {
   flight: ['flightNumber', 'arrivalDateTime'],
   inbound: ['returnFlightNumber', 'returnArrivalDateTime'],
   visa: ['visaNumber', 'visaExpiry'],
-  air_ticket: ['airline', 'origin', 'destination', 'departureDateTime', 'flightNumber', 'arrivalDateTime', 'pnr', 'baggage'],
+  air_ticket: ['airline', 'origin', 'destination', 'departureDateTime', 'arrivalDateTime', 'flightNumber', 'pnr', 'baggage'],
   visit_visa: ['country', 'visaType', 'duration', 'passportNumber', 'reference', 'visaNumber', 'visaExpiry'],
   transport: ['pickup', 'dropoff', 'dateTime', 'vehicleType'],
   appointment: ['dateTime', 'reference'],
@@ -18,13 +18,18 @@ const operationalKeys = [
   'makkahConfirmation', 'madinahConfirmation',
 ];
 
+const ticketFields = {
+  ticketFlight: ['flightNumber', 'departureDateTime', 'arrivalDateTime'],
+  ticketReturn: ['returnFlightNumber', 'returnDateTime', 'returnArrivalDateTime'],
+};
+
 export function OperationSummary({ data, fields: names = operationalKeys }) {
   const visible = names.filter(key => data?.[key]);
   if (!visible.length) return null;
   return (
     <div className="col-span-full grid grid-cols-2 gap-2 text-sm lg:grid-cols-4">
       {visible.map(key => {
-        const date = /DateTime$|^dateTime$|Expiry$|CheckIn$|CheckOut$/.test(key);
+        const date = /Date(?:Time)?$|^dateTime$|Expiry$|CheckIn$|CheckOut$/.test(key);
         const value = date ? String(data[key]).slice(0, key.endsWith('Time') ? 16 : 10).replace('T', ' ') : String(data[key]);
         const city = ['makkah', 'madinah'].find(prefix => key.startsWith(prefix));
         const label = key === 'passengerName' ? t('travel.ops.passenger') : city ? t('travel.ops.' + city) + ' · ' +
@@ -37,7 +42,7 @@ export function OperationSummary({ data, fields: names = operationalKeys }) {
 }
 
 export default function TravelOperationFields({ type, data = {}, onEdit, disabled }) {
-  return (fields[type] || []).map(field => (
+  return (ticketFields[type] || fields[type] || []).map(field => (
     <label key={field} className="min-w-0">
       <span className="mb-1 block text-xs font-extrabold text-slate-500">{t('travel.ops.' + field)}</span>
       <input

@@ -5,7 +5,9 @@ import { FaEdit, FaFileContract, FaPlus, FaSearch, FaTimes } from 'react-icons/f
 
 import { t } from '../../i18n/i18n';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 
+import WeavingCounterpartySelect from '../../components/weaving/WeavingCounterpartySelect';
 import SearchableCreatableSelect from '../../components/weaving/SearchableCreatableSelect';
 import WeightKgLbsInput, { KG_TO_LBS } from '../../components/weaving/WeightKgLbsInput';
 
@@ -157,8 +159,29 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
     setForm(fresh(tab, meta.nextNumbers?.[tab]));
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const parties = meta.parties.filter(
-    (row) => row.role === 'both' || row.role === (tab === 'sales' ? 'customer' : 'supplier')
+  const label = (key) => t(`weaving.operations.${key}`);
+  const partySelector = (
+    <WeavingCounterpartySelect
+      label={tab === 'sales' ? label('customer') : label('supplier')}
+      placeholder="Search Party"
+      parties={meta.parties}
+      context={tab === 'sales' ? 'customer' : 'supplier'}
+      value={form.partyId}
+      required
+      onChange={(partyId, row) =>
+        setForm(current => ({ ...current, partyId, partyName: row?.name || '' }))
+      }
+      onPartySaved={saved => setMeta(current => {
+        const exists = current.parties.some(row => row._id === saved._id);
+        return {
+          ...current,
+          parties: exists
+            ? current.parties.map(row => row._id === saved._id ? { ...row, ...saved } : row)
+            : [...current.parties, saved],
+        };
+      })}
+      onError={text => setNotice({ error: true, text })}
+    />
   );
 
   const fabricContract = tab === 'sales' || form.purchaseItemType === 'fabric';
@@ -229,7 +252,6 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
     });
   };
 
-  const label = (key) => t(`weaving.operations.${key}`);
   const visibleRows = rows.filter((row) => {
     const term = search.trim().toLocaleLowerCase('en');
     return !term || [row.entryNo, row.contractNo, row.partyName, row.itemName, row.contractDate, row.deliveryDate, row.status].some((value) => String(value || '').toLocaleLowerCase('en').includes(term));
@@ -333,26 +355,13 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
                 onChange={(itemId, row) => setForm({ ...form, itemId, yarnCount: row?.count || '' })}
               />
               <Field label="Count"><input disabled className={input} value={form.yarnCount || meta.yarns.find((row) => String(row._id) === String(form.itemId))?.count || ''} /></Field>
-              <SearchableCreatableSelect label={label('supplier')} placeholder="Search Party" options={parties} value={form.partyId} required onChange={(partyId, row) => setForm({ ...form, partyId, partyName: row?.name || '' })} />
+              {partySelector}
               <Field label={`${label('rate')} *`}><input type="number" min="0" className={input} value={form.rate} onChange={patch('rate')} /></Field>
               <div className="sm:col-span-2"><WeightKgLbsInput kg={form.kg} lbs={form.lbs} required onChange={(value) => setForm({ ...form, ...value })} /></div>
               <Field label={label('deliveryDate')}><input type="date" className={input} value={form.deliveryDate} onChange={patch('deliveryDate')} /></Field>
             </>}
 
-            {(tab === 'sales' || fabricContract) && <SearchableCreatableSelect
-              label={tab === 'sales' ? label('customer') : label('supplier')}
-              placeholder="Search Party"
-              options={parties}
-              value={form.partyId}
-              required
-              onChange={(partyId, row) =>
-                setForm({
-                  ...form,
-                  partyId,
-                  partyName: row?.name || '',
-                })
-              }
-            />}
+            {fabricContract && partySelector}
 
             {(tab === 'sales' || fabricContract) && <SearchableCreatableSelect
               label={fabricContract ? label('fabricQuality') : label('yarnMaster')}
@@ -547,7 +556,7 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
           </div>
 
           <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
+            <table data-wv-grid="contracts" data-wv-actions="" className="min-w-full text-sm">
               <thead className="bg-gradient-to-r from-slate-100 to-teal-50 text-left text-xs uppercase text-slate-600">
                 <tr>
                 {[
@@ -590,11 +599,11 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
                     <td className="px-4 py-2.5">{row.itemName}</td>
 
                     <td className="px-4 py-2.5">
-                      {row.quantity} {row.unit}
+                      {formatWeavingNumber(row.quantity)} {row.unit}
                       <ContractProgress contract={row} />
                     </td>
 
-                    <td className="px-4 py-2.5">{row.rate}</td>
+                    <td className="px-4 py-2.5">{formatWeavingNumber(row.rate)}</td>
 
                     <td className="px-4 py-2.5">
                       <button

@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { FaChevronDown, FaPlus, FaSearch } from 'react-icons/fa';
 
@@ -7,6 +8,8 @@ import { t } from '../../i18n/i18n';
 const defaultLabel = (item) => item?.name || '';
 const normalizeSearchValue = (value = '') =>
   String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
+const DropdownLayer = ({ portal, children }) =>
+  portal && typeof document !== 'undefined' ? createPortal(children, document.body) : children;
 
 const SearchableCreatableSelect = ({
   label,
@@ -20,12 +23,22 @@ const SearchableCreatableSelect = ({
   canAddDetails = () => true,
   addDetailsLabel,
   getLabel = defaultLabel,
+  getSearchText = getLabel,
+  renderOption = null,
+  listHeader = null,
+  dropdownStyle = undefined,
+  inputClassName = '',
+  usePortal = false,
+  portalMaxWidth = 760,
+  visibleRows = 7,
+  onOpenChange = null,
   required = false,
 }) => {
   const inputId = useId();
   const listboxId = `${inputId}-listbox`;
   const root = useRef(null);
   const inputRef = useRef(null);
+  const dropdownRef = useRef(null);
   const optionRefs = useRef([]);
   const actionInProgress = useRef(false);
   const previousValue = useRef(value);
@@ -37,6 +50,37 @@ const SearchableCreatableSelect = ({
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [quickAdding, setQuickAdding] = useState(false);
+  const [portalPosition, setPortalPosition] = useState({});
+
+  const updatePortalPosition = useCallback(() => {
+    if (!usePortal || !inputRef.current || typeof window === 'undefined') return;
+
+    const rect = inputRef.current.getBoundingClientRect();
+    const viewportPadding = 8;
+    const desiredHeight = 36 + Math.max(1, visibleRows) * 38;
+    const spaceBelow = window.innerHeight - rect.bottom - viewportPadding;
+    const spaceAbove = rect.top - viewportPadding;
+    const placeAbove = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+    const availableHeight = Math.max(120, placeAbove ? spaceAbove - 4 : spaceBelow - 4);
+    const maxHeight = Math.min(desiredHeight, availableHeight);
+    const width = Math.max(
+      rect.width,
+      Math.min(Number(portalMaxWidth) || rect.width, window.innerWidth - viewportPadding * 2)
+    );
+    const rtl = document.documentElement.dir === 'rtl';
+    const preferredLeft = rtl ? rect.right - width : rect.left;
+    const left = Math.min(
+      Math.max(viewportPadding, preferredLeft),
+      window.innerWidth - width - viewportPadding
+    );
+
+    setPortalPosition({
+      left,
+      top: placeAbove ? Math.max(viewportPadding, rect.top - maxHeight - 4) : rect.bottom + 4,
+      width,
+      maxHeight,
+    });
+  }, [portalMaxWidth, usePortal, visibleRows]);
 
   useEffect(() => {
     if (selected) {
@@ -50,7 +94,7 @@ const SearchableCreatableSelect = ({
 
   useEffect(() => {
     const close = (event) => {
-      if (!root.current?.contains(event.target)) {
+      if (!root.current?.contains(event.target) && !dropdownRef.current?.contains(event.target)) {
         setOpen(false);
         setActiveIndex(-1);
       }
@@ -63,17 +107,34 @@ const SearchableCreatableSelect = ({
     };
   }, []);
 
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [onOpenChange, open]);
+
+  useEffect(() => {
+    if (!open || !usePortal) return undefined;
+
+    updatePortalPosition();
+    window.addEventListener('resize', updatePortalPosition);
+    window.addEventListener('scroll', updatePortalPosition, true);
+
+    return () => {
+      window.removeEventListener('resize', updatePortalPosition);
+      window.removeEventListener('scroll', updatePortalPosition, true);
+    };
+  }, [open, updatePortalPosition, usePortal]);
+
   const filtered = useMemo(() => {
     const term = normalizeSearchValue(query);
 
     return options
       .filter((item) => {
-        const itemLabel = normalizeSearchValue(getLabel(item));
+        const itemLabel = normalizeSearchValue(getSearchText(item));
 
         return !term || itemLabel.includes(term);
       })
       .slice(0, 30);
-  }, [getLabel, options, query]);
+  }, [getSearchText, options, query]);
 
   const exact = useMemo(() => {
     const term = normalizeSearchValue(query);
@@ -82,9 +143,9 @@ const SearchableCreatableSelect = ({
 
     return options.some(
       (item) =>
-        normalizeSearchValue(getLabel(item)) === term
+        normalizeSearchValue(getSearchText(item)) === term
     );
-  }, [getLabel, options, query]);
+  }, [getSearchText, options, query]);
 
   const selectItem = (item) => {
     if (actionInProgress.current) return;
@@ -100,7 +161,9 @@ const SearchableCreatableSelect = ({
     const next = event.target.value;
 
     setQuery(next);
+    previousValue.current = '';
     onChange('', null);
+    updatePortalPosition();
     setOpen(true);
     setActiveIndex(-1);
     actionInProgress.current = false;
@@ -156,6 +219,7 @@ const SearchableCreatableSelect = ({
 
   const openList = () => {
     actionInProgress.current = false;
+    updatePortalPosition();
     setOpen(true);
   };
 
@@ -187,7 +251,10 @@ const SearchableCreatableSelect = ({
       event.preventDefault();
       event.stopPropagation();
 
-      if (!open) setOpen(true);
+      if (!open) {
+        updatePortalPosition();
+        setOpen(true);
+      }
 
       if (!navigableItems.length) {
         setActiveIndex(-1);
@@ -249,7 +316,7 @@ const SearchableCreatableSelect = ({
           aria-activedescendant={
             open && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
           }
-          className="
+          className={inputClassName || `
             h-9
             w-full
             rounded-md
@@ -270,7 +337,7 @@ const SearchableCreatableSelect = ({
             focus:bg-white
             focus:ring-2
             focus:ring-teal-100
-          "
+          `}
         />
 
         <button
@@ -304,11 +371,15 @@ const SearchableCreatableSelect = ({
         </button>
 
         {open && (
+          <DropdownLayer portal={usePortal}>
           <div
+            ref={dropdownRef}
             id={listboxId}
             role="listbox"
-            className="absolute left-0 top-full z-[200] mt-1 max-h-72 w-full min-w-[280px] overflow-y-auto rounded-lg border border-teal-100 bg-white shadow-2xl ring-1 ring-black/5"
+            style={usePortal ? { ...dropdownStyle, ...portalPosition } : dropdownStyle}
+            className={`${usePortal ? 'fixed' : 'absolute left-0 top-full mt-1 max-h-72'} z-[200] w-full min-w-[280px] overflow-y-auto rounded-lg border border-teal-100 bg-white shadow-2xl ring-1 ring-black/5`}
           >
+            {listHeader}
             {filtered.map((item, index) => {
               const isSelected = String(item._id) === String(value);
               const isActive = activeIndex === index;
@@ -326,7 +397,7 @@ const SearchableCreatableSelect = ({
                     event.preventDefault();
                     selectItem(item);
                   }}
-                  className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm transition last:border-b-0 ${
+                  className={`block w-full border-b border-slate-200 text-left text-sm transition last:border-b-0 ${renderOption ? 'p-0' : 'px-3 py-2'} ${
                     isActive
                       ? 'bg-gradient-to-r from-teal-100 to-emerald-50 font-semibold text-teal-900 ring-1 ring-inset ring-teal-300'
                       : isSelected
@@ -334,7 +405,9 @@ const SearchableCreatableSelect = ({
                       : 'text-slate-700 hover:bg-gradient-to-r hover:from-teal-50 hover:to-emerald-50 hover:text-teal-900'
                   }`}
                 >
-                  {getLabel(item)}
+                  {renderOption
+                    ? renderOption(item, { isActive, isSelected })
+                    : getLabel(item)}
                 </button>
               );
             })}
@@ -397,6 +470,7 @@ const SearchableCreatableSelect = ({
               </div>
             )}
           </div>
+          </DropdownLayer>
         )}
       </div>
     </div>

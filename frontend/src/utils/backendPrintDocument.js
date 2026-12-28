@@ -20,10 +20,12 @@ const buildHeaders = (hasBody = false) => {
 const readErrorMessage = async (response, fallback) => {
   try {
     const data = await response.clone().json();
-    return data?.message || data?.error || fallback;
+    const message = data?.message || data?.error;
+    return typeof message === 'string' && message.length <= 240 &&
+      !/[<>\r\n]|\b[A-Z]:[\\/]|(?:^|\s)\/(?:app|home|opt|srv|tmp|usr|var)\//i.test(message)
+      ? message : fallback;
   } catch {
-    const text = await response.text();
-    return text || fallback;
+    return fallback;
   }
 };
 
@@ -60,7 +62,7 @@ export const fetchBackendPrintHtml = async (url, options = {}) => {
   return response.text();
 };
 
-export const reserveBackendPrintWindow = () => {
+export const reserveBackendPrintWindow = (documentLabel = 'invoice') => {
   const printWindow = window.open('', '_blank');
 
   if (!printWindow) {
@@ -68,8 +70,9 @@ export const reserveBackendPrintWindow = () => {
   }
 
   printWindow.document.open();
+  const label = documentLabel === 'voucher' ? 'voucher' : 'invoice';
   printWindow.document.write(
-    '<!doctype html><html><head><title>Preparing invoice...</title></head><body style="font-family:sans-serif;padding:24px">Preparing invoice...</body></html>'
+    `<!doctype html><html><head><title>Preparing ${label}...</title></head><body style="font-family:sans-serif;padding:24px">Preparing ${label}...</body></html>`
   );
   printWindow.document.close();
 
@@ -81,8 +84,9 @@ export const openBackendPrintWindow = async ({
   method = 'GET',
   body,
   targetWindow = null,
+  documentLabel = 'invoice',
 }) => {
-  const printWindow = targetWindow || reserveBackendPrintWindow();
+  const printWindow = targetWindow || reserveBackendPrintWindow(documentLabel);
 
   if (printWindow.closed) {
     throw new Error('Print window blocked');
@@ -130,7 +134,7 @@ export const openBackendPreviewWindow = async ({ url, method = 'GET', body }) =>
   }
 };
 
-export const downloadBackendPdf = async ({ url, method = 'GET', body, fileName }) => {
+export const downloadBackendPdf = async ({ url, method = 'GET', body, fileName, validatePdf = false }) => {
   const hasBody = body !== undefined;
 
   const response = await fetch(url, {
@@ -144,11 +148,17 @@ export const downloadBackendPdf = async ({ url, method = 'GET', body, fileName }
   }
 
   const blob = await response.blob();
+  if (validatePdf && (!/^application\/pdf(?:;|$)/i.test(blob.type) || await blob.slice(0, 5).text() !== '%PDF-')) {
+    throw new Error('The server did not return a readable PDF.');
+  }
+  const responseFilename = validatePdf
+    ? response.headers.get('Content-Disposition')?.match(/filename="?([a-z0-9._-]+\.pdf)"?/i)?.[1]
+    : undefined;
   const objectUrl = window.URL.createObjectURL(blob);
   const link = document.createElement('a');
 
   link.href = objectUrl;
-  link.download = fileName || 'document.pdf';
+  link.download = responseFilename || fileName || 'document.pdf';
 
   document.body.appendChild(link);
   link.click();

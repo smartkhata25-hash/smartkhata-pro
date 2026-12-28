@@ -17,6 +17,26 @@ assert.strictEqual(conversion.grandTotal, 190890);
 const moneyDeduction = _test.calculateInvoiceTotals({ quantity: 1000, rate: 20, discountAmount: 500 });
 assert.strictEqual(moneyDeduction.subtotal, 20000);
 assert.strictEqual(moneyDeduction.grandTotal, 19500);
+assert.deepStrictEqual(
+  _test.calculateInvoiceTotals({ quantity: 10, rate: 80, discountAmount: 50, taxAmount: 20 }),
+  { subtotal: 800, discountAmount: 50, taxAmount: 20, grandTotal: 770 },
+);
+assert.deepStrictEqual(
+  _test.resolveOtherQuickCalculation({ calculationMethod: "direct", amount: 1000, weightKg: "" }),
+  { calculationMethod: "direct", quantity: 1, finalRate: 1000, weightKg: 0, uom: "Job" },
+);
+assert.deepStrictEqual(
+  _test.resolveOtherQuickCalculation({ calculationMethod: "kg", weightKg: 10, finalRate: 80, amount: "" }),
+  { calculationMethod: "kg", quantity: 10, finalRate: 80, weightKg: 10, uom: "KG" },
+);
+assert.throws(
+  () => _test.resolveOtherQuickCalculation({ calculationMethod: "kg", weightKg: 10, finalRate: 80, amount: 800 }),
+  /either Direct Amount or KG-Based Amount/,
+);
+assert.throws(
+  () => _test.resolveOtherQuickCalculation({ calculationMethod: "kg", weightKg: 10, finalRate: 0 }),
+  /Valid KG and Rate/,
+);
 assert.strictEqual(_test.dueDateFromCreditDays("2026-09-19", 30), "2026-10-19");
 
 assert.deepStrictEqual(_test.validateReceiptClassification({ receivedMeter: 600, receivedKg: 120, pieceCount: 10, normalMeter: 300, normalKg: 60, normalPieces: 4, rejectedMeter: 200, rejectedKg: 40, rejectedPieces: 3, cutPieceMeter: 50, cutPieceKg: 10, cutPiecePieces: 2, wasteMeter: 50, wasteKg: 10, wastePieces: 1 }), { receivedMeter: 600, receivedKg: 120, pieceCount: 10, normalMeter: 300, rejectedMeter: 200, cutPieceMeter: 50, wasteMeter: 50, normalKg: 60, rejectedKg: 40, cutPieceKg: 10, wasteKg: 10, normalPieces: 4, rejectedPieces: 3, cutPiecePieces: 2, wastePieces: 1 });

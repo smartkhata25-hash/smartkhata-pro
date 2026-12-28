@@ -38,6 +38,7 @@ const load = (file, requireFake, append = "") => {
 const master = load("../services/employee/weavingEmployeeMasterService.js", (name) => name === "mongoose" ? mongoose : model(path.basename(name)));
 const controller = load("../controllers/employeeController.js", (name) => {
   if (name === "mongoose") return mongoose;
+  if (name.endsWith("financialFence")) return { withLegacyFinancialFence: (handler) => handler };
   if (name.startsWith("../models/")) return model(path.basename(name));
   if (name.endsWith("weavingEmployeeMasterService")) return master;
   if (name.endsWith("employeeAccountingService")) return { createHttpError: (message, statusCode) => Object.assign(new Error(message), { statusCode }), getSessionQuery: (q) => q, roundMoney: (v) => Math.round((Number(v) || 0) * 100) / 100 };

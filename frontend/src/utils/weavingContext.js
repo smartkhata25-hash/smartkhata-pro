@@ -10,7 +10,9 @@ export const isWeavingContext = (location = {}) => {
   }
 
   try {
-    if (new URLSearchParams(search).get('moduleScope') === WEAVING_MODULE_SCOPE) {
+    const params = new URLSearchParams(search);
+    if (pathname === '/settings' && params.get('workspace') === WEAVING_MODULE_SCOPE) return true;
+    if (params.get('moduleScope') === WEAVING_MODULE_SCOPE) {
       return true;
     }
   } catch {

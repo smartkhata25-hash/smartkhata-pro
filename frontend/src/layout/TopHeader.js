@@ -1,3 +1,4 @@
+import { weavingSettingsAccess } from '../utils/weavingSettingsAccess';
 import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -454,6 +455,7 @@ const TopHeader = ({
   const localTrading = useTradingLocal();
   const token = localStorage.getItem('token');
   const user = JSON.parse(localStorage.getItem('user') || '{}');
+  const weavingAccess = isWeavingWorkspace && weavingSettingsAccess(user);
   const hasResolvedModuleConfig = Boolean(
     user?.enabledModules && typeof user.enabledModules === 'object'
   );
@@ -1021,10 +1023,10 @@ const TopHeader = ({
                 {t('backup.title')}
               </div>
 
-              {(hasPermission('settings.print', user) || (isOwner && !localTrading && activeWorkspace === MODULE_KEYS.TRADING)) && (
+              {(hasPermission('settings.print', user) || weavingAccess.packing || weavingAccess.manage || (isOwner && !localTrading && activeWorkspace === MODULE_KEYS.TRADING)) && (
                 <button type="button" className="block w-full text-start px-4 py-2 text-sm hover:bg-gray-100"
                   onClick={() => {
-                    navigateFromHeader(activeWorkspace === MODULE_KEYS.TRADING ? '/settings' : '/settings?workspace=' + activeWorkspace);
+                    navigateFromHeader(activeWorkspace === MODULE_KEYS.TRADING ? '/settings' : '/settings?workspace=' + activeWorkspace + (isWeavingWorkspace ? '&moduleScope=weaving' : ''));
                     setShowUserMenu(false);
                   }}>
                   {t('book.settings')}

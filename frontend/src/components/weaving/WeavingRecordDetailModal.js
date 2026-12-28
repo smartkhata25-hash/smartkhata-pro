@@ -1,9 +1,10 @@
 import React from 'react';
 import { FaTimes } from 'react-icons/fa';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 
 const display = (value) => {
   if (value === null || value === undefined || value === '') return '-';
-  if (typeof value === 'number') return value.toLocaleString('en-PK', { maximumFractionDigits: 2 });
+  if (typeof value === 'number') return formatWeavingNumber(value);
   return String(value);
 };
 

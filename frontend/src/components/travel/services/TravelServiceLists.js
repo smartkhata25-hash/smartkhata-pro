@@ -81,6 +81,7 @@ const ActionGroup = ({ record, canManage, deletingId, onEdit, onToggleStatus, on
 
 export const TravelServiceList = ({
   services,
+  showStatusBadge,
   selectedId,
   canManage,
   getCategoryName,
@@ -94,31 +95,32 @@ export const TravelServiceList = ({
     {
       key: 'name',
       labelKey: 'travel.fields.service',
-      className: 'w-[24%]',
       render: (service) => (
         <div className="min-w-0">
-          <p className="truncate font-extrabold text-slate-950">{service?.name || '-'}</p>
+          <p className="truncate font-extrabold text-slate-950 dark:text-slate-100" title={service?.name}>{service?.name || '-'}</p>
 
           {service?.code && (
             <p className="mt-0.5 truncate text-xs font-semibold text-slate-500">{service.code}</p>
           )}
+          {showStatusBadge && <TravelStatusBadge active={service?.isActive !== false} />}
         </div>
       ),
     },
     {
       key: 'category',
       labelKey: 'travel.fields.category',
-      className: 'w-[20%]',
+      className: 'w-[24%]',
       render: (service) => (
-        <span className="font-semibold text-slate-700">{getCategoryName(service?.categoryId)}</span>
+        <span className="font-semibold text-slate-700 dark:text-slate-200">{getCategoryName(service?.categoryId)}</span>
       ),
     },
     {
       key: 'selling',
       labelKey: 'travel.fields.defaultSellingPrice',
-      className: 'w-[17%]',
+      className: 'w-[18%]',
+      align: 'right',
       render: (service) => (
-        <span className="font-extrabold text-emerald-700">
+        <span className="font-extrabold text-emerald-700 dark:text-emerald-300">
           {formatTravelMoney(service?.defaultSellingPrice, service?.defaultSellingCurrency)}
         </span>
       ),
@@ -126,23 +128,18 @@ export const TravelServiceList = ({
     {
       key: 'cost',
       labelKey: 'travel.fields.defaultCost',
-      className: 'w-[17%]',
+      className: 'w-[18%]',
+      align: 'right',
       render: (service) => (
-        <span className="font-extrabold text-amber-700">
+        <span className="font-extrabold text-amber-700 dark:text-amber-300">
           {formatTravelMoney(service?.defaultCost, service?.defaultCostCurrency)}
         </span>
       ),
     },
     {
-      key: 'status',
-      labelKey: 'travel.fields.status',
-      className: 'w-[10%]',
-      render: (service) => <TravelStatusBadge active={service?.isActive !== false} />,
-    },
-    {
       key: 'actions',
       labelKey: 'travel.fields.actions',
-      className: 'w-[12%]',
+      className: 'w-28 text-right',
       cellClassName: '!px-2 !py-2',
       render: (service) => (
         <ActionGroup
@@ -175,7 +172,7 @@ export const TravelServiceList = ({
           </p>
         </div>
 
-        <TravelStatusBadge active={service?.isActive !== false} />
+        {showStatusBadge && <TravelStatusBadge active={service?.isActive !== false} />}
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-3 rounded-lg bg-slate-50/80 p-3">
@@ -213,6 +210,7 @@ export const TravelServiceList = ({
 
   return (
     <TravelMasterList
+      compact
       columns={columns}
       records={Array.isArray(services) ? services : []}
       selectedId={selectedId}
@@ -225,6 +223,7 @@ export const TravelServiceList = ({
 
 export const TravelServiceCategoryList = ({
   categories,
+  showStatusBadge,
   selectedId,
   canManage,
   onSelect,
@@ -237,37 +236,31 @@ export const TravelServiceCategoryList = ({
     {
       key: 'name',
       labelKey: 'travel.fields.category',
-      className: 'w-[28%]',
+      className: 'w-[32%]',
       render: (category) => (
         <div className="min-w-0">
-          <p className="truncate font-extrabold text-slate-950">{category?.name || '-'}</p>
+          <p className="truncate font-extrabold text-slate-950 dark:text-slate-100" title={category?.name}>{category?.name || '-'}</p>
 
           {category?.code && (
             <p className="mt-0.5 truncate text-xs font-semibold text-slate-500">{category.code}</p>
           )}
+          {showStatusBadge && <TravelStatusBadge active={category?.isActive !== false} />}
         </div>
       ),
     },
     {
       key: 'description',
       labelKey: 'travel.fields.description',
-      className: 'w-[42%]',
       render: (category) => (
-        <p className="line-clamp-2 text-sm font-semibold leading-5 text-slate-600">
+        <p className="line-clamp-2 text-sm font-semibold leading-5 text-slate-600 dark:text-slate-300">
           {category?.description || '-'}
         </p>
       ),
     },
     {
-      key: 'status',
-      labelKey: 'travel.fields.status',
-      className: 'w-[12%]',
-      render: (category) => <TravelStatusBadge active={category?.isActive !== false} />,
-    },
-    {
       key: 'actions',
       labelKey: 'travel.fields.actions',
-      className: 'w-[18%]',
+      className: 'w-28 text-right',
       cellClassName: '!px-2 !py-2',
       render: (category) => (
         <ActionGroup
@@ -302,7 +295,7 @@ export const TravelServiceCategoryList = ({
           )}
         </div>
 
-        <TravelStatusBadge active={category?.isActive !== false} />
+        {showStatusBadge && <TravelStatusBadge active={category?.isActive !== false} />}
       </div>
 
       {category?.description && (
@@ -328,6 +321,8 @@ export const TravelServiceCategoryList = ({
 
   return (
     <TravelMasterList
+      compact
+      tableWidthClass="min-w-[480px]"
       columns={columns}
       records={Array.isArray(categories) ? categories : []}
       selectedId={selectedId}

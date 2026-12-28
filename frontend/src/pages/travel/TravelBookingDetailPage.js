@@ -84,8 +84,12 @@ import {
 } from '../../components/travel/bookings/travelBookingConfig';
 
 import BookingStatusBadge from '../../components/travel/bookings/BookingStatusBadge';
+import UmrahVoucherActions from '../../components/travel/umrah/UmrahVoucherActions';
+import { formatTransportRoute } from '../../components/travel/umrah/umrahTransportPlan';
 import { buildTravelerOccurrences } from '../../components/travel/bookings/form/travelerOccurrenceUtils';
-import { resolveUmrahCityNights } from '../../components/travel/umrah/umrahStayNights';
+import {
+  hasHotelStayDetails, readUmrahHotelStays, resolveUmrahCityNights, stayCalendarDate,
+} from '../../components/travel/umrah/umrahStayNights';
 
 const tabConfig = [
   {
@@ -172,8 +176,6 @@ const getItemTravelers = (booking, item) =>
     .map((traveler) => getTravelerLabel(booking, traveler))
     .filter(Boolean)
     .join(', ') || '-';
-
-const renderRoute = (from, to) => [from, to].filter(Boolean).join(' → ') || '-';
 
 const formatPlainMoney = (amount, currency = 'PKR') =>
   formatTravelCurrencyAmount(amount, currency || 'PKR');
@@ -681,6 +683,33 @@ const QuantityPricingDetails = ({ pricing, currency }) => {
   );
 };
 
+const renderSavedFlight = (flight, direction = 'outbound') => {
+  const returning = direction === 'return';
+  const sector = direction === 'sector';
+  const data = {
+    ...flight,
+    airline: getObjectName(flight.airlineId, flight.airline || ''),
+    returnAirline: getObjectName(flight.returnAirlineId, flight.returnAirline || ''),
+    origin: getObjectName(flight.originAirportId, flight.origin || ''),
+    destination: getObjectName(flight.destinationAirportId, flight.destination || ''),
+    returnOrigin: getObjectName(flight.returnOriginAirportId, flight.returnOrigin || ''),
+    returnDestination: getObjectName(flight.returnDestinationAirportId, flight.returnDestination || ''),
+  };
+  const fields = returning ? ['returnAirline', 'returnFlightNumber', 'returnOrigin', 'returnDestination',
+    'returnDateTime', 'returnArrivalDateTime', 'returnBaggage', 'returnPnr']
+    : ['airline', 'flightNumber', 'origin', 'destination', 'departureDateTime', 'arrivalDateTime',
+      ...(sector ? ['baggage', 'pnr'] : ['outboundBaggage', 'outboundPnr'])];
+  if (!fields.some((field) => data[field] && data[field] !== '-')) return null;
+  return (
+    <section className={`min-w-0 rounded-lg border p-2 ${returning
+      ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/40'
+      : 'border-blue-200 bg-blue-50/40 dark:border-blue-900 dark:bg-blue-950/40'}`}>
+      {!sector && <h4 className="mb-2 text-xs font-bold">{t(returning ? 'travel.ops.returnFlight' : 'travel.ops.outboundFlight')}</h4>}
+      <OperationSummary data={data} fields={fields.filter((field) => data[field] !== '-')} />
+    </section>
+  );
+};
+
 const renderAirTicketDetails = (booking, item) => {
   const details = item.ticketDetails || {};
   const multiCity = details.journeyType === 'multi_city';
@@ -702,50 +731,6 @@ const renderAirTicketDetails = (booking, item) => {
           tone="cyan"
         />
 
-        {!hasMultiCitySectors && (
-          <>
-            <InfoCard
-              icon={FaPlaneDeparture}
-              label={t('travel.booking.fields.airline')}
-              value={details.airline}
-              tone="blue"
-            />
-
-            <InfoCard
-              icon={FaRoute}
-              label={t('travel.booking.fields.route')}
-              value={renderRoute(details.origin, details.destination)}
-              tone="violet"
-            />
-
-            <InfoCard
-              icon={FaCalendarAlt}
-              label={t('travel.booking.fields.departureDateTime')}
-              value={formatDateTime(details.departureDateTime)}
-              tone="emerald"
-            />
-
-            {details.journeyType === 'round_trip' &&
-            (details.returnOrigin || details.returnDestination || details.returnDateTime) ? (
-              <>
-                <InfoCard
-                  icon={FaRoute}
-                  label={t('travel.booking.fields.returnRoute')}
-                  value={renderRoute(details.returnOrigin, details.returnDestination)}
-                  tone="violet"
-                />
-
-                <InfoCard
-                  icon={FaCalendarAlt}
-                  label={t('travel.booking.fields.returnDateTime')}
-                  value={formatDateTime(details.returnDateTime)}
-                  tone="emerald"
-                />
-              </>
-            ) : null}
-          </>
-        )}
-
         <InfoCard
           icon={FaSuitcaseRolling}
           label={t('travel.booking.fields.travelClass')}
@@ -758,6 +743,12 @@ const renderAirTicketDetails = (booking, item) => {
           value={details.baggage}
         />
       </div>
+
+      {!hasMultiCitySectors && details.sameFlightForAll !== false &&
+        <div className="grid gap-2 lg:grid-cols-2">
+          {renderSavedFlight(details)}
+          {details.journeyType === 'round_trip' && renderSavedFlight(details, 'return')}
+        </div>}
 
       {hasMultiCitySectors && (
         <div className="space-y-3">
@@ -775,11 +766,7 @@ const renderAirTicketDetails = (booking, item) => {
                 </span>
                 <p className="text-sm font-black text-slate-900">Sector {sectorIndex + 1}</p>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <InfoCard icon={FaPlaneDeparture} label="Airline" value={getObjectName(sector.airlineId, sector.airline || '-')} tone="blue" />
-                <InfoCard icon={FaRoute} label="Route" value={renderRoute(getObjectName(sector.originAirportId, sector.origin || ''), getObjectName(sector.destinationAirportId, sector.destination || ''))} tone="violet" />
-                <InfoCard icon={FaCalendarAlt} label="Departure" value={formatDateTime(sector.departureDateTime)} tone="emerald" />
-              </div>
+              {renderSavedFlight(sector, 'sector')}
               {Array.isArray(sector.paxPricing) && sector.paxPricing.length > 0 && (
                 <div className="mt-3">
                   <PaxPricingTable
@@ -837,18 +824,12 @@ const renderAirTicketDetails = (booking, item) => {
                       value={passenger.ticketNumber}
                     />
 
-                    {details.sameFlightForAll === false && (
-                      <>
-                        <InfoCard icon={FaPlane} label="Airline" value={passenger.airline} />
-
-                        <InfoCard
-                          icon={FaRoute}
-                          label="Route"
-                          value={renderRoute(passenger.origin, passenger.destination)}
-                        />
-                      </>
-                    )}
                   </div>
+                  {!multiCity && details.sameFlightForAll === false && <div className="mt-2 space-y-2">
+                    {renderSavedFlight(passenger)}
+                    {details.journeyType === 'round_trip' && renderSavedFlight(passenger, 'return')}
+                    {passenger.baggage && <p className="text-xs">{t('travel.booking.fields.baggage')}: {passenger.baggage}</p>}
+                  </div>}
                 </article>
               );
             })}
@@ -936,10 +917,10 @@ const renderVisaDetails = (booking, item) => {
                   <InfoCard
                     icon={FaPassport}
                     label="Passport Number"
-                    value={visaTraveler.passportNumber}
+                    value={visaTraveler.travelerId?.passportNumber || visaTraveler.passportNumber}
                   />
 
-                  <InfoCard icon={FaIdCard} label="Reference" value={visaTraveler.reference} />
+                  {visaTraveler.reference && <InfoCard icon={FaIdCard} label={t('travel.ops.applicationReference')} value={visaTraveler.reference} />}
                 </div>
               </article>
             );
@@ -950,7 +931,7 @@ const renderVisaDetails = (booking, item) => {
           <InfoCard
             icon={FaPassport}
             label={t('travel.booking.fields.passportNumber')}
-            value={details.passportNumber}
+            value={details.travelerId?.passportNumber || details.passportNumber}
           />
 
           <InfoCard
@@ -1023,6 +1004,7 @@ const renderHotelDetails = (item) => {
 
 const renderUmrahComponent = (component, index) => {
   const type = component.componentType || 'other';
+  const operations = component.operations || {};
 
   const totals = calculateComponentSourceTotals(component);
 
@@ -1099,7 +1081,25 @@ const renderUmrahComponent = (component, index) => {
           )}
         </div>
 
-        <OperationSummary data={component.operations} />
+        {type === 'air_ticket' ? (
+          <div className="grid gap-2 lg:grid-cols-2">
+            <section className="rounded-lg border border-blue-200 bg-blue-50/40 p-2 dark:border-blue-900 dark:bg-blue-950/40">
+              <h4 className="mb-2 text-xs font-bold">{t('travel.ops.outboundFlight')}</h4>
+              <OperationSummary
+                data={{ ...operations, outboundBaggage: operations.baggage, outboundPnr: operations.pnr }}
+                fields={['airline', 'flightNumber', 'origin', 'destination', 'departureDateTime', 'arrivalDateTime', 'outboundBaggage', 'outboundPnr']}
+              />
+            </section>
+            {operations.journeyType === 'round_trip' && (
+              <section className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2 dark:border-emerald-900 dark:bg-emerald-950/40">
+                <h4 className="mb-2 text-xs font-bold">{t('travel.ops.returnFlight')}</h4>
+                <OperationSummary data={operations}
+                  fields={['returnAirline', 'returnFlightNumber', 'returnOrigin', 'returnDestination',
+                    'returnDateTime', 'returnArrivalDateTime', 'returnBaggage', 'returnPnr']} />
+              </section>
+            )}
+          </div>
+        ) : <OperationSummary data={operations} />}
         {type === 'hotel' && <OperationSummary data={component.hotelPricing} fields={['city','checkIn','checkOut']} />}
         {['air_ticket', 'visit_visa'].includes(type) && (
           <PaxPricingTable rows={component.paxPricing} currency={currency} />
@@ -1120,30 +1120,32 @@ const renderUmrahComponent = (component, index) => {
 const operationDisplay = item => {
   const ticket = item.ticketDetails || {};
   const visa = item.visaDetails || {};
-  const times = ['flightNumber', 'arrivalDateTime', 'returnFlightNumber', 'returnArrivalDateTime'];
   const fields = ['visaNumber', 'visaExpiry'];
   return (
     <>
-      {item.itemType === 'air_ticket' && <>
-        {ticket.journeyType === 'multi_city'
-          ? (ticket.sectors || []).map((sector, i) => (
-            <OperationSummary key={i} data={sector} fields={['origin', 'destination', ...times]} />
-          ))
-          : ticket.sameFlightForAll !== false
-            ? <OperationSummary data={ticket} fields={times} />
-            : (ticket.passengerTickets || []).map((row, i) => (
-              <OperationSummary key={i} data={row} fields={['passengerName', ...times]} />
-            ))}
-      </>}
       {item.itemType === 'visit_visa' && <>
         <OperationSummary data={visa} fields={fields} />
         {(visa.travelerVisas || []).map((row, i) => row.visaNumber || row.visaExpiry ?
           <OperationSummary key={i} data={row} fields={['passengerName', ...fields]} /> : null)}
       </>}
-      {item.itemType === 'appointment' && <OperationSummary data={item.appointmentDetails} />}
+      {item.itemType === 'appointment' && <OperationSummary data={{ ...item.appointmentDetails,
+        appointmentDateTime: item.appointmentDetails?.dateTime, appointmentLocation: item.appointmentDetails?.location,
+        serviceNotes: item.appointmentDetails?.notes,
+      }} fields={['appointmentDateTime', 'appointmentLocation', 'reference', 'serviceNotes']} />}
+      {item.itemType === 'token' && <OperationSummary data={{ ...item.tokenDetails, serviceNotes: item.tokenDetails?.notes }}
+        fields={['tokenNumber', 'tokenDate', 'serviceNotes']} />}
+      {item.itemType === 'insurance' && <OperationSummary data={{ ...item.insuranceDetails, serviceNotes: item.insuranceDetails?.notes }}
+        fields={['policyNumber', 'coverageStartDate', 'coverageExpiryDate', 'serviceNotes']} />}
       {item.itemType === 'umrah_package' && item.umrahDetails?.packageMode !== 'custom_component_package' && <>
         <OperationSummary data={item.umrahDetails} />
-        <OperationSummary data={ticket} />
+        <OperationSummary
+          data={{ ...ticket, returnAirline: getObjectName(ticket.returnAirlineId, ticket.returnAirline || '') }}
+          fields={[
+            'airline', 'flightNumber', 'origin', 'destination', 'departureDateTime', 'arrivalDateTime', 'outboundBaggage', 'outboundPnr',
+            'returnAirline', 'returnFlightNumber', 'returnOrigin', 'returnDestination', 'returnDateTime',
+            'returnArrivalDateTime', 'returnBaggage', 'returnPnr', 'pnr', 'baggage',
+          ]}
+        />
         <OperationSummary data={visa} />
         <OperationSummary data={item.transportDetails} />
         {(item.umrahDetails?.allocations || []).map((row, i) =>
@@ -1174,6 +1176,8 @@ const renderItemSpecificDetails = (booking, item) => {
     const pricingSummary = details.pricingSummary || {};
     const plannerInfo = details.plannerInfo || {};
     const baseCurrency = pricingSummary.totals?.baseCurrency || 'PKR';
+    const completeVendorPackage = details.packageMode !== 'custom_component_package';
+    const hotelStays = completeVendorPackage ? readUmrahHotelStays(details).filter(hasHotelStayDetails) : [];
 
     return (
       <div className="space-y-4">
@@ -1208,6 +1212,23 @@ const renderItemSpecificDetails = (booking, item) => {
             tone="emerald"
           />
 
+          {details.groupCode && <InfoCard icon={FaIdCard} label={t('travel.voucher.groupCode')} value={details.groupCode} />}
+          {details.groupLeaderId?.fullName && <InfoCard icon={FaUser} label={t('travel.voucher.groupLeader')} value={details.groupLeaderId.fullName} />}
+          {details.voucherSettings?.providerName && <InfoCard icon={FaUser} label={t('travel.voucher.providerName')} value={details.voucherSettings.providerName} />}
+          {details.voucherSettings?.shirkaCode && <InfoCard icon={FaIdCard} label={t('travel.voucher.shirkaCode')} value={details.voucherSettings.shirkaCode} />}
+          {details.voucherMovements?.some((row) => !row.suppressed && (row.date || row.origin || row.destination || row.remarks)) && (
+            <section className="col-span-full rounded-lg border border-teal-100 p-3 dark:border-teal-900">
+              <h4 className="mb-1 text-sm font-bold">{t('travel.voucher.movements')}</h4>
+              <ol className="divide-y divide-slate-100 text-xs dark:divide-slate-700">
+                {details.voucherMovements.filter((row) => !row.suppressed && (row.date || row.origin || row.destination || row.remarks))
+                  .map((row, index) => <li key={row.movementId || index} className="py-1.5">
+                  {[formatDate(row.date), formatTransportRoute(row), row.vehicle, row.remarks]
+                    .filter(Boolean).join(' · ')}
+                </li>)}
+              </ol>
+            </section>
+          )}
+          {!completeVendorPackage && <>
           <InfoCard
             icon={FaHotel}
             label={t('travel.booking.fields.makkahHotel')}
@@ -1235,6 +1256,35 @@ const renderItemSpecificDetails = (booking, item) => {
             value={resolveUmrahCityNights(details, 'madinah') ?? '-'}
             tone="cyan"
           />
+          </>}
+          {hotelStays.length > 0 && (
+            <div className="col-span-full grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {hotelStays.map((stay, index) => (
+                <article key={stay.stayId || index} className={`min-w-0 rounded-xl border p-3 ${
+                  stay.city === 'makkah' ? 'border-amber-200 bg-amber-50/40 dark:border-amber-900 dark:bg-amber-950/30'
+                    : 'border-violet-200 bg-violet-50/40 dark:border-violet-900 dark:bg-violet-950/30'
+                }`}>
+                  <h4 className="mb-2 flex items-center gap-2 text-sm font-bold">
+                    <FaHotel aria-hidden="true" />
+                    {index + 1}. {t('travel.booking.fields.' + stay.city + 'Hotel')}
+                  </h4>
+                  <dl className="grid grid-cols-2 gap-2 text-sm">
+                    <div className="col-span-2"><dt>{t('travel.ops.hotelName')}</dt><dd className="font-semibold">{stay.hotelName || getHotelName(stay.hotelId)}</dd></div>
+                    <div><dt>{t('travel.booking.fields.checkIn')}</dt><dd>{formatDate(stayCalendarDate(stay.checkIn)) || '-'}</dd></div>
+                    <div><dt>{t('travel.booking.fields.checkOut')}</dt><dd>{formatDate(stayCalendarDate(stay.checkOut)) || '-'}</dd></div>
+                    <div><dt>{t('travel.ops.totalNights')}</dt><dd>{stay.nights ?? '-'}</dd></div>
+                    {stay.confirmationNumber && <div><dt>{t('travel.ops.confirmationNumber')}</dt><dd>{stay.confirmationNumber}</dd></div>}
+                    {stay.voucherRooms?.length > 0 && <div className="col-span-full">
+                      <dt>{t('travel.voucher.rooms')}</dt>
+                      <dd>{stay.voucherRooms.map((room) =>
+                        [room.customRoomType || t('travel.voucher.room.' + room.roomType),
+                          room.roomType !== 'sharing' && room.rooms].filter(Boolean).join(' × ')).join(' · ')}</dd>
+                    </div>}
+                  </dl>
+                </article>
+              ))}
+            </div>
+          )}
 
           <InfoCard icon={FaUsers} label="Pax" value={pricingSummary.pax || '-'} tone="cyan" />
 
@@ -1557,6 +1607,7 @@ const TravelBookingDetailPage = () => {
       const updated = await updateTravelBookingStatus(id, status);
 
       setBooking(updated);
+      if (updated.bookingItems?.some((item) => item.itemType === 'umrah_package')) await loadBooking();
     } catch (error) {
       console.error('Travel booking status change failed:', error);
 
@@ -2483,6 +2534,11 @@ const TravelBookingDetailPage = () => {
                 </div>
               </div>
 
+              {booking.bookingItems?.some((item) => item.itemType === 'umrah_package') && (
+                <div className="mt-2 flex justify-end">
+                  <UmrahVoucherActions key={booking._id} bookingId={booking._id} bookingStatus={booking.status} />
+                </div>
+              )}
               {/* SECOND ROW — CUSTOMER / SERVICE / DATE */}
               <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-3 text-sm font-bold text-slate-600">
                 <span className="inline-flex items-center gap-1.5">

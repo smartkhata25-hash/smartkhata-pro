@@ -45,14 +45,27 @@ const dateRangeMatch = (field, range) => range.from || range.to ? {
   },
 } : {};
 
-const entryTotals = (rows = []) => rows.reduce((sum, row) => ({
-  than: sum.than + (row.thanCount === undefined ? 1 : Number(row.thanCount || 0)),
-  meter: round(sum.meter + row.meter),
-  kg: round(sum.kg + row.weightKg),
-  goodMeter: round(sum.goodMeter + row.goodMeter),
-  bGradeMeter: round(sum.bGradeMeter + row.bGradeMeter),
-  rejectedMeter: round(sum.rejectedMeter + row.rejectedMeter),
-}), { than: 0, meter: 0, kg: 0, goodMeter: 0, bGradeMeter: 0, rejectedMeter: 0 });
+const productionThan = (row) => row.productionMode
+  ? (row.thanCount === null || row.thanCount === undefined ? null : Number(row.thanCount || 0))
+  : 1;
+const entryTotals = (rows = []) => {
+  const totals = rows.reduce((sum, row) => {
+    const than = productionThan(row);
+    const hasKg = row.weightKg !== null && row.weightKg !== undefined;
+    return {
+      than: sum.than + Number(than || 0),
+      recordedThan: sum.recordedThan + (than === null ? 0 : 1),
+      meter: round(sum.meter + row.meter),
+      kg: round(sum.kg + Number(row.weightKg || 0)),
+      recordedKg: sum.recordedKg + (hasKg ? 1 : 0),
+      goodMeter: round(sum.goodMeter + row.goodMeter),
+      bGradeMeter: round(sum.bGradeMeter + row.bGradeMeter),
+      rejectedMeter: round(sum.rejectedMeter + row.rejectedMeter),
+    };
+  }, { than: 0, recordedThan: 0, meter: 0, kg: 0, recordedKg: 0, goodMeter: 0, bGradeMeter: 0, rejectedMeter: 0 });
+  const { recordedThan, recordedKg, ...publicTotals } = totals;
+  return { ...publicTotals, than: recordedThan ? totals.than : null, kg: recordedKg ? totals.kg : null };
+};
 
 const gradeMeter = (row, grade) => grade === "a" ? row.goodMeter : grade === "b" ? row.bGradeMeter : grade === "rejected" ? row.rejectedMeter : row.meter;
 
@@ -70,23 +83,23 @@ const loadProductionRows = async (userId, query = {}) => {
     if (query.loomId) aggregateMatch.loomId = query.loomId;
     if (query.fabricQualityId) aggregateMatch.fabricQualityId = query.fabricQualityId;
     const aggregate = await WeavingProductionEntry.find(aggregateMatch).populate("loomId", "loomNumber name brand model loomType").populate("fabricQualityId", "name code warpCount weftCount width").sort({ date: 1, createdAt: 1 }).lean();
-    rows.push(...aggregate.map((row) => ({ ...row, thanNo: "", thanCount: 0, goodMeter: row.meter, bGradeMeter: 0, rejectedMeter: 0, grade: "a", qualitySnapshot: {}, loomNumberSnapshot: "", beamNoSnapshot: "", setNoSnapshot: "", contractNoSnapshot: "", productionMode: row.productionMode })));
+    rows.push(...aggregate.map((row) => ({ ...row, thanNo: "", goodMeter: row.meter, bGradeMeter: 0, rejectedMeter: 0, grade: "a", qualitySnapshot: {}, loomNumberSnapshot: "", beamNoSnapshot: "", setNoSnapshot: "", contractNoSnapshot: "", productionMode: row.productionMode })));
   }
   if (query.grade) rows = rows.filter((row) => Number(gradeMeter(row, query.grade) || 0) > 0).map((row) => {
     const selectedMeter = Number(gradeMeter(row, query.grade) || 0);
     const ratio = Number(row.meter || 0) > 0 ? selectedMeter / Number(row.meter) : 0;
-    return { ...row, meter: selectedMeter, weightKg: round(Number(row.weightKg || 0) * ratio), goodMeter: query.grade === "a" ? selectedMeter : 0, bGradeMeter: query.grade === "b" ? selectedMeter : 0, rejectedMeter: query.grade === "rejected" ? selectedMeter : 0 };
+    return { ...row, meter: selectedMeter, weightKg: row.weightKg === null || row.weightKg === undefined ? null : round(Number(row.weightKg || 0) * ratio), goodMeter: query.grade === "a" ? selectedMeter : 0, bGradeMeter: query.grade === "b" ? selectedMeter : 0, rejectedMeter: query.grade === "rejected" ? selectedMeter : 0 };
   });
   return { rows, range };
 };
 
 const productionRow = (row) => ({
-  _id: row._id, date: row.date, thanNo: row.thanNo, thanCount: row.thanCount === undefined ? 1 : row.thanCount, productionMode: row.productionMode || "detailed",
+  _id: row._id, date: row.date, thanNo: row.thanNo, thanCount: productionThan(row), productionMode: row.productionMode || "detailed",
   loomId: id(row.loomId), loomNo: row.loomId?.loomNumber || row.loomNumberSnapshot || "-", loomName: row.loomId?.name || "",
   qualityId: id(row.fabricQualityId), quality: row.fabricQualityId?.name || row.qualitySnapshot?.name || "-",
   count: [row.fabricQualityId?.warpCount || row.qualitySnapshot?.warpCount, row.fabricQualityId?.weftCount || row.qualitySnapshot?.weftCount].filter(Boolean).join(" / "),
   width: row.fabricQualityId?.width || row.qualitySnapshot?.width || "", contract: row.contractId?.contractNo || row.contractNoSnapshot || "",
-  beam: row.beamNoSnapshot || "", set: row.setNoSnapshot || "", meter: round(row.meter), kg: round(row.weightKg),
+  beam: row.beamNoSnapshot || "", set: row.setNoSnapshot || "", meter: round(row.meter), kg: row.weightKg === null || row.weightKg === undefined ? null : round(row.weightKg),
   goodMeter: round(row.goodMeter), bGradeMeter: round(row.bGradeMeter), rejectedMeter: round(row.rejectedMeter), grade: row.grade,
 });
 
@@ -99,7 +112,7 @@ const getProduction = async (userId, query = {}) => {
     const group = groupBy === "loom" ? { key: row.loomId, label: `${row.loomNo}${row.loomName ? ` - ${row.loomName}` : ""}` } : groupBy === "quality" ? { key: row.qualityId, label: row.quality } : groupBy === "contract" ? { key: row.contract || "unassigned", label: row.contract || "Unassigned" } : { key: row.date, label: row.date };
     const current = groups.get(group.key) || { ...group, rows: [] }; current.rows.push(row); groups.set(group.key, current);
   });
-  const grouped = [...groups.values()].map((group) => ({ ...group, totals: entryTotals(group.rows.map((row) => ({ thanCount: row.thanCount, meter: row.meter, weightKg: row.kg, goodMeter: row.goodMeter, bGradeMeter: row.bGradeMeter, rejectedMeter: row.rejectedMeter }))) }));
+  const grouped = [...groups.values()].map((group) => ({ ...group, totals: entryTotals(group.rows.map((row) => ({ productionMode: row.productionMode, thanCount: row.thanCount, meter: row.meter, weightKg: row.kg, goodMeter: row.goodMeter, bGradeMeter: row.bGradeMeter, rejectedMeter: row.rejectedMeter }))) }));
   return { range, groupBy, summary: entryTotals(rows), groups: grouped, rows: mapped };
 };
 
@@ -143,7 +156,7 @@ const getFabricStock = async (userId, query = {}) => {
   let rows = stock.rows;
   if (query.ownershipType) rows = rows.filter((row) => row.ownershipType === query.ownershipType);
   if (query.ownerPartyId) rows = rows.filter((row) => id(row.ownerPartyId) === id(query.ownerPartyId));
-  const totals = rows.reduce((sum, row) => ({ than: round(sum.than + row.than), pieceCount: round(sum.pieceCount + row.pieceCount), meter: round(sum.meter + row.meter), kg: round(sum.kg + row.kg), lbs: round(sum.lbs + row.lbs) }), { than: 0, pieceCount: 0, meter: 0, kg: 0, lbs: 0 });
+  const totals = rows.reduce((sum, row) => ({ than: round(sum.than + row.than), pieceCount: round(sum.pieceCount + row.pieceCount), meter: round(sum.meter + row.meter), kg: round(sum.kg + row.kg), lbs: round(sum.lbs + row.lbs), hasRecordedKg: sum.hasRecordedKg || row.hasRecordedKg }), { than: 0, pieceCount: 0, meter: 0, kg: 0, lbs: 0, hasRecordedKg: false });
   return { summary: totals, rows };
 };
 
@@ -341,7 +354,9 @@ const getDashboard = async (userId, {
     canViewProfit,
     netProfit: profit?.isExact ? profit.netProfit : null,
     profitStatus: !profit?.hasCostingRun ? "pending" : profit?.costCoverage || null,
-    provisionalNetProfit: profit?.hasCostingRun && (profit?.isExact || Number(profit?.knownCostInvoiceCount || 0) > 0) ? profit?.provisionalNetProfit ?? null : null,
+    provisionalNetProfit: profit?.hasCostingRun && (profit.isExact || profit.knownCostInvoiceCount > 0 || profit.invoiceCount === 0)
+      ? profit.provisionalNetProfit ?? null
+      : null,
     salesRevenue: sales?.summary?.totalSales ?? null,
     readyToInvoice: canViewReady ? management?.readyCount ?? 0 : null,
     pendingRejectionMeter: canViewRejection

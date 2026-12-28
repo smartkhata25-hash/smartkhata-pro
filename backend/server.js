@@ -19,6 +19,7 @@ async function startServer() {
   const app = require("./app");
   const { startAutoBackup } = require("./services/backupScheduler");
   const { startPurchaseAttachmentCleanup } = require("./services/purchaseAttachmentStaging");
+  const { startRecovery } = require("./services/permanentDeletion");
   const stopWorkers = [];
   let server;
   try {
@@ -28,6 +29,7 @@ async function startServer() {
     await once(server, "listening");
     stopWorkers.push(startAutoBackup());
     stopWorkers.push(startPurchaseAttachmentCleanup());
+    stopWorkers.push(startRecovery(isolatedOfflineHost && process.env.SMARTKHATA_OFFLINE_HOST_MODE === "isolated-loopback"));
     let shutdown;
     return {
       port: server.address().port,

@@ -1,3 +1,4 @@
+import { packingAccess } from './utils/weavingSettingsAccess';
 // src/App.js
 import Toast from './components/Toast';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
@@ -141,6 +142,7 @@ const WeavingSalaryClosingPage = lazy(() => import('./pages/weaving/WeavingSalar
 const WeavingReportsHubPage = lazy(() => import('./pages/weaving/WeavingReportsHubPage'));
 const WeavingLoomsPage = lazy(() => import('./pages/weaving/WeavingLoomsPage'));
 const WeavingProductionPage = lazy(() => import('./pages/weaving/WeavingProductionPage'));
+const WeavingPackingPage = lazy(() => import('./pages/weaving/WeavingPackingPage'));
 const WeavingSettingsPage = lazy(() => import('./pages/weaving/WeavingSettingsPage'));
 const WeavingFormsPage = lazy(() => import('./pages/weaving/WeavingFormsPage'));
 const WeavingPartiesPage = lazy(() => import('./pages/weaving/WeavingPartiesPage'));
@@ -748,6 +750,14 @@ function App() {
               element={<Navigate to="/weaving/forms?tab=sales" replace />}
             />
 
+            <Route
+              path="/weaving/settings/packing"
+              element={
+                <PermissionRoute {...packingAccess}>
+                  <WeavingPackingPage />
+                </PermissionRoute>
+              }
+            />
             <Route
               path="/weaving/settings"
               element={

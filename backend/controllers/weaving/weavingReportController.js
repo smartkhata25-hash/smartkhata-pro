@@ -11,6 +11,7 @@ const operational = require("../../services/weaving/weavingOperationalReportServ
 const costing = require("../../services/weaving/weavingCostingService");
 const { logActivity } = require("../../utils/activityLogger");
 const { hasPermission } = require("../../utils/permissionList");
+const { formatWeavingNumber } = require("../../services/weaving/weavingNumberDisplay");
 
 const getUserId = (req) => req.user?.id || req.userId;
 
@@ -134,16 +135,22 @@ exports.rebuildCosting = async (req, res) => {
   } catch (error) { return sendError(res, error, "Failed to recalculate Weaving costing"); }
 };
 
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+const escapeHtml = (value) => String(
+  typeof value === "number" ? formatWeavingNumber(value) : value ?? "",
+).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const labels = {
-  production: ["Production Report", ["date", "loomNo", "thanNo", "quality", "meter", "kg", "goodMeter", "bGradeMeter", "rejectedMeter"]],
+  production: ["Production Report", ["date", "loomNo", "thanNo", "thanCount", "quality", "meter", "kg", "goodMeter", "bGradeMeter", "rejectedMeter"]],
   looms: ["Loom Performance", ["rank", "loomNo", "loomName", "than", "meter", "kg", "goodMeter", "bGradeMeter", "rejectedMeter", "activeDays"]],
   quality: ["Quality Production", ["quality", "warpCount", "weftCount", "width", "than", "meter", "kg", "goodMeter", "bGradeMeter", "rejectedMeter"]],
-  stock: ["Fabric Stock Report", ["quality", "grade", "ownershipType", "ownerName", "godownName", "than", "pieceCount", "meter", "kg", "lbs"]],
+  stock: ["Fabric Stock Report", ["quality", "grade", "ownershipType", "ownerName", "godownName", "than", "pieceCount", "meter", "kg"]],
   sales: ["Sales & Conversion Report", ["invoiceNo", "date", "party", "saleType", "source", "item", "quantity", "rate", "amount", "received", "balance", "paymentStatus"]],
   rejection: ["Pending Rejection Report", ["party", "pakkiDate", "quality", "original", "received", "pending", "age", "status"]],
 };
-const printableRows = (kind, report) => kind === "stock" ? report.rows.map((row) => ({ ...row, quality: row.quality?.name || "" })) : report.rows || [];
+const printableRows = (kind, report) => {
+  if (kind === "stock") return report.rows.map((row) => ({ ...row, quality: row.quality?.name || "", kg: row.hasRecordedKg ? row.kg : "-" }));
+  if (kind === "production") return report.rows.map((row) => ({ ...row, thanCount: row.thanCount ?? "-", kg: row.kg ?? "-" }));
+  return report.rows || [];
+};
 const reportHtml = (kind, report) => {
   const [title, columns] = labels[kind] || ["Weaving Profit Report", []];
   if (kind === "profit") { const scoped = report.periodCostsUnallocated; const rows = [["Fabric Sales",report.revenue.fabricSales],["Yarn Sales",report.revenue.yarnSales],["Conversion Income",report.revenue.conversionIncome],["Other Sales",report.revenue.otherSales],["Less Sales Deductions",-report.revenue.salesDeductions],["Net Revenue",report.revenue.netRevenue],["Direct COGS",report.costs.directStockCost ?? report.costs.knownDirectStockCost],[scoped ? "Contribution Profit" : "Gross Profit",scoped ? report.contributionProfit ?? report.provisionalGrossProfit : report.grossProfit ?? report.provisionalGrossProfit],["Gross / Contribution Margin %",scoped ? report.contributionMargin : report.grossMargin],["Period Payroll / Labour",scoped ? "Not allocated" : report.costs.payrollCost],["Operating Expenses",scoped ? "Not allocated" : report.costs.operatingExpenses],...(scoped ? [] : [[report.isExact ? "Net Profit" : "Provisional Net Profit",report.isExact ? report.netProfit : report.provisionalNetProfit],["Net Margin %",report.netMargin]])]; return `<!doctype html><html><head><meta charset="utf-8"><style>${printCss}</style></head><body><h1>${title}</h1><p>Scope: ${escapeHtml(report.scope)} | ${escapeHtml(report.range?.from)} - ${escapeHtml(report.range?.to)}</p><div class="notice">Cost Coverage: ${escapeHtml(report.costCoverage)}${scoped ? " - Shared period costs not allocated to this view" : ""}${report.missingCostReason ? ` - ${escapeHtml(report.missingCostReason)}` : ""}</div><table><tbody>${rows.map(([label,value])=>`<tr><th>${label}</th><td>${escapeHtml(value ?? "-")}</td></tr>`).join("")}</tbody></table></body></html>`; }

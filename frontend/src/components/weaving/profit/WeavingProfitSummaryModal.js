@@ -6,9 +6,10 @@ import { t } from '../../../i18n/i18n';
 import { getWeavingProfitDetails, getWeavingProfitReport } from '../../../services/weavingReportService';
 import { useWeavingFeedback } from '../WeavingFeedbackModal';
 import WeavingProfitDetailDrawer from './WeavingProfitDetailDrawer';
+import { formatWeavingNumber } from '../../../utils/weaving/numberDisplay';
 
 const EMPTY_FILTERS = { preset: 'this_month', from: '', to: '' };
-const number = (value) => Number(value || 0).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+const number = formatWeavingNumber;
 const money = (value, provisional = false) => value === null || value === undefined
   ? t('weaving.profitSummary.pending')
   : `${provisional ? '~ ' : ''}${t('currency.rs')} ${formatMoneyDisplay(value)}`;

@@ -16,6 +16,11 @@ const DOCUMENT_TYPES = [
   { label: 'Travel Invoice', value: 'travelInvoice' },
 ];
 
+const visibilityFields = [
+  'showHeader', 'showFooter', 'showDescription', 'showUOM', 'showPaid', 'showStatus',
+  'showPaymentType', 'showBalance', 'showNetTotal', 'showCustomerTotalBalance', 'showStamp', 'showBy',
+];
+
 const PrintSettingsPage = () => {
   const bookAccess = useBillBook(!useTradingLocal());
   const [settings, setSettings] = useState(null);
@@ -344,7 +349,7 @@ const PrintSettingsPage = () => {
                 settings: { ...prev.sales.settings, billNumberMode },
               } }))} />
           )}
-          {Object.keys(currentDoc.settings).filter(key => key !== 'billNumberMode' && key !== 'packagePriceMode').map((key) => (
+          {visibilityFields.filter(key => typeof currentDoc.settings[key] === 'boolean').map((key) => (
             <label key={key} className="flex items-center gap-2">
               <input
                 type="checkbox"

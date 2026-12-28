@@ -1,5 +1,7 @@
 {
+  "travel.ops.saleHeader": "فروخت کی تفصیل",
   "book.label": "بل بک نمبر",
+  "book.printRef": "حوالہ نمبر",
   "book.short": "بل بک نمبر",
   "book.systemLabel": "سسٹم بل نمبر",
   "ledger.days": "دن",

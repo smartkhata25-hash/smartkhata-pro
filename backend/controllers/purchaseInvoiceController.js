@@ -10,6 +10,7 @@ const {
 } = require("../utils/stockHelper");
 
 const Product = require("../models/Product");
+const itemCodes = require("../services/itemCodeService");
 const InventoryTransaction = require("../models/InventoryTransaction");
 const mongoose = require("mongoose");
 const Account = require("../models/Account");
@@ -177,7 +178,7 @@ const purchaseJournalFilter = (userId, invoiceId) => ({
 
 const journalAccounts = (journals) => journals.flatMap(({ lines }) => lines.map(({ account }) => account));
 
-const getPurchaseFormVersions = async (userId) => {
+const getPurchaseFormVersions = async (userId, itemCodeEnabled) => {
   const [
     suppliersVersion,
     partiesVersion,
@@ -218,7 +219,7 @@ const getPurchaseFormVersions = async (userId) => {
   return {
     suppliers: suppliersVersion,
     parties: partiesVersion,
-    products: `${productsVersion}|${inventoryVersion}`,
+    products: `${productsVersion}|${inventoryVersion}|${itemCodeEnabled}`,
     paymentAccounts: accountsVersion,
   };
 };
@@ -323,7 +324,8 @@ const getPurchaseInvoiceFormOptions = asyncHandler(async (req, res) => {
 
   const userId = new mongoose.Types.ObjectId(rawUserId);
 
-  const versions = await getPurchaseFormVersions(userId);
+  const { enabled: itemCodeEnabled } = await itemCodes.settings(userId);
+  const versions = await getPurchaseFormVersions(userId, itemCodeEnabled);
 
   const clientVersions = {
     suppliers: String(req.query.suppliersVersion || ""),
@@ -425,7 +427,7 @@ const getPurchaseInvoiceFormOptions = asyncHandler(async (req, res) => {
         isDeleted: { $ne: true },
       })
         .select(
-          "name description unit uom unitCost salePrice lowStockThreshold categoryId",
+          "name itemCode description unit uom unitCost salePrice lowStockThreshold categoryId",
         )
         .populate("categoryId", "name")
         .sort({ name: 1, _id: 1 })
@@ -437,6 +439,7 @@ const getPurchaseInvoiceFormOptions = asyncHandler(async (req, res) => {
 
           data.products = products.map((product) => ({
             ...product,
+            itemCode: itemCodeEnabled ? product.itemCode : undefined,
             stock: Number(stockMap[String(product._id)] || 0),
           }));
         }),

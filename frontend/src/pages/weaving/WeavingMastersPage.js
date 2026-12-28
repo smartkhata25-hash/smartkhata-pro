@@ -1,8 +1,9 @@
 import WeavingProductionContext, { contextForRun } from '../../components/weaving/WeavingProductionContext';
-import React, { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import YarnPackagingEditor, { inputClass, Field, TextInput, packageProfilesFor } from '../../components/weaving/YarnPackagingEditor';
 import { useNavigate } from 'react-router-dom';
 
-import { FaEdit, FaIndustry, FaPlus, FaSave, FaSearch, FaSpinner, FaTimes } from 'react-icons/fa';
+import { FaEdit, FaIndustry, FaPlus, FaSearch, FaSpinner, FaTimes } from 'react-icons/fa';
 
 import { t as translate } from '../../i18n/i18n';
 
@@ -24,7 +25,6 @@ import {
   quickAddWeavingMasterOption,
   updateWeavingLoom,
   updateWeavingMaster,
-  updateWeavingYarnPackaging,
 } from '../../services/weavingOperationsService';
 import { hasPermission } from '../../utils/permissionHelper';
 
@@ -95,57 +95,6 @@ const OPTION_TYPES_BY_FIELD = Object.freeze({
   loomType: 'loom_type',
 });
 
-const inputClass = `
-  mt-1
-  h-9
-  w-full
-  rounded-md
-  border
-  border-slate-300
-  bg-white
-  px-3
-  text-sm
-  text-slate-800
-  outline-none
-  transition-all
-  duration-150
-  placeholder:text-slate-400
-  hover:border-teal-400
-  hover:bg-teal-50/20
-  focus:border-teal-500
-  focus:bg-white
-  focus:ring-2
-  focus:ring-teal-100
-  disabled:cursor-not-allowed
-  disabled:bg-slate-100
-  disabled:text-slate-500
-`;
-
-const Field = ({ label, children, required, className = '' }) => (
-  <label className={`block min-w-0 text-xs font-semibold text-slate-600 ${className}`}>
-    <span className="block min-h-[18px] leading-[18px]">
-      {label}
-
-      {required && <span className="ml-0.5 text-rose-500">*</span>}
-    </span>
-
-    {children}
-  </label>
-);
-
-const TextInput = forwardRef(({ label, required, className = '', ...props }, ref) => (
-  <Field label={label} required={required} className={className}>
-    <input ref={ref} className={inputClass} required={required} {...props} />
-  </Field>
-));
-
-TextInput.displayName = 'TextInput';
-
-const packageDisplayName = (value) => String(value || '').trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
-const packageProfilesFor = (form) => {
-  const profiles = Array.isArray(form.packagingProfiles) && form.packagingProfiles.length ? form.packagingProfiles : [];
-  return profiles.length ? profiles : [{ packageType: form.defaultPackageType || 'bag', packageWeight: form.packageWeight ?? 100, smallConesPerPackage: form.smallConesPerPackage ?? 40, largeConesPerPackage: form.largeConesPerPackage ?? 24 }];
-};
 
 const OpeningStock = ({ form, setForm, godowns, t, canAddGodown, onAddGodown }) => {
   const unit = form.primaryUnit || 'KG';
@@ -564,47 +513,7 @@ const WeavingMastersPage = ({ initialTab = 'yarn', embedded = false, listMode = 
     }
   };
 
-  const activePackagingProfile = packageProfilesFor(form).find((profile) => profile.packageType === (form.defaultPackageType || 'bag').toLowerCase()) || packageProfilesFor(form)[0];
-  const updateActivePackaging = (patch) => setForm((current) => {
-    const packageType = (current.defaultPackageType || 'bag').toLowerCase();
-    const packagingProfiles = packageProfilesFor(current).map((profile) => profile.packageType === packageType ? { ...profile, ...patch } : profile);
-    const active = packagingProfiles.find((profile) => profile.packageType === packageType) || packagingProfiles[0];
-    return { ...current, defaultPackageType: active.packageType, packagingProfiles, packageWeight: active.packageWeight, smallConesPerPackage: active.smallConesPerPackage, largeConesPerPackage: active.largeConesPerPackage, packageWeightUnit: 'LBS' };
-  });
-  const selectPackaging = (value) => {
-    if (value === '__add__') {
-      const name = window.prompt('Packaging name');
-      const packageType = String(name || '').trim().toLowerCase();
-      if (!packageType) return;
-      setForm((current) => {
-        const packagingProfiles = packageProfilesFor(current);
-        const existing = packagingProfiles.find((profile) => profile.packageType === packageType);
-        const active = existing || { packageType, packageWeight: 100, smallConesPerPackage: 40, largeConesPerPackage: 24 };
-        return { ...current, defaultPackageType: active.packageType, packagingProfiles: existing ? packagingProfiles : [...packagingProfiles, active], packageWeight: active.packageWeight, smallConesPerPackage: active.smallConesPerPackage, largeConesPerPackage: active.largeConesPerPackage, packageWeightUnit: 'LBS' };
-      });
-      return;
-    }
-    setForm((current) => {
-      const packagingProfiles = packageProfilesFor(current);
-      const existing = packagingProfiles.find((profile) => profile.packageType === value);
-      const active = existing || { packageType: value, packageWeight: 100, smallConesPerPackage: 40, largeConesPerPackage: 24 };
-      return { ...current, defaultPackageType: active.packageType, packagingProfiles: existing ? packagingProfiles : [...packagingProfiles, active], packageWeight: active.packageWeight, smallConesPerPackage: active.smallConesPerPackage, largeConesPerPackage: active.largeConesPerPackage, packageWeightUnit: 'LBS' };
-    });
-  };
-  const savePackaging = async () => {
-    if (!editingId) {
-      setNotice({ type: 'success', text: 'Package profile will be saved with this Yarn.' });
-      return;
-    }
-    setSaving(true);
-    try {
-      const saved = await updateWeavingYarnPackaging(editingId, { defaultPackageType: form.defaultPackageType, packagingProfiles: packageProfilesFor(form) });
-      setForm((current) => ({ ...current, ...saved }));
-      setNotice({ type: 'success', text: 'Package profile saved.' });
-    } catch (error) {
-      setNotice({ type: 'error', text: error.response?.data?.message || t('weaving.operations.saveFailed') });
-    } finally { setSaving(false); }
-  };
+
 
   return (
     <div
@@ -782,20 +691,9 @@ const WeavingMastersPage = ({ initialTab = 'yarn', embedded = false, listMode = 
 
               {/* YARN PACKAGE SETTINGS */}
               {tab === 'yarn' && (
-                <div className="col-span-full grid gap-3 rounded-lg border border-teal-100 bg-gradient-to-r from-teal-50/60 via-white to-emerald-50/50 p-3 shadow-sm sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1fr_1fr_auto]">
-                  <Field label="Package Type">
-                    <select className={inputClass} value={activePackagingProfile.packageType} onChange={(event) => selectPackaging(event.target.value)}>
-                      {packageProfilesFor(form).map((profile) => <option key={profile.packageType} value={profile.packageType}>{packageDisplayName(profile.packageType)}</option>)}
-                      {!packageProfilesFor(form).some((profile) => profile.packageType === 'bag') && <option value="bag">Bag</option>}
-                      {!packageProfilesFor(form).some((profile) => profile.packageType === 'carton') && <option value="carton">Carton</option>}
-                      <option value="__add__">Add New Packaging</option>
-                    </select>
-                  </Field>
-                  <Field label="Package Weight"><div className="mt-1 flex h-9 overflow-hidden rounded-md border border-slate-300 bg-white focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-100"><input className="min-w-0 flex-1 px-3 text-sm outline-none" type="number" min="0" value={activePackagingProfile.packageWeight ?? 100} onChange={(event) => updateActivePackaging({ packageWeight: event.target.value })} /><span className="flex items-center border-l border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-600">LBS</span></div></Field>
-                  <TextInput label="Small Cones / Package" type="number" min="0" value={activePackagingProfile.smallConesPerPackage ?? 40} onChange={(event) => updateActivePackaging({ smallConesPerPackage: event.target.value })} />
-                  <TextInput label="Large Cones / Package" type="number" min="0" value={activePackagingProfile.largeConesPerPackage ?? 24} onChange={(event) => updateActivePackaging({ largeConesPerPackage: event.target.value })} />
-                  <button type="button" title="Save package profile" aria-label="Save package profile" disabled={saving} onClick={savePackaging} className="mt-6 inline-flex h-9 w-9 items-center justify-center rounded-md bg-teal-600 text-white shadow-sm transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-60"><FaSave /></button>
-                </div>
+                <YarnPackagingEditor form={form} setForm={setForm} editingId={editingId}
+                  saving={saving} setSaving={setSaving} setNotice={setNotice}
+                  onSaved={(id, saved) => setRows(current => current.map(row => row._id === id ? { ...row, ...saved } : row))} />
               )}
 
               {/* FABRIC */}
@@ -1130,7 +1028,7 @@ const WeavingMastersPage = ({ initialTab = 'yarn', embedded = false, listMode = 
           </div>
 
           <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
+            <table data-wv-actions="" className="min-w-full text-sm">
               <thead className="bg-gradient-to-r from-slate-100 to-teal-50 text-left text-xs uppercase text-slate-600">
                 <tr>
                   <th className="px-4 py-2.5">{t(tab === 'loom' ? 'weaving.folding.loom' : 'weaving.operations.name')}</th>

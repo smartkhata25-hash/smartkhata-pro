@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
+import { bookChanged } from './useBillBook';
 import { ageByJournal, ledgerRange, ledgerSession, loadTradingLedger } from '../services/tradingLedgerCache';
 import { getBusinessDateInputValue } from '../utils/localDateTime';
 
@@ -33,16 +34,18 @@ export default function useTradingLedger(type, id, start, end, enabled) {
   useEffect(() => {
     if (!key) return undefined;
     // Cross-tab authentication changes and a restored browser page must re-authorize.
-    const changed = () => {
-      if (ledgerSession() !== session) {
+    const changed = event => {
+      if (ledgerSession() !== session || event.type === bookChanged || event.key === bookChanged) {
         setSnapshot(null);
         setAges(null);
         reload();
       }
     };
+    window.addEventListener(bookChanged, changed);
     window.addEventListener('storage', changed);
     window.addEventListener('pageshow', changed);
     return () => {
+      window.removeEventListener(bookChanged, changed);
       window.removeEventListener('storage', changed);
       window.removeEventListener('pageshow', changed);
     };
@@ -78,7 +81,7 @@ export default function useTradingLedger(type, id, start, end, enabled) {
   const bookKey = preference + ':book';
   const [bookChoice, setBookChoice] = useState(null);
   const bookEnabled = Boolean(current?.bookEnabled);
-  const book = bookEnabled && (bookChoice?.key === bookKey ? bookChoice.visible : localStorage.getItem(bookKey) !== '0');
+  const book = bookEnabled && (bookChoice?.key === bookKey ? bookChoice.visible : localStorage.getItem(bookKey) === '1');
   const columns = enabled ? {
     days, bookEnabled, book,
     toggleBook: () => {

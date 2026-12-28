@@ -17,7 +17,7 @@ test('combined invoice totals support multiple stockless products and true margi
 });
 
 test('invalid quantities and non-finite prices are rejected', () => {
-  assert.throws(() => calculate([{ productName: 'Phone', supplierId: 'x', quantity: 0, unitPurchaseCost: 1, unitSalePrice: 2 }]), /Invalid invoice item amount/);
+  assert.throws(() => calculate([{ productName: 'Phone', supplierId: 'x', quantity: 0, unitPurchaseCost: 1, unitSalePrice: 2 }]), /Quantity must be a positive whole number/);
   assert.throws(() => calculate([{ productName: 'Phone', supplierId: 'x', quantity: 1, unitPurchaseCost: 'nope', unitSalePrice: 2 }]), /Invalid invoice item amount/);
 });
 

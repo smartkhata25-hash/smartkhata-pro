@@ -727,6 +727,7 @@ setPageError(error?.response?.data?.message || t('travel.services.deleteServiceF
       {pageMemory.activeTab === 'services' ? (
         <TravelServiceList
           services={visibleServices}
+          showStatusBadge={pageMemory.status === 'all'}
           selectedId={pageMemory.selectedId}
           canManage={canManage}
           getCategoryName={getCategoryName}
@@ -739,6 +740,7 @@ setPageError(error?.response?.data?.message || t('travel.services.deleteServiceF
       ) : (
         <TravelServiceCategoryList
           categories={visibleCategories}
+          showStatusBadge={pageMemory.status === 'all'}
           selectedId={pageMemory.selectedId}
           canManage={canManage}
           onSelect={setSelectedId}

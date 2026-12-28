@@ -403,9 +403,11 @@ ${documentInfo?.localStatus ? `<p><strong>${documentInfo.localStatus}</strong></
   </div>
 
   <div class="info-right">
-    ${documentInfo?.bookOnly ? "" : `<div><strong>${documentInfo?.bookReference ? t("book.systemLabel", lang) : t("billNo", lang)}:</strong> ${documentInfo?.localStatus
-      ? `<span class="local-document-number">${documentInfo.billNo || "-"}</span>` : documentInfo?.billNo || "-"}</div>`}
-    ${documentInfo?.bookReference ? `<div><strong>${t("book.label", lang)}:</strong> <bdi dir="ltr">${escapeReference(documentInfo.bookReference)}</bdi></div>` : ""}
+    <div><strong>${t("billNo", lang)}:</strong> ${documentInfo?.bookReference
+      ? `<bdi dir="ltr">${escapeReference(documentInfo.bookReference)}</bdi>`
+      : documentInfo?.localStatus
+        ? `<span class="local-document-number">${documentInfo.billNo || "-"}</span>` : documentInfo?.billNo || "-"}</div>
+    ${documentInfo?.bookReference && !documentInfo.bookOnly ? `<div><strong>${t("book.printRef", lang)}:</strong> <bdi dir="ltr">${escapeReference(documentInfo.billNo)}</bdi></div>` : ""}
     ${documentInfo?.supplierReference ? `<div><strong>${lang === "ur" ? "سپلائر حوالہ" : "Supplier reference"}:</strong> ${escapeReference(documentInfo.supplierReference)}</div>` : ""}
     ${documentInfo?.originalNumber ? `<div><strong>${lang === "ur" ? "اصل بل" : "Original invoice"}:</strong> ${escapeReference(documentInfo.originalNumber)}</div>` : ""}
     <div><strong>${t("date", lang)}:</strong> ${documentInfo?.date || ""} ${documentInfo?.time || ""}</div>

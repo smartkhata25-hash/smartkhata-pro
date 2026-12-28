@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { randomUUID } = require("node:crypto");
 
 const Account = require("../../models/Account");
 const Customer = require("../../models/Customer");
@@ -9,6 +10,9 @@ const TravelCurrencySetting = require("../../models/TravelCurrencySetting");
 const TravelHotel = require("../../models/TravelHotel");
 const TravelService = require("../../models/TravelService");
 const TravelAirline = require("../../models/TravelAirline");
+const {
+  text: voucherText, normalizeVoucherSettings, normalizeVoucherRooms, normalizeVoucherMovements,
+} = require("./umrahVoucherFields");
 
 const {
   DEFAULT_TRAVEL_CURRENCY,
@@ -80,6 +84,14 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const PAYMENT_TYPES = new Set(["cash", "online", "cheque"]);
 
 const POSTING_STATUSES = new Set(["confirmed", "processing", "completed"]);
+// Dashboard operational totals represent real bookings, not drafts/quotations.
+// Upcoming work excludes completed bookings because no departure remains pending.
+const DASHBOARD_BOOKING_STATUSES = Object.freeze([
+  "confirmed",
+  "processing",
+  "completed",
+]);
+const DASHBOARD_UPCOMING_STATUSES = Object.freeze(["confirmed", "processing"]);
 
 const PAYMENT_ACCOUNT_CATEGORIES = ["cash", "bank", "online", "cheque"];
 
@@ -930,6 +942,12 @@ const normalizeTicketPassenger = (passenger = {}) => ({
 
   ...flightInfo(passenger),
   returnFlightNumber: cleanString(passenger.returnFlightNumber),
+  returnAirline: cleanString(passenger.returnAirline),
+  returnAirlineId: ensureObjectIdString(passenger.returnAirlineId, "passenger return airline ID") || null,
+  outboundBaggage: cleanString(passenger.outboundBaggage),
+  returnBaggage: cleanString(passenger.returnBaggage),
+  outboundPnr: cleanUpperString(passenger.outboundPnr),
+  returnPnr: cleanUpperString(passenger.returnPnr),
   returnArrivalDateTime: nullableDate(passenger.returnArrivalDateTime),
   departureDateTime: nullableDate(passenger.departureDateTime),
 
@@ -964,6 +982,7 @@ const normalizeMultiCitySector = (sector = {}) => {
   const vendorCounterparty = normalizeVendorCounterpartyInput(sector);
 
   return {
+    voucherSourceId: voucherText(sector.voucherSourceId, 100),
     ...(sector._id
       ? { _id: ensureObjectIdString(sector._id, "multi-city sector ID") }
       : {}),
@@ -977,6 +996,8 @@ const normalizeMultiCitySector = (sector = {}) => {
       ensureObjectIdString(sector.destinationAirportId, "sector destination airport ID") || null,
     ...flightInfo(sector),
     departureDateTime: nullableDate(sector.departureDateTime),
+    baggage: cleanString(sector.baggage),
+    pnr: cleanUpperString(sector.pnr),
     vendorType: vendorCounterparty.vendorType,
     vendorId: vendorCounterparty.vendorId || null,
     vendorPartyId: vendorCounterparty.vendorPartyId || null,
@@ -998,6 +1019,7 @@ const normalizeTicketDetails = (details = {}) => {
 
   if (
     journeyType === "round_trip" &&
+    details.sameFlightForAll !== false &&
     departureDateTime &&
     returnDateTime &&
     returnDateTime <= departureDateTime
@@ -1017,6 +1039,8 @@ const normalizeTicketDetails = (details = {}) => {
 
   passengerTickets.forEach((passenger) => {
     if (
+      journeyType === "round_trip" &&
+      details.sameFlightForAll === false &&
       passenger.departureDateTime &&
       passenger.returnDateTime &&
       passenger.returnDateTime <= passenger.departureDateTime
@@ -1053,6 +1077,8 @@ const normalizeTicketDetails = (details = {}) => {
 
     ...flightInfo(details),
     returnFlightNumber: cleanString(details.returnFlightNumber),
+    returnAirline: cleanString(details.returnAirline),
+    returnAirlineId: ensureObjectIdString(details.returnAirlineId, "return airline ID") || null,
     returnArrivalDateTime: nullableDate(details.returnArrivalDateTime),
     departureDateTime,
 
@@ -1081,6 +1107,10 @@ const normalizeTicketDetails = (details = {}) => {
     travelClass: cleanString(details.travelClass),
 
     baggage: cleanString(details.baggage),
+    outboundBaggage: cleanString(details.outboundBaggage),
+    returnBaggage: cleanString(details.returnBaggage),
+    outboundPnr: cleanUpperString(details.outboundPnr),
+    returnPnr: cleanUpperString(details.returnPnr),
 
     taxes: moneyNumber(details.taxes),
 
@@ -1149,8 +1179,12 @@ const calculateNights = (checkIn, checkOut, fallback) => {
 };
 
 const normalizeHotelDetails = (details = {}) => {
-  const checkIn = nullableDate(details.checkIn);
-  const checkOut = nullableDate(details.checkOut);
+  const calendarDate = (value) => {
+    const date = nullableDate(value);
+    return date && new Date(date.toISOString().slice(0, 10));
+  };
+  const checkIn = calendarDate(details.checkIn);
+  const checkOut = calendarDate(details.checkOut);
 
   return {
     city: cleanString(details.city),
@@ -1196,8 +1230,12 @@ const normalizeUmrahHotelPricing = (pricing) => {
     throw createHttpError(400, "Invalid Umrah hotel pricing");
   }
 
-  const checkIn = nullableDate(pricing.checkIn);
-  const checkOut = nullableDate(pricing.checkOut);
+  const calendarDate = (value) => {
+    const date = nullableDate(value);
+    return date && new Date(date.toISOString().slice(0, 10));
+  };
+  const checkIn = calendarDate(pricing.checkIn);
+  const checkOut = calendarDate(pricing.checkOut);
   if (checkIn && checkOut && checkOut <= checkIn) {
     throw createHttpError(400, "Hotel checkout must be after checkin");
   }
@@ -1216,6 +1254,7 @@ const normalizeUmrahHotelPricing = (pricing) => {
     : calculateNights(checkIn, checkOut, pricing.nights);
   const normalized = {
     city: cleanString(pricing.city).toLowerCase(),
+    ...(["makkah", "madinah"].includes(pricing.presetCity) && { presetCity: pricing.presetCity }),
     checkIn,
     checkOut,
 
@@ -1310,6 +1349,21 @@ const normalizePackageOperations = (data) => ({
   destination: cleanString(data.destination),
   pnr: cleanString(data.pnr),
   baggage: cleanString(data.baggage),
+  ...(data.journeyType && { journeyType: data.journeyType === "round_trip" ? "round_trip" : "one_way" }),
+  airlineId: ensureObjectIdString(data.airlineId, "component airline ID") || null,
+  originAirportId: ensureObjectIdString(data.originAirportId, "component origin airport ID") || null,
+  destinationAirportId: ensureObjectIdString(data.destinationAirportId, "component destination airport ID") || null,
+  returnAirline: cleanString(data.returnAirline),
+  returnOrigin: cleanString(data.returnOrigin),
+  returnDestination: cleanString(data.returnDestination),
+  returnAirlineId: ensureObjectIdString(data.returnAirlineId, "component return airline ID") || null,
+  returnOriginAirportId: ensureObjectIdString(data.returnOriginAirportId, "component return origin airport ID") || null,
+  returnDestinationAirportId: ensureObjectIdString(data.returnDestinationAirportId, "component return destination airport ID") || null,
+  returnFlightNumber: cleanString(data.returnFlightNumber),
+  returnDateTime: nullableDate(data.returnDateTime),
+  returnArrivalDateTime: nullableDate(data.returnArrivalDateTime),
+  returnPnr: cleanString(data.returnPnr),
+  returnBaggage: cleanString(data.returnBaggage),
   ...visaInfo(data),
   country: cleanString(data.country),
   visaType: cleanString(data.visaType),
@@ -1329,6 +1383,8 @@ const normalizeUmrahComponent = (component = {}) => {
 
   const normalized = {
     componentType: normalizeUmrahComponentType(component.componentType),
+    voucherSourceId: voucherText(component.voucherSourceId || component.uiKey, 100),
+    ...(component._id && { _id: ensureObjectIdString(component._id, "component ID") }),
     ...(component.operations ? { operations: normalizePackageOperations(component.operations) } : {}),
 
     label: cleanString(component.label),
@@ -1380,6 +1436,36 @@ const normalizeUmrahComponent = (component = {}) => {
   return normalized;
 };
 
+const normalizeUmrahHotelStays = (stays) => {
+  if (stays == null) return undefined;
+  if (!Array.isArray(stays)) throw createHttpError(400, "Invalid Umrah hotel stays");
+  const usedIds = new Set();
+  return stays.map((stay) => {
+    const city = cleanString(stay?.city).toLowerCase();
+    if (!["makkah", "madinah"].includes(city)) throw createHttpError(400, "Invalid Umrah hotel stay city");
+    const suppliedId = cleanString(stay.stayId);
+    const stayId = /^[a-zA-Z0-9_-]{1,80}$/.test(suppliedId) && !usedIds.has(suppliedId)
+      ? suppliedId : randomUUID();
+    usedIds.add(stayId);
+    const calendarDate = (value) => {
+      const date = nullableDate(value);
+      return date && new Date(date.toISOString().slice(0, 10));
+    };
+    const checkIn = calendarDate(stay.checkIn);
+    const checkOut = calendarDate(stay.checkOut);
+    const nights = checkIn && checkOut && checkOut >= checkIn
+      ? (checkOut - checkIn) / 86400000
+      : optionalNonNegativeInteger(stay.nights, "Hotel stay nights");
+    return {
+      stayId, city, checkIn, checkOut, nights,
+      hotelId: ensureObjectIdString(stay.hotelId, "Umrah hotel stay ID") || null,
+      hotelName: cleanString(stay.hotelName),
+      confirmationNumber: cleanString(stay.confirmationNumber),
+      ...(Array.isArray(stay.voucherRooms) && { voucherRooms: normalizeVoucherRooms(stay.voucherRooms) }),
+    };
+  });
+};
+
 const normalizeUmrahDetails = (details = {}) => {
   const departureDate = nullableDate(details.departureDate);
 
@@ -1392,16 +1478,26 @@ const normalizeUmrahDetails = (details = {}) => {
     );
   }
 
+  const packageMode = normalizePackageMode(details.packageMode);
+  const hotelStays = normalizeUmrahHotelStays(details.hotelStays);
+  // The array is authoritative, including an intentionally empty itinerary.
+  const legacy = hotelStays && packageMode !== "custom_component_package" ? {} : details;
   return {
-    packageMode: normalizePackageMode(details.packageMode),
+    packageMode, hotelStays,
+    groupCode: voucherText(details.groupCode),
+    voucherItineraryKey: voucherText(details.voucherItineraryKey, 80),
+    voucherMovementOrderLocked: details.voucherMovementOrderLocked === true,
+    groupLeaderId: ensureObjectIdString(details.groupLeaderId, "group leader ID") || null,
+    ...(details.voucherSettings && { voucherSettings: normalizeVoucherSettings(details.voucherSettings) }),
+    ...(Array.isArray(details.voucherMovements) && { voucherMovements: normalizeVoucherMovements(details.voucherMovements) }),
 
     packageName: cleanString(details.packageName),
-    makkahCheckIn: nullableDate(details.makkahCheckIn),
-    makkahCheckOut: nullableDate(details.makkahCheckOut),
-    madinahCheckIn: nullableDate(details.madinahCheckIn),
-    madinahCheckOut: nullableDate(details.madinahCheckOut),
-    makkahConfirmation: cleanString(details.makkahConfirmation),
-    madinahConfirmation: cleanString(details.madinahConfirmation),
+    makkahCheckIn: nullableDate(legacy.makkahCheckIn),
+    makkahCheckOut: nullableDate(legacy.makkahCheckOut),
+    madinahCheckIn: nullableDate(legacy.madinahCheckIn),
+    madinahCheckOut: nullableDate(legacy.madinahCheckOut),
+    makkahConfirmation: cleanString(legacy.makkahConfirmation),
+    madinahConfirmation: cleanString(legacy.madinahConfirmation),
     // Notes for presentation only. These never enter component or journal calculations.
     allocations: Array.isArray(details.allocations) ? details.allocations.map(row => ({
       label: cleanString(row.label),
@@ -1414,18 +1510,18 @@ const normalizeUmrahDetails = (details = {}) => {
     returnDate,
 
     makkahHotelId:
-      ensureObjectIdString(details.makkahHotelId, "Makkah hotel ID") || null,
+      ensureObjectIdString(legacy.makkahHotelId, "Makkah hotel ID") || null,
 
     madinahHotelId:
-      ensureObjectIdString(details.madinahHotelId, "Madinah hotel ID") || null,
+      ensureObjectIdString(legacy.madinahHotelId, "Madinah hotel ID") || null,
 
-    makkahNights: details.makkahCheckIn && details.makkahCheckOut
-      ? calculateNights(nullableDate(details.makkahCheckIn), nullableDate(details.makkahCheckOut), details.makkahNights)
-      : optionalNonNegativeInteger(details.makkahNights, "Makkah nights"),
+    makkahNights: legacy.makkahCheckIn && legacy.makkahCheckOut
+      ? calculateNights(nullableDate(legacy.makkahCheckIn), nullableDate(legacy.makkahCheckOut), legacy.makkahNights)
+      : optionalNonNegativeInteger(legacy.makkahNights, "Makkah nights"),
 
-    madinahNights: details.madinahCheckIn && details.madinahCheckOut
-      ? calculateNights(nullableDate(details.madinahCheckIn), nullableDate(details.madinahCheckOut), details.madinahNights)
-      : optionalNonNegativeInteger(details.madinahNights, "Madinah nights"),
+    madinahNights: legacy.madinahCheckIn && legacy.madinahCheckOut
+      ? calculateNights(nullableDate(legacy.madinahCheckIn), nullableDate(legacy.madinahCheckOut), legacy.madinahNights)
+      : optionalNonNegativeInteger(legacy.madinahNights, "Madinah nights"),
 
     syncPassengerCountsToComponents:
       details.syncPassengerCountsToComponents !== false &&
@@ -1461,6 +1557,10 @@ const normalizeBookingItem = (rawItem = {}, rootServiceType) => {
   const ticketDetails = normalizeTicketDetails(rawItem.ticketDetails || {});
 
   const visaDetails = normalizeVisaDetails(rawItem.visaDetails || {});
+  if (itemType === "umrah_package") {
+    const leader = ensureObjectIdString(rawItem.umrahDetails?.groupLeaderId, "group leader ID");
+    if (leader && !travelerIds.includes(String(leader))) travelerIds.push(String(leader));
+  }
 
   if (itemType === "air_ticket") {
     appendMissingTravelerOccurrences(travelerIds, ticketDetails.passengerTickets);
@@ -1528,8 +1628,28 @@ const normalizeBookingItem = (rawItem = {}, rootServiceType) => {
 
     umrahDetails: normalizeUmrahDetails(rawItem.umrahDetails || {}),
 
-    ...(itemType === "appointment" ? { appointmentDetails: appointmentInfo(rawItem.appointmentDetails || {}) } : {}),
-    transportDetails: normalizeTransportDetails(rawItem.transportDetails || {}),
+    ...(itemType === "appointment" && { appointmentDetails: {
+      ...appointmentInfo(rawItem.appointmentDetails || {}),
+      location: cleanString(rawItem.appointmentDetails?.location),
+      notes: cleanString(rawItem.appointmentDetails?.notes),
+    } }),
+    ...(itemType === "token" && { tokenDetails: {
+      tokenNumber: cleanString(rawItem.tokenDetails?.tokenNumber),
+      tokenDate: nullableDate(rawItem.tokenDetails?.tokenDate),
+      notes: cleanString(rawItem.tokenDetails?.notes),
+    } }),
+    ...(itemType === "insurance" && { insuranceDetails: {
+      policyNumber: cleanString(rawItem.insuranceDetails?.policyNumber),
+      coverageStartDate: nullableDate(rawItem.insuranceDetails?.coverageStartDate),
+      coverageExpiryDate: nullableDate(rawItem.insuranceDetails?.coverageExpiryDate),
+      notes: cleanString(rawItem.insuranceDetails?.notes),
+    } }),
+    transportDetails: {
+      ...normalizeTransportDetails(rawItem.transportDetails || {}),
+      ...(itemType === "transport" && rawItem.transportDetails?.voucherItineraryKey && {
+        voucherItineraryKey: voucherText(rawItem.transportDetails.voucherItineraryKey, 80),
+      }),
+    },
   };
 
   const itemTotals = calculateItemSourceTotals(item);
@@ -1599,6 +1719,7 @@ const collectItemReferences = (collector, item) => {
   });
 
   addReference(collector, "airlineIds", item.ticketDetails?.airlineId);
+  addReference(collector, "airlineIds", item.ticketDetails?.returnAirlineId);
 
   addReference(collector, "airportIds", item.ticketDetails?.originAirportId);
 
@@ -1624,6 +1745,7 @@ const collectItemReferences = (collector, item) => {
     addReference(collector, "travelerIds", passenger.travelerId);
 
     addReference(collector, "airlineIds", passenger.airlineId);
+    addReference(collector, "airlineIds", passenger.returnAirlineId);
 
     addReference(collector, "airportIds", passenger.originAirportId);
 
@@ -1646,6 +1768,12 @@ const collectItemReferences = (collector, item) => {
     addReference(collector, "hotelIds", item.umrahDetails.madinahHotelId);
   }
 
+  for (const stay of item.umrahDetails?.hotelStays || []) {
+    addReference(collector, "hotelIds", stay.hotelId);
+  }
+  addReference(collector, "travelerIds", item.umrahDetails?.groupLeaderId);
+  addReference(collector, "vendorIds", item.umrahDetails?.voucherSettings?.vendorId);
+
   (item.umrahDetails?.components || []).forEach((component) => {
     addReference(collector, "serviceIds", component.serviceId);
 
@@ -1653,6 +1781,10 @@ const collectItemReferences = (collector, item) => {
     addReference(collector, "vendorPartyIds", component.vendorPartyId);
 
     addReference(collector, "hotelIds", component.hotelId);
+    const operations = component.operations || {};
+    for (const id of [operations.airlineId, operations.returnAirlineId]) addReference(collector, "airlineIds", id);
+    for (const id of [operations.originAirportId, operations.destinationAirportId,
+      operations.returnOriginAirportId, operations.returnDestinationAirportId]) addReference(collector, "airportIds", id);
   });
 };
 
@@ -2712,7 +2844,6 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
         throw createHttpError(400, `Multi-City item ${itemIndex + 1} requires at least two sectors`);
       }
 
-      let previousDeparture = null;
       sectors.forEach((sector, sectorIndex) => {
         if (!sector.airlineId && !sector.airline) {
           throw createHttpError(400, `Airline is required in sector ${sectorIndex + 1}`);
@@ -2729,10 +2860,6 @@ const buildBookingPayload = async (body = {}, req, existingBooking = null) => {
         if (!sector.departureDateTime) {
           throw createHttpError(400, `Departure date and time are required in sector ${sectorIndex + 1}`);
         }
-        if (previousDeparture && sector.departureDateTime <= previousDeparture) {
-          throw createHttpError(400, "Multi-City sector departures must be in chronological order");
-        }
-        previousDeparture = sector.departureDateTime;
 
         const totalPassengers = (sector.paxPricing || []).reduce(
           (sum, row) => sum + Number(row.count || 0),
@@ -3078,6 +3205,8 @@ const populateBooking = (query) =>
     .populate("bookingItems.hotelDetails.hotelId", "name city country")
     .populate("bookingItems.umrahDetails.makkahHotelId", "name city country")
     .populate("bookingItems.umrahDetails.madinahHotelId", "name city country")
+    .populate("bookingItems.umrahDetails.hotelStays.hotelId", "name city country")
+    .populate("bookingItems.umrahDetails.groupLeaderId", "fullName")
     .populate(
       "bookingItems.umrahDetails.components.vendorId",
       "name phone travelVendorType moduleScope",
@@ -3091,14 +3220,18 @@ const populateBooking = (query) =>
       "name city country",
     )
     .populate("bookingItems.umrahDetails.components.serviceId", "name code")
+    .populate("bookingItems.umrahDetails.components.operations.airlineId", "name iataCode icaoCode")
+    .populate("bookingItems.umrahDetails.components.operations.returnAirlineId", "name iataCode icaoCode")
     .populate(
       "bookingItems.ticketDetails.airlineId",
       "name iataCode icaoCode country",
     )
+    .populate("bookingItems.ticketDetails.returnAirlineId", "name iataCode icaoCode country")
     .populate(
       "bookingItems.ticketDetails.passengerTickets.airlineId",
       "name iataCode icaoCode country",
     )
+    .populate("bookingItems.ticketDetails.passengerTickets.returnAirlineId", "name iataCode icaoCode country")
     .populate("accountId", "name code category type")
     .populate("customerPayments.accountId", "name code category type")
     .populate("vendorPaymentAccountId", "name code category type")
@@ -3189,6 +3322,8 @@ module.exports = {
   PAX_TYPES,
   HOTEL_ROOM_TYPES,
   ONE_DAY_MS,
+  DASHBOARD_BOOKING_STATUSES,
+  DASHBOARD_UPCOMING_STATUSES,
   buildBookingPayload,
   calculateTravelInvoiceTotals,
   collectEffectiveVendorCosts,

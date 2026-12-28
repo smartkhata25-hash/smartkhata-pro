@@ -488,8 +488,48 @@ exports.parchiOutput = async (req, res) => {
     return fail(res, error, "Failed to prepare Parchi");
   }
 };
-const invoiceHtml = (invoice, business) =>
-  `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:14mm}body{font-family:Arial;color:#172033}h1{margin:0;color:#0f766e}.head{display:flex;justify-content:space-between;border-bottom:2px solid #0f766e;padding-bottom:12px}.meta{margin:18px 0;display:grid;grid-template-columns:repeat(2,1fr);gap:8px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:9px;text-align:left}th{background:#ccfbf1}.totals{margin:16px 0 0 auto;width:320px}.totals div{display:flex;justify-content:space-between;padding:6px}.grand{font-size:17px;font-weight:bold;border-top:2px solid #0f766e}@media print{.no-print{display:none}}</style></head><body><div class="head"><div><h1>${esc(business?.businessName || "Smart Khata")}</h1><div>${esc(business?.address || "")}</div></div><div><b>SALES INVOICE</b><br>${esc(invoice.invoiceNo)}</div></div><div class="meta"><div><b>Date:</b> ${esc(invoice.invoiceDate)}</div><div><b>Due Date:</b> ${esc(invoice.dueDate || "-")}</div><div><b>Party:</b> ${esc(invoice.partyName)}</div><div><b>Sale Type:</b> ${esc(invoice.saleNature)}</div></div><table><thead><tr><th>Item / Service</th><th>Quality</th><th>Quantity</th><th>UOM</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${(invoice.lines?.length ? invoice.lines : [{ description: invoice.description, quantity: invoice.accountingOnly && invoice.uom === "Job" ? "" : invoice.quantity, uom: invoice.accountingOnly && invoice.uom === "Job" ? "" : invoice.uom, rate: invoice.finalRate, amount: invoice.subtotal }]).map((line) => `<tr><td>${esc(line.description)}</td><td>${esc(invoice.qualitySnapshot?.name || "-")}</td><td>${esc(line.quantity)}</td><td>${esc(line.uom)}</td><td>${money(line.rate)}</td><td>${money(line.amount)}</td></tr>`).join("")}</tbody></table><div class="totals"><div><span>Subtotal</span><b>Rs. ${money(invoice.subtotal)}</b></div><div><span>Discount / Deduction</span><b>Rs. ${money(invoice.discountAmount)}</b></div><div><span>Tax / Charges</span><b>Rs. ${money(invoice.taxAmount)}</b></div><div class="grand"><span>Grand Total</span><b>Rs. ${money(invoice.grandTotal)}</b></div></div><p><b>Received Against This Invoice:</b> Rs. ${money(invoice.paidAmount)} | <b>Total Receipt:</b> Rs. ${money(invoice.receivedNowRequested)} | <b>Excess:</b> Rs. ${money(Math.max(0, Number(invoice.receivedNowRequested || 0) - invoice.grandTotal))} | <b>Balance:</b> Rs. ${money(invoice.balanceDue)}</p><p><b>Terms / Notes:</b> ${esc(invoice.notes || "-")}</p>${invoice.status !== "posted" ? "<p><b>DRAFT - NOT POSTED</b></p>" : ""}<script>if(new URLSearchParams(location.search).get("print")==="1")window.addEventListener("load",()=>window.print())</script></body></html>`;
+const invoiceHtml = (invoice, business) => {
+  const lines = invoice.lines?.length ? invoice.lines : [{
+    description: invoice.description,
+    quantity: invoice.quantity,
+    uom: invoice.uom,
+    rate: invoice.finalRate,
+    amount: invoice.subtotal,
+  }];
+  const amountOnly = invoice.accountingOnly && lines.every((line) => line.uom === "Job");
+  const byWeight = !amountOnly && lines.every((line) => String(line.uom || "").toUpperCase() === "KG");
+  const quantityHeadings = byWeight ? "<th>KG</th><th>Rate / KG</th>" : "<th>Quantity</th><th>UOM</th><th>Rate</th>";
+  const rows = lines.map((line) => `<tr><td>${esc(line.description)}</td><td>${esc(invoice.qualitySnapshot?.name || "-")}</td>
+    ${amountOnly ? "" : `<td>${esc(line.quantity)}</td>${byWeight ? "" : `<td>${esc(line.uom)}</td>`}<td>${money(line.rate)}</td>`}
+    <td>${money(line.amount)}</td></tr>`).join("");
+  const excess = Math.max(0, Number(invoice.receivedNowRequested || 0) - invoice.grandTotal);
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    @page{size:A4;margin:14mm}body{font-family:Arial;color:#172033}h1{margin:0;color:#0f766e}
+    .head{display:flex;justify-content:space-between;border-bottom:2px solid #0f766e;padding-bottom:12px}
+    .meta{margin:18px 0;display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+    table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:9px;text-align:left}
+    th{background:#ccfbf1}.totals{margin:16px 0 0 auto;width:320px;break-inside:avoid;page-break-inside:avoid}
+    .totals div{display:flex;justify-content:space-between;padding:6px}
+    .grand{font-size:17px;font-weight:bold;border-top:2px solid #0f766e}
+    @media print{.no-print{display:none}}
+    </style></head><body>
+    <div class="head"><div><h1>${esc(business?.businessName || "Smart Khata")}</h1><div>${esc(business?.address || "")}</div></div><div><b>SALES INVOICE</b><br>${esc(invoice.invoiceNo)}</div></div>
+    <div class="meta"><div><b>Date:</b> ${esc(invoice.invoiceDate)}</div><div><b>Due Date:</b> ${esc(invoice.dueDate || "-")}</div>
+    <div><b>Party:</b> ${esc(invoice.partyName)}</div><div><b>Sale Type:</b> ${esc(invoice.saleNature)}</div></div>
+    <table><thead><tr><th>Item / Description</th><th>Quality</th>${amountOnly ? "" : quantityHeadings}<th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="totals">
+    <div><span>Subtotal</span><b>Rs. ${money(invoice.subtotal)}</b></div>
+    <div><span>Discount / Deduction</span><b>Rs. ${money(invoice.discountAmount)}</b></div>
+    <div><span>Tax / Charges</span><b>Rs. ${money(invoice.taxAmount)}</b></div>
+    <div class="grand"><span>Final Amount</span><b>Rs. ${money(invoice.grandTotal)}</b></div>
+    <div><span>Received Amount (Applied)</span><b>Rs. ${money(invoice.paidAmount)}</b></div>
+    <div><span>Total Receipt</span><b>Rs. ${money(invoice.receivedNowRequested)}</b></div>
+    ${excess > 0 ? `<div><span>Excess / Advance</span><b>Rs. ${money(excess)}</b></div>` : ""}
+    <div><span>Balance Due</span><b>Rs. ${money(invoice.balanceDue)}</b></div></div>
+    <p><b>Terms / Notes:</b> ${esc(invoice.notes || "-")}</p>
+    ${invoice.status !== "posted" ? "<p><b>DRAFT - NOT POSTED</b></p>" : ""}
+    <script>if(new URLSearchParams(location.search).get("print")==="1")window.addEventListener("load",()=>window.print())</script></body></html>`;
+};
 exports.output = async (req, res) => {
   try {
     const invoice = await WeavingSalesInvoice.findOne({

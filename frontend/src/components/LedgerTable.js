@@ -360,7 +360,7 @@ const LedgerTable = ({
                       );
                     if (col === 'balance')
                       return (
-                        <td key={col} className="col-balance amount-balance">
+                        <td key={col} className="col-balance amount-balance" style={isTrading ? { textAlign: "center" } : undefined}>
                           {formatMoneyDisplay(e.balance)}
                         </td>
                       );
@@ -479,7 +479,7 @@ const LedgerTable = ({
 
                 if (col === 'balance')
                   return (
-                    <td key={col} className="col-balance amount-balance">
+                    <td key={col} className="col-balance amount-balance" style={isTrading ? { textAlign: "center" } : undefined}>
                       {formatMoneyDisplay(
                         ledgerData.length > 0
                           ? ledgerData[ledgerData.length - 1].balance || 0

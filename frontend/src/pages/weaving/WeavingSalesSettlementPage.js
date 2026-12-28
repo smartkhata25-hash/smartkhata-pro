@@ -51,6 +51,7 @@ import WeavingSalePaymentSection, {
 import { t, getCurrentLanguage } from '../../i18n/i18n';
 import { getBusinessDateInputValue } from '../../utils/localDateTime';
 import { hasPermission } from '../../utils/permissionHelper';
+import { getKacchiContractAvailableMeter, getKacchiSourceOptions, getPendingKacchiMeter } from '../../utils/weaving/kacchiContractAvailability';
 
 const input =
   'h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100';
@@ -84,12 +85,13 @@ const Button = ({ children, tone = 'teal', className = '', ...props }) => (
   </button>
 );
 
-const Modal = ({ title, onClose, children, wide = false }) => (
+const Modal = ({ title, onClose, children, wide = false, dropdownOpen = false }) => (
   <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/45 p-2 sm:p-3">
     <section
+      style={dropdownOpen ? { minHeight: 'min(95vh, 34rem)' } : undefined}
       className={`max-h-[95vh] w-full overflow-y-auto rounded-2xl bg-white shadow-2xl ${
         wide ? 'max-w-6xl' : 'max-w-4xl'
-      }`}
+      } transition-[min-height] duration-150`}
     >
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-3">
         <h2 className="text-lg font-black text-slate-900">{title}</h2>
@@ -137,7 +139,7 @@ const Status = ({ value, payment = false }) => {
 const Table = ({ headers, rows, render, onView }) => (
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="overflow-x-auto">
-      <table className="min-w-full border-collapse text-sm [&_td]:border-r [&_td]:border-slate-200 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-slate-700 [&_th:last-child]:border-r-0">
+      <table data-wv-grid="sales" data-wv-actions="" className="min-w-full border-collapse text-sm [&_td]:border-r [&_td]:border-slate-200 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-slate-700 [&_th:last-child]:border-r-0">
         <thead className="bg-gradient-to-r from-slate-950 via-slate-900 to-slate-800 text-start text-[11px] uppercase tracking-wide text-white">
           <tr>
             {headers.map((header) => (
@@ -1464,8 +1466,43 @@ const KacchiOutputOptions = ({ row, onOpen }) => {
   );
 };
 
+const KacchiSourceSelect = ({ options, value, onChange, onOpenChange }) => (
+  <SearchableCreatableSelect
+    hideLabel
+    placeholder={t('weaving.salesPro.selectSource')}
+    options={options}
+    value={value}
+    onChange={onChange}
+    getLabel={(row) => row.sourceName}
+    getSearchText={(row) => `${row.sourceName} ${row.qualityName}`}
+    inputClassName={`${input} pl-8 pr-9`}
+    dropdownStyle={{ width: 'min(92vw, 640px)' }}
+    usePortal
+    portalMaxWidth={640}
+    visibleRows={7}
+    onOpenChange={onOpenChange}
+    listHeader={(
+      <div className="sticky top-0 z-10 grid grid-cols-[minmax(155px,1.2fr)_minmax(180px,1.4fr)_minmax(110px,0.8fr)] border-b border-slate-300 bg-slate-100 text-[11px] font-black uppercase tracking-wide text-slate-600">
+        {['Source Location', 'Fabric Quality', 'Available Meter'].map((heading) => (
+          <span key={heading} className="border-r border-slate-300 px-2 py-2 text-center last:border-r-0">{heading}</span>
+        ))}
+      </div>
+    )}
+    renderOption={(row) => (
+      <span className="grid grid-cols-[minmax(155px,1.2fr)_minmax(180px,1.4fr)_minmax(110px,0.8fr)]">
+        <span className="truncate border-r border-slate-200 px-2 py-2 font-bold">{row.sourceName}</span>
+        <span className="truncate border-r border-slate-200 px-2 py-2">{row.qualityName}</span>
+        <span className={`whitespace-nowrap px-2 py-2 text-center font-black ${Number(row.availableMeter) > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+          {money(row.availableMeter)} M
+        </span>
+      </span>
+    )}
+  />
+);
+
 const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
   const [validation, setValidation] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const productionMode = meta.productionTrackingMode || 'detailed';
   const preferredEntryMode = productionMode === 'detailed' ? 'than' : 'manual';
 
@@ -1495,27 +1532,18 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
     notes: current?.notes || '',
   });
 
-  const currentSources = (current?.lines || []).map((line) => ({
+  const currentSources = useMemo(() => (current?.lines || []).map((line) => ({
     _id: line.foldingEntryId,
-
     thanNo: line.thanNo,
-
     meter: line.meter,
-
     weightKg: line.weightKg,
-
     fabricQualityId: line.fabricQualityId,
-
     godownId: line.godownId,
-
     ownershipType: line.ownershipType,
-
     ownerPartyId: line.ownerPartyId,
-
     contractId: line.contractId,
-
     qualitySnapshot: line.qualitySnapshot,
-  }));
+  })), [current]);
 
   const available = [
     ...meta.availableThans,
@@ -1526,6 +1554,32 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
   ];
 
   const contract = meta.contracts.find((row) => String(row._id) === String(form.contractId));
+
+  const contractOptions = useMemo(() => (meta.contracts || []).map((row) => {
+    const partyId = row.partyId?._id || row.partyId;
+    const qualityId = row.itemId?._id || row.itemId;
+    const partyName = meta.parties.find((party) => String(party._id) === String(partyId))?.name || '-';
+    const qualityName = meta.qualities.find((quality) => String(quality._id) === String(qualityId))?.name || '-';
+    const availableMeterValue = getKacchiContractAvailableMeter({
+      contract: row,
+      entryMode: form.entryMode,
+      availableThans: meta.availableThans,
+      manualStock: meta.manualStock,
+      currentSources,
+      currentKacchi: current,
+    });
+
+    return {
+      ...row,
+      displayContractNo: formatDocumentReference(row.contractNo),
+      partyName,
+      qualityName,
+      availableMeter: availableMeterValue,
+      searchText: [row.contractNo, formatDocumentReference(row.contractNo), partyName, qualityName]
+        .filter(Boolean)
+        .join(' '),
+    };
+  }), [current, currentSources, form.entryMode, meta.availableThans, meta.contracts, meta.manualStock, meta.parties, meta.qualities]);
 
   const chooseContract = (contractId) => {
     const row = meta.contracts.find((item) => String(item._id) === String(contractId));
@@ -1589,6 +1643,19 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
           Number(row.meter || 0) > 0
       )
     : [];
+
+  const selectedQualityName = meta.qualities.find(
+    (row) => String(row._id) === String(form.fabricQualityId)
+  )?.name || '-';
+  const sourceOptions = getKacchiSourceOptions({
+    rows: form.entryMode === 'manual' ? matchingMeterPools : matchingThans,
+    godowns: meta.godowns,
+    fabricQualityName: selectedQualityName,
+    currentManualKacchi:
+      current && String(current.contractId?._id || current.contractId) === String(form.contractId)
+        ? current
+        : null,
+  });
 
   const thans =
     contract && sourceSelected
@@ -1699,6 +1766,7 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
       title={current ? t('weaving.sales.editKacchi') : t('weaving.sales.newKacchi')}
       onClose={onClose}
       wide
+      dropdownOpen={dropdownOpen}
     >
       <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         {!current && form.entryMode !== preferredEntryMode && (
@@ -1723,19 +1791,38 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
         </Field>
 
         <Field label={t('weaving.sales.contract')}>
-          <select
-            className={input}
+          <SearchableCreatableSelect
+            hideLabel
+            placeholder={t('weaving.sales.selectContract')}
+            options={contractOptions}
             value={form.contractId}
-            onChange={(event) => chooseContract(event.target.value)}
-          >
-            <option value="">{t('weaving.sales.selectContract')}</option>
-
-            {meta.contracts.map((row) => (
-              <option key={row._id} value={row._id}>
-                {formatDocumentReference(row.contractNo)}
-              </option>
-            ))}
-          </select>
+            onChange={chooseContract}
+            getLabel={(row) => row.displayContractNo}
+            getSearchText={(row) => row.searchText}
+            inputClassName={`${input} pl-8 pr-9`}
+            dropdownStyle={{ width: 'min(92vw, 760px)' }}
+            usePortal
+            portalMaxWidth={760}
+            visibleRows={7}
+            onOpenChange={setDropdownOpen}
+            listHeader={(
+              <div className="sticky top-0 z-10 grid grid-cols-[minmax(110px,0.85fr)_minmax(145px,1.15fr)_minmax(175px,1.4fr)_minmax(105px,0.75fr)] border-b border-slate-300 bg-slate-100 text-[11px] font-black uppercase tracking-wide text-slate-600">
+                {['Contract', 'Party', 'Fabric Quality', 'Available Meter'].map((heading) => (
+                  <span key={heading} className="border-r border-slate-300 px-2 py-2 text-center last:border-r-0">{heading}</span>
+                ))}
+              </div>
+            )}
+            renderOption={(row) => (
+              <span className="grid grid-cols-[minmax(110px,0.85fr)_minmax(145px,1.15fr)_minmax(175px,1.4fr)_minmax(105px,0.75fr)]">
+                <span className="truncate border-r border-slate-200 px-2 py-2 font-bold">{row.displayContractNo}</span>
+                <span className="truncate border-r border-slate-200 px-2 py-2">{row.partyName}</span>
+                <span className="truncate border-r border-slate-200 px-2 py-2">{row.qualityName}</span>
+                <span className={`whitespace-nowrap px-2 py-2 text-center font-black ${row.availableMeter === null ? 'text-slate-400' : Number(row.availableMeter) > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {row.availableMeter === null ? 'Unavailable' : `${money(row.availableMeter)} M`}
+                </span>
+              </span>
+            )}
+          />
         </Field>
 
         {contract && <div className="rounded-xl bg-slate-50 p-3 text-sm"><span className="block text-xs font-bold text-slate-500">{t('weaving.sales.party')}</span><b>{meta.parties.find((row) => String(row._id) === String(form.partyId))?.name || '-'}</b></div>}
@@ -1744,62 +1831,28 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
 
         {form.entryMode !== 'manual' && (
           <Field label={t('weaving.salesPro.sourceLocation')}>
-            <select
-              className={input}
+            <KacchiSourceSelect
+              options={sourceOptions}
               value={form.godownId}
-              onChange={(event) =>
-                setForm({
-                  ...form,
-
-                  godownId: event.target.value,
-
-                  foldingEntryIds: [],
-                })
+              onOpenChange={setDropdownOpen}
+              onChange={(godownId) =>
+                setForm((value) => ({ ...value, godownId, foldingEntryIds: [] }))
               }
-            >
-              <option value="">{t('weaving.salesPro.selectSource')}</option>
-
-              <option value="__folding__">{t('weaving.salesPro.folding')}</option>
-
-              {meta.godowns
-                .filter((row) => row.isActive !== false)
-                .map((row) => (
-                  <option key={row._id} value={row._id}>
-                    {row.name}
-                  </option>
-                ))}
-            </select>
+            />
           </Field>
         )}
 
         {form.entryMode === 'manual' ? (
           <div className="col-span-full flex flex-wrap items-end gap-3">
             <Field label={t('weaving.salesPro.sourceLocation')} className="min-w-48 flex-1">
-              <select
-                className={input}
+              <KacchiSourceSelect
+                options={sourceOptions}
                 value={form.godownId}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-
-                    godownId: event.target.value,
-
-                    foldingEntryIds: [],
-                  })
+                onOpenChange={setDropdownOpen}
+                onChange={(godownId) =>
+                  setForm((value) => ({ ...value, godownId, foldingEntryIds: [] }))
                 }
-              >
-                <option value="">{t('weaving.salesPro.selectSource')}</option>
-
-                <option value="__folding__">{t('weaving.salesPro.folding')}</option>
-
-                {meta.godowns
-                  .filter((row) => row.isActive !== false)
-                  .map((row) => (
-                    <option key={row._id} value={row._id}>
-                      {row.name}
-                    </option>
-                  ))}
-              </select>
+              />
             </Field>
 
             <Field label="Dispatch Meter" className="min-w-48 flex-1">
@@ -1852,7 +1905,7 @@ const KacchiModal = ({ meta, current, saving, onClose, onSave, onReset }) => {
             </div>
 
             <div className="max-h-64 overflow-y-auto">
-              <table className="min-w-full border-collapse text-sm">
+              <table data-wv-grid="pieces" className="min-w-full border-collapse text-sm">
                 <thead className="sticky top-0 bg-white">
                   <tr>
                     <th className="border-b p-3" />
@@ -1952,6 +2005,7 @@ const PakkiModal = ({
   invoice,
   onReset,
 }) => {
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(
     initialKacchi?._id || current?.sourceKacchiId || current?.kacchiId || ''
   );
@@ -2000,6 +2054,35 @@ const PakkiModal = ({
           String(pakki.kacchiId || pakki.sourceKacchiId) === String(row._id)
       )
   );
+
+  const candidateOptions = candidates.map((row) => {
+    const partyId = row.partyId?._id || row.partyId;
+    const contractId = row.contractId?._id || row.contractId;
+    const qualityId = row.fabricQualityId?._id || row.fabricQualityId;
+    const partyName = row.partyId?.name || meta.parties.find(
+      (party) => String(party._id) === String(partyId)
+    )?.name || '-';
+    const relatedContract = row.contractId?.contractNo
+      ? row.contractId
+      : meta.contracts.find((contractRow) => String(contractRow._id) === String(contractId));
+    const contractNo = formatDocumentReference(relatedContract?.contractNo) || '-';
+    const qualityName = row.qualitySnapshot?.name || meta.qualities.find(
+      (quality) => String(quality._id) === String(qualityId)
+    )?.name || '-';
+    const kacchiNo = formatDocumentReference(row.kacchiNo);
+
+    return {
+      ...row,
+      kacchiNoDisplay: kacchiNo,
+      partyName,
+      contractNoDisplay: contractNo,
+      qualityName,
+      pendingMeter: getPendingKacchiMeter(row, pakkis),
+      searchText: [row.kacchiNo, kacchiNo, partyName, relatedContract?.contractNo, contractNo, qualityName]
+        .filter(Boolean)
+        .join(' '),
+    };
+  });
 
   const chosenKacchi = candidates.find((row) => String(row._id) === String(selectedId));
 
@@ -2125,23 +2208,43 @@ const PakkiModal = ({
   const save = useSaleSaveOutput(performSave, savedSaleOutputUrl, saving);
 
   return (
-    <Modal title={t('weaving.salesPro.pakkiFinal')} onClose={onClose} wide>
+    <Modal title={t('weaving.salesPro.pakkiFinal')} onClose={onClose} wide dropdownOpen={dropdownOpen}>
       <div className="space-y-3 p-4">
         {!current && (
           <SearchableCreatableSelect
             label={t('weaving.salesPro.pendingKacchi')}
-            options={candidates.map((row) => ({
-              _id: row._id,
-
-              name: [row.kacchiNo, row.partyId?.name, row.contractId?.contractNo]
-                .filter(Boolean)
-                .join(' · '),
-            }))}
+            placeholder={t('weaving.salesPro.selectKacchi')}
+            options={candidateOptions}
             value={selectedId}
             onChange={(value) => {
               setSelectedId(value);
               setError('');
             }}
+            getLabel={(row) => row.kacchiNoDisplay}
+            getSearchText={(row) => row.searchText}
+            dropdownStyle={{ width: 'min(94vw, 1000px)', maxWidth: 'calc(100vw - 32px)' }}
+            usePortal
+            portalMaxWidth={1000}
+            visibleRows={7}
+            onOpenChange={setDropdownOpen}
+            listHeader={(
+              <div className="sticky top-0 z-10 grid grid-cols-[minmax(115px,0.8fr)_minmax(150px,1.15fr)_minmax(125px,0.9fr)_minmax(175px,1.35fr)_minmax(120px,0.8fr)] border-b border-slate-300 bg-slate-100 text-[11px] font-black uppercase tracking-wide text-slate-600">
+                {['Kacchi Number', 'Party Name', 'Contract Number', 'Fabric Quality', 'Pending Meter'].map((heading) => (
+                  <span key={heading} className="border-r border-slate-300 px-2 py-2 text-center last:border-r-0">{heading}</span>
+                ))}
+              </div>
+            )}
+            renderOption={(row) => (
+              <span className="grid grid-cols-[minmax(115px,0.8fr)_minmax(150px,1.15fr)_minmax(125px,0.9fr)_minmax(175px,1.35fr)_minmax(120px,0.8fr)] text-center">
+                <span className="truncate border-r border-slate-200 px-2 py-2 font-bold">{row.kacchiNoDisplay}</span>
+                <span className="truncate border-r border-slate-200 px-2 py-2">{row.partyName}</span>
+                <span className="truncate border-r border-slate-200 px-2 py-2">{row.contractNoDisplay}</span>
+                <span className="truncate border-r border-slate-200 px-2 py-2">{row.qualityName}</span>
+                <span className={`whitespace-nowrap px-2 py-2 font-black ${Number(row.pendingMeter) > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {money(row.pendingMeter)} M
+                </span>
+              </span>
+            )}
           />
         )}
 
@@ -2391,7 +2494,15 @@ const InvoiceModal = ({ invoice, accounts, onClose, onEdit, onPrint, onVoid, pak
 
         {invoice.lines?.length > 0 && (
           <div className="overflow-hidden rounded-xl border border-slate-200">
-            <table className="min-w-full border-collapse text-sm">
+            <table data-wv-grid="lines" className="min-w-full border-collapse text-sm">
+              <thead className="hidden wv-screen-head">
+                <tr>
+                  <th>{t('weaving.sales.description')}</th>
+                  <th>{t('weaving.sales.quantity')}</th>
+                  <th>{t('weaving.operationalReports.columns.rate')}</th>
+                  <th>{t('weaving.sales.amount')}</th>
+                </tr>
+              </thead>
               <tbody>
                 {invoice.lines.map((line, index) => (
                   <tr key={line._id || index} className="border-b border-slate-100 last:border-0">

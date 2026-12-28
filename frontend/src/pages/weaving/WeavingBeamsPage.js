@@ -323,11 +323,13 @@ export default function WeavingBeamsPage() {
   const manualWorker = manualEmployees.find((row) => row._id === manualEmployeeId);
 
   return (
-    <div className="min-h-full bg-slate-50 p-4 sm:p-6">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-5">
-        <div>
+    <div className="min-h-full bg-slate-50 px-3 pb-3 pt-0 sm:px-5 sm:pb-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 py-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-black text-slate-900">{tr('title')}</h1>
-          <p className="mt-1 text-sm text-slate-500">{tr('subtitle')}</p>
+          <span className="inline-flex rounded-full bg-cyan-50 px-3 py-1 text-xs font-bold text-cyan-800">
+            Production Mode: {meta.productionTrackingMode === 'loom_wise' ? 'Loom-wise' : meta.productionTrackingMode === 'quality_total' ? 'Total Production' : 'Detailed'}
+          </span>
         </div>
         {canCreate && (
           <button
@@ -340,11 +342,8 @@ export default function WeavingBeamsPage() {
           </button>
         )}
       </div>
-      <div className="mb-5 inline-flex rounded-full bg-cyan-50 px-3 py-1 text-xs font-bold text-cyan-800">
-        Production Mode: {meta.productionTrackingMode === 'loom_wise' ? 'Loom-wise' : meta.productionTrackingMode === 'quality_total' ? 'Total Production' : 'Detailed'}
-      </div>
       {mode === 'detailed' && (activeRuns.length > 0 || resolvingActiveRuns) && (
-        <section className={`mb-5 rounded-xl border bg-white p-4 shadow-sm ${resolvingActiveRuns ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200'}`}>
+        <section className={`mb-3 rounded-xl border bg-white p-4 shadow-sm ${resolvingActiveRuns ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200'}`}>
           {activeRuns.length ? <>
             <div className="mb-3"><h2 className="font-black text-slate-900">Active Loom Runs</h2><p className="mt-1 text-sm text-slate-600">Complete / unload active Detailed runs before changing the Production Tracking Method.</p></div>
             <div className="grid gap-3 lg:grid-cols-2">
@@ -357,7 +356,7 @@ export default function WeavingBeamsPage() {
         </section>
       )}
       {mode === 'detailed' && <>
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {['available', 'knotting', 'loaded', 'completed'].map((status) => (
           <div key={status} className="rounded-lg border border-slate-200 bg-white p-4">
             <div className="text-xs font-bold uppercase text-slate-500">
@@ -376,7 +375,7 @@ export default function WeavingBeamsPage() {
         </div>
       )}
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-        <table className="min-w-full text-sm">
+        <table data-wv-actions="" className="min-w-full text-sm">
           <thead className="bg-slate-900 text-left text-xs uppercase text-white">
             <tr>
               {['reference', 'party', 'quality', 'beams', 'statusLabel', 'action'].map((key) => (
@@ -461,7 +460,7 @@ export default function WeavingBeamsPage() {
       </div>
       </>}
       {mode === 'manual' && (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div className="rounded-xl border border-cyan-100 bg-white p-4 shadow-sm">
             {!!manualEmployees.length && <div className="grid items-end gap-3 sm:grid-cols-3">
               <label className="text-xs font-bold text-slate-600 sm:col-span-2">
@@ -504,7 +503,6 @@ export default function WeavingBeamsPage() {
                 const remaining = Number(row.beamCounts?.available || 0);
                 const loaded = received - remaining;
                 const quantity = Number(manualQuantities[row._id] || 0);
-                const amount = quantity * Number(manualWorker?.knottingDefaultRate || 0);
                 return (
                   <div key={row._id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-7">
@@ -548,7 +546,7 @@ export default function WeavingBeamsPage() {
                         onClick={() => saveManual(row)}
                         className="h-10 rounded-lg bg-gradient-to-r from-slate-900 to-cyan-800 px-4 text-sm font-bold text-white disabled:opacity-50"
                       >
-                        {saving ? tr('saving') : manualEmployees.length ? `Save · Rs. ${money(amount)}` : 'Load Beams'}
+                        {saving ? tr('saving') : 'Save'}
                       </button>
                     </div>
                   </div>

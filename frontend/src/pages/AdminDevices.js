@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { FiRefreshCw } from 'react-icons/fi';
-import AdminUserDeletion from '../components/AdminUserDeletion';
+import AdminUserDeletion, { deletionLabel } from '../components/AdminUserDeletion';
 import AdminDeletionHistory from '../components/AdminDeletionHistory';
 import AdminOfflineAccess from '../components/AdminOfflineAccess';
 import { accountName, adminRequest, AdminDialog, AdminShell, AdminStatus, dateTime, tr } from '../components/AdminConsole';
@@ -115,7 +115,7 @@ function Directory() {
               <td data-label={headings[1]} className="account-email"><bdi>{user.email}</bdi></td>
               <td data-label={headings[2]}>{isOwner ? tr('Owner', 'مالک') : tr('Staff', 'عملہ')}<small>{moduleList.join(' · ') || '—'}</small></td>
               <td data-label={headings[3]}><AdminStatus tone={user.deletionPending ? 'warning' : user.isActive ? 'success' : 'danger'}>
-                {user.deletionPending ? tr('Deletion pending', 'حذف زیر التوا') : user.isActive ? tr('Active', 'فعال') : tr('Blocked', 'بند')}</AdminStatus></td>
+                {user.deletionPending ? deletionLabel(user.deletionState) : user.isActive ? tr('Active', 'فعال') : tr('Blocked', 'بند')}</AdminStatus></td>
               <td data-label={headings[4]}>{offline ? <AdminStatus tone={offline.state === 'active' ? 'success' : 'neutral'}>
                 {offline.state === 'active' ? tr('On', 'آن') : tr('Off', 'آف')}</AdminStatus> : '—'}</td>
               <td data-label={headings[5]}>{Number.isInteger(user.deviceCount) && <small>{user.deviceCount} {tr('online installations', 'آن لائن تنصیبات')}</small>}
@@ -124,7 +124,10 @@ function Directory() {
               <td data-label={headings[6]} className="cell-actions"><div className="sk-admin-actions">
 
                 <button type="button" className="sk-admin-button compact" disabled={user.deletionPending} onClick={pick('account')}>{user.isActive ? tr('Block account', 'اکاؤنٹ بند کریں') : tr('Unblock account', 'اکاؤنٹ کھولیں')}</button>
-                {!user.isActive && user.role === 'staff' && <button type="button" className="sk-admin-button compact danger" onClick={pick('delete')}>{tr('Delete permanently', 'مستقل حذف کریں')}</button>}
+                {!user.isActive && user.role === 'staff' && <button type="button" className="sk-admin-button compact danger" onClick={pick('delete')}>
+                  {user.deletionState === 'deleting' ? tr('View deletion', 'حذف کی تفصیل دیکھیں') :
+                    user.deletionPending ? tr('Resume deletion', 'حذف دوبارہ شروع کریں') : tr('Delete permanently', 'مستقل حذف کریں')}
+                </button>}
               </div></td>
             </tr>;
           })}
@@ -143,7 +146,7 @@ function Directory() {
       {dialog.error && <p role="alert" className="sk-admin-alert danger">{dialog.error}</p>}
     </AdminDialog>}
     {dialog?.type === 'delete' && <AdminUserDeletion userId={dialog.user._id} onClose={close} onStatusChange={reload} />}
-    {dialog?.type === 'history' && <AdminDeletionHistory onClose={close} />}
+    {dialog?.type === 'history' && <AdminDeletionHistory onClose={close} onResume={(id) => setDialog({ type: 'delete', user: { _id: id } })} />}
     {dialog?.type === 'notifications' && <NotificationComposer users={users || []} onClose={close} onSent={() => { close(); setNotice({ message: tr('Notification sent.', 'اطلاع بھیج دی گئی۔') }); }} />}
   </AdminShell>;
 }

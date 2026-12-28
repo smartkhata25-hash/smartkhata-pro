@@ -61,6 +61,7 @@ const resolveTravelBranding = async ({
   outputType = OUTPUT_TYPES.PRINT,
   printSetting,
   fileLoader = getFileBuffer,
+  requireLogo = true,
 }) => {
   const resolvedSetting = printSetting || (await loadTravelPrintSetting(userId));
   const documentSetting = resolvedSetting.travelInvoice || {};
@@ -80,12 +81,14 @@ const resolveTravelBranding = async ({
 
       logoDataUrl = `data:${file.mimeType};base64,${file.buffer.toString("base64")}`;
     } catch (cause) {
-      const error = new Error(
-        "Travel logo is enabled but could not be loaded. Please replace or remove it in Travel Settings.",
-      );
-      error.statusCode = 502;
-      error.cause = cause;
-      throw error;
+      if (requireLogo) {
+        const error = new Error(
+          "Travel logo is enabled but could not be loaded. Please replace or remove it in Travel Settings.",
+        );
+        error.statusCode = 502;
+        error.cause = cause;
+        throw error;
+      }
     }
   }
 

@@ -271,7 +271,7 @@ const WeavingEmployeeLedgersPage = () => {
         ) : (
           <>
             <div className="hidden overflow-auto lg:block">
-              <table className="min-w-[1040px] w-full table-fixed border-collapse text-left text-sm">
+              <table data-wv-grid="employees" data-wv-actions="" className="min-w-[1040px] w-full table-fixed border-collapse text-left text-sm">
                 <thead className="bg-slate-900 text-xs font-black uppercase tracking-normal text-white">
                   <tr>
                     <th className="w-14 border border-slate-700 px-3 py-3 text-center">#</th>

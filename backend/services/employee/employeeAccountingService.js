@@ -1177,7 +1177,53 @@ const appendEmployeeBalances = async ({ userId, moduleScope, employees }) => {
   });
 };
 
-const getEmployeeFinancialSummary = async ({ userId, moduleScope }) => {
+const getWeavingOutstandingSalary = async ({ userId, employeeId, startDate, endDate }) => {
+  const ownerId = toObjectId(userId, "user ID");
+  const moduleScope = MODULE_SCOPES.WEAVING;
+  const [total] = await EmployeePayroll.aggregate([
+    {
+      $match: {
+        userId: ownerId,
+        moduleScope,
+        ...(employeeId ? { employeeId: toObjectId(employeeId, "employee ID") } : {}),
+        ...buildBusinessDateRange({ startDate, endDate, field: "salaryDate" }),
+        isDeleted: { $ne: true },
+        status: { $in: ["posted", "finalized", "partially_paid", "paid"] },
+        remainingDue: { $gt: 0 },
+        journalEntryId: { $ne: null },
+      },
+    },
+    {
+      $lookup: {
+        from: JournalEntry.collection.name,
+        localField: "journalEntryId",
+        foreignField: "_id",
+        let: { payrollId: "$_id", employeeId: "$employeeId" },
+        pipeline: [{
+          $match: {
+            createdBy: ownerId,
+            moduleScope,
+            originModule: getOriginsForScope(moduleScope).SALARY,
+            isDeleted: { $ne: true },
+            isReversed: { $ne: true },
+            isReversal: { $ne: true },
+            sourceType: { $ne: "reversal" },
+            $expr: { $and: [
+              { $eq: ["$referenceId", "$$payrollId"] },
+              { $eq: ["$employeeId", "$$employeeId"] },
+            ] },
+          },
+        }, { $project: { _id: 1 } }],
+        as: "activeSalaryJournal",
+      },
+    },
+    { $match: { "activeSalaryJournal.0": { $exists: true } } },
+    { $group: { _id: null, outstanding: { $sum: "$remainingDue" } } },
+  ]);
+  return roundMoney(total?.outstanding);
+};
+
+const getEmployeeFinancialSummary = async ({ userId, moduleScope, includeSalaryDue = false }) => {
   const employees = await Employee.find({
     userId,
     moduleScope,
@@ -1229,6 +1275,9 @@ const getEmployeeFinancialSummary = async ({ userId, moduleScope }) => {
     netPosition: roundMoney(totalPayable - totalRecoverable),
     advanceOutstanding: roundMoney(outstandingByKind.advance || 0),
     loanOutstanding: roundMoney(outstandingByKind.loan || 0),
+    ...(includeSalaryDue && moduleScope === MODULE_SCOPES.WEAVING
+      ? { salaryDue: await getWeavingOutstandingSalary({ userId }) }
+      : {}),
   };
 };
 
@@ -1554,7 +1603,7 @@ const getWeavingLedgerSummary = async ({
     ...buildBusinessDateRange({ startDate, endDate, field: "salaryDate" }),
   })
     .select(
-      "totalAdditions totalDeductions recoveryAmount netSalary paidAmount remainingDue",
+      "totalAdditions totalDeductions recoveryAmount netSalary paidAmount",
     )
     .lean();
   const financeEntries = await EmployeeAdvanceLoan.find({
@@ -1581,10 +1630,6 @@ const getWeavingLedgerSummary = async ({
           Math.max(0, Number(payroll.totalDeductions || 0) - recoveryAmount),
       );
       totals.salaryPaid = roundMoney(totals.salaryPaid + Number(payroll.paidAmount || 0));
-      totals.salaryBalance = roundMoney(
-        totals.salaryBalance + Number(payroll.remainingDue || 0),
-      );
-
       return totals;
     },
     {
@@ -1592,7 +1637,6 @@ const getWeavingLedgerSummary = async ({
       salaryExtras: 0,
       salaryDeductions: 0,
       salaryPaid: 0,
-      salaryBalance: 0,
     },
   );
 
@@ -1611,6 +1655,7 @@ const getWeavingLedgerSummary = async ({
 
   return {
     ...summary,
+    salaryBalance: await getWeavingOutstandingSalary({ userId, employeeId: employee._id, startDate, endDate }),
     loanGiven: roundMoney(summary.loanGiven || 0),
     loanRecovered: roundMoney(summary.loanRecovered || 0),
     loanRemaining: roundMoney(summary.loanRemaining || 0),

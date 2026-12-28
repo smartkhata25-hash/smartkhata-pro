@@ -577,6 +577,7 @@ function NewDirectSaleModal({
 
     wasteMode: 'quick',
     otherSubtype: 'waste',
+    calculationMethod: 'direct',
 
     amount: '',
 
@@ -609,11 +610,13 @@ function NewDirectSaleModal({
 
     rows: current.lines?.length ? current.lines : defaults().rows,
 
-    amount: current.subtotal,
+    calculationMethod: current.accountingOnly && current.uom === 'KG' ? 'kg' : 'direct',
 
-    weightKg: current.uom === 'Job' ? '' : current.weightKg,
+    amount: current.accountingOnly && current.uom === 'KG' ? '' : current.subtotal,
 
-    finalRate: current.accountingOnly && current.uom === 'Job' ? '' : current.finalRate,
+    weightKg: current.accountingOnly && current.uom === 'KG' ? current.quantity : current.uom === 'Job' ? '' : current.weightKg,
+
+    finalRate: current.accountingOnly && current.uom === 'KG' ? current.finalRate : current.accountingOnly ? '' : current.finalRate,
 
     editRequestKey: key(),
 
@@ -780,7 +783,8 @@ function NewDirectSaleModal({
 
   const detailed = kind === 'other' && form.wasteMode === 'detailed';
 
-  const quickKg = Number(form.weightKg) > 0 && Number(form.finalRate) > 0;
+  const quickOther = kind === 'other' && !detailed;
+  const quickKg = quickOther && form.calculationMethod === 'kg';
 
   const amount = detailed
     ? form.rows.reduce(
@@ -790,7 +794,7 @@ function NewDirectSaleModal({
       )
     : kind === 'other'
       ? quickKg
-        ? Number(form.weightKg) * Number(form.finalRate)
+        ? Math.round(Number(form.weightKg || 0) * Number(form.finalRate || 0) * 100) / 100
         : Number(form.amount || 0)
       : kind === 'yarn'
         ? saleLbs * Number(form.finalRate || 0)
@@ -821,6 +825,26 @@ function NewDirectSaleModal({
 
     if (total <= 0 || (kind !== 'other' && saleQuantity <= 0)) {
       message = t('weaving.salesPro.validAmount');
+    }
+
+    if (quickOther && form.calculationMethod === 'direct' && Number(form.amount || 0) <= 0) {
+      message = 'Enter a valid Total Amount.';
+    }
+
+    if (
+      quickOther &&
+      form.calculationMethod === 'kg' &&
+      (Number(form.weightKg || 0) <= 0 || Number(form.finalRate || 0) <= 0)
+    ) {
+      message = 'Enter valid KG and Rate / KG.';
+    }
+
+    if (
+      Number(form.discountAmount || 0) < 0 ||
+      Number(form.taxAmount || 0) < 0 ||
+      Number(form.discountAmount || 0) > amount
+    ) {
+      message = 'Discount and Tax / Charges must be valid for the Total Amount.';
     }
 
     if (kind === 'yarn' && saleKg > availableAmount + 0.000001) {
@@ -854,6 +878,8 @@ function NewDirectSaleModal({
       godownId: form.godownId === '__folding__' ? null : form.godownId,
 
       accountingOnly: kind === 'other',
+
+      calculationMethod: kind === 'other' ? (detailed ? 'detailed' : form.calculationMethod) : undefined,
 
       description:
         kind === 'other'
@@ -972,7 +998,29 @@ function NewDirectSaleModal({
 
           {/* MAIN COMPACT FORM */}
           <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {quickOther && (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Calculation Method</span>
+                {[
+                  ['direct', 'Direct Amount'],
+                  ['kg', 'KG × Rate'],
+                ].map(([value, label]) => (
+                  <button
+                    type="button"
+                    key={value}
+                    onClick={() => patch(
+                      value === 'direct'
+                        ? { calculationMethod: value, weightKg: '', finalRate: '' }
+                        : { calculationMethod: value, amount: '' }
+                    )}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${form.calculationMethod === value ? 'border-teal-600 bg-teal-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-teal-300'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className={`grid gap-3 sm:grid-cols-2 ${quickOther ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
               {/* DATE */}
               <MiniField label={t('weaving.sales.date')}>
                 <input
@@ -984,15 +1032,17 @@ function NewDirectSaleModal({
               </MiniField>
 
               {/* PARTY */}
-              <WeavingCounterpartySelect
-                label={t('weaving.sales.party')}
-                parties={meta.parties}
-                context="customer"
-                value={form.partyId}
-                onChange={(partyId) => patch({ partyId })}
-                onPartySaved={onPartySaved}
-                onError={onPartyError}
-              />
+              <div className={quickOther ? 'lg:col-span-2' : ''}>
+                <WeavingCounterpartySelect
+                  label={t('weaving.sales.party')}
+                  parties={meta.parties}
+                  context="customer"
+                  value={form.partyId}
+                  onChange={(partyId) => patch({ partyId })}
+                  onPartySaved={onPartySaved}
+                  onError={onPartyError}
+                />
+              </div>
 
               {/* STOCK ITEM */}
               {kind !== 'other' && (
@@ -1181,61 +1231,57 @@ function NewDirectSaleModal({
               {/* QUICK OTHER SALE */}
               {kind === 'other' && !detailed && (
                 <>
-                  <SearchableCreatableSelect
-                    label="Item / Description"
-                    placeholder="Search or add item"
-                    options={[
-                      ...itemOptions,
-                      ...(form.description &&
-                      !itemOptions.some(
-                        (item) => normalizeItemName(item.name) === normalizeItemName(form.description)
-                      )
-                        ? [{ _id: '__legacy_quick__', name: form.description, unit: 'KG' }]
-                        : []),
-                    ]}
-                    value={
-                      form.itemId ||
-                      (form.description &&
-                      !itemOptions.some(
-                        (item) => normalizeItemName(item.name) === normalizeItemName(form.description)
-                      )
-                        ? '__legacy_quick__'
-                        : itemOptions.find(
-                            (item) =>
-                              normalizeItemName(item.name) === normalizeItemName(form.description)
-                          )?._id || '')
-                    }
-                    onChange={(itemId, item) =>
-                      patch({ itemId, description: item?.name || '' })
-                    }
-                    onQuickAdd={(name) =>
-                      quickAddSaleItem(name, 'KG', (item) =>
-                        patch({ itemId: item._id, description: item.name })
-                      )
-                    }
-                  />
-
-                  <MiniField label="Total Amount">
-                    <NumberInput
-                      placeholder="Enter Total Amount"
-                      value={form.amount}
-                      onChange={(event) => patch({ amount: event.target.value })}
+                  <div className="lg:col-span-2">
+                    <SearchableCreatableSelect
+                      label="Item / Description"
+                      placeholder="Search or add item"
+                      options={[
+                        ...itemOptions,
+                        ...(form.description &&
+                        !itemOptions.some(
+                          (item) => normalizeItemName(item.name) === normalizeItemName(form.description)
+                        )
+                          ? [{ _id: '__legacy_quick__', name: form.description, unit: 'KG' }]
+                          : []),
+                      ]}
+                      value={
+                        form.itemId ||
+                        (form.description &&
+                        !itemOptions.some(
+                          (item) => normalizeItemName(item.name) === normalizeItemName(form.description)
+                        )
+                          ? '__legacy_quick__'
+                          : itemOptions.find(
+                              (item) =>
+                                normalizeItemName(item.name) === normalizeItemName(form.description)
+                            )?._id || '')
+                      }
+                      onChange={(itemId, item) =>
+                        patch({ itemId, description: item?.name || '' })
+                      }
+                      onQuickAdd={(name) =>
+                        quickAddSaleItem(name, 'KG', (item) =>
+                          patch({ itemId: item._id, description: item.name })
+                        )
+                      }
                     />
-                  </MiniField>
+                  </div>
 
-                  <MiniField label="KG (Optional)">
+                  <MiniField label="KG">
                     <NumberInput
-                      placeholder="Enter KG"
+                      placeholder={quickKg ? 'Enter KG' : 'Not required'}
                       value={form.weightKg}
-                      onChange={(event) => patch({ weightKg: event.target.value })}
+                      disabled={!quickKg}
+                      onChange={(event) => patch({ weightKg: event.target.value, amount: '' })}
                     />
                   </MiniField>
 
                   <MiniField label="Rate / KG">
                     <NumberInput
-                      placeholder="Enter Rate / KG"
+                      placeholder={quickKg ? 'Enter Rate / KG' : 'Not required'}
                       value={form.finalRate}
-                      onChange={(event) => patch({ finalRate: event.target.value })}
+                      disabled={!quickKg}
+                      onChange={(event) => patch({ finalRate: event.target.value, amount: '' })}
                     />
                   </MiniField>
                 </>
@@ -1285,6 +1331,18 @@ function NewDirectSaleModal({
                     onChange={(event) => patch({ taxAmount: event.target.value })}
                   />
                 )
+              )}
+
+              {quickOther && (
+                <MiniField label="Total Amount">
+                  <NumberInput
+                    placeholder={quickKg ? 'Calculated Total' : 'Enter Total Amount'}
+                    value={quickKg ? amount : form.amount}
+                    readOnly={quickKg}
+                    className={quickKg ? 'bg-slate-100 font-bold text-slate-700' : ''}
+                    onChange={(event) => patch({ amount: event.target.value, weightKg: '', finalRate: '' })}
+                  />
+                </MiniField>
               )}
             </div>
 

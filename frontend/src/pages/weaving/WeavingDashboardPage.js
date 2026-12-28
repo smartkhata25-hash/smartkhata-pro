@@ -1,23 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaMoneyBillWave } from 'react-icons/fa';
 
 import WeavingSummaryCard from '../../components/weaving/dashboard/WeavingSummaryCard';
 import WeavingProfitSummaryModal from '../../components/weaving/profit/WeavingProfitSummaryModal';
-import {
-  EMPTY_WEAVING_DASHBOARD_SUMMARY,
-  weavingDashboardCards,
-} from '../../components/weaving/dashboard/weavingDashboardConfig';
+import { weavingDashboardCards } from '../../components/weaving/dashboard/weavingDashboardConfig';
+import { useWeavingOverview } from '../../components/weaving/dashboard/WeavingOverviewProvider';
+import { formatOverviewYarnWeight, getDashboardMetrics } from '../../components/weaving/dashboard/weavingOverviewMetrics';
 import { t } from '../../i18n/i18n';
-import { getAllExpenses } from '../../services/expenseService';
-import { getWeavingAttendanceSummary } from '../../services/weavingAttendanceService';
-import { getWeavingPayrollSummary } from '../../services/weavingPayrollService';
-import { getYarnStockSummary } from '../../services/weavingYarnStockService';
-import { listWeavingLooms } from '../../services/weavingOperationsService';
-import { getWeavingDashboardSummary } from '../../services/weavingReportService';
 import { buildWeavingRouteState } from '../../utils/weavingContext';
-import { hasPermission } from '../../utils/permissionHelper';
-import { formatMoneyDisplay } from '../../utils/money';
+import { hasAnyPermission, hasPermission } from '../../utils/permissionHelper';
+import {
+  formatWeavingCount,
+  formatWeavingMoney,
+  formatWeavingNumber,
+} from '../../utils/weaving/numberDisplay';
 
 const EMPTY_VALUE = '\u2014';
 
@@ -34,26 +31,20 @@ const formatDashboardValue = (value, format) => {
     const present = Number(value.present || 0);
     const total = Number(value.total || 0);
 
-    return `${t('weaving.attendance.present')} ${present.toLocaleString(
-      'en-GB'
-    )} / ${total.toLocaleString('en-GB')}`;
+    return `${t('weaving.attendance.present')} ${formatWeavingCount(present)} / ${formatWeavingCount(total)}`;
   }
 
   if (format === 'profit' && typeof value === 'object') {
     if (value.status === 'pending' || value.amount === null || value.amount === undefined) {
       return t('weaving.profitSummary.costingPendingShort');
     }
-    const formatted = `${t('currency.rs')} ${formatMoneyDisplay(value.amount)}`;
+    const formatted = `${t('currency.rs')} ${formatWeavingMoney(value.amount)}`;
     if (value.status === 'complete' || value.status === 'exact') return formatted;
     return <span className="flex flex-wrap items-center gap-2"><span>~ {formatted}</span><span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-800">{t('weaving.profitSummary.provisional')}</span></span>;
   }
 
   if (format === 'looms' && typeof value === 'object') {
-    return `${t('weaving.dashboard.looms.total')} ${Number(value.total || 0).toLocaleString(
-      'en-GB'
-    )} / ${t('weaving.dashboard.looms.active')} ${Number(value.active || 0).toLocaleString(
-      'en-GB'
-    )}`;
+    return `${t('weaving.dashboard.looms.total')} ${formatWeavingCount(value.total)} / ${t('weaving.dashboard.looms.active')} ${formatWeavingCount(value.active)}`;
   }
 
   const safeValue = Number(value);
@@ -63,125 +54,44 @@ const formatDashboardValue = (value, format) => {
   }
 
   if (format === 'currency') {
-    return `${t('currency.rs')} ${formatMoneyDisplay(safeValue)}`;
+    return `${t('currency.rs')} ${formatWeavingMoney(safeValue)}`;
   }
 
   if (format === 'meters') {
-    return `${safeValue.toLocaleString('en-GB')} ${t('weaving.units.meters')}`;
+    return `${formatWeavingNumber(safeValue)} ${t('weaving.units.meters')}`;
   }
 
-  if (format === 'kg') {
-    return `${safeValue.toLocaleString('en-GB')} KG`;
+  if (format === 'yarnWeight') {
+    const weight = formatOverviewYarnWeight(safeValue);
+    return <span className="inline-flex flex-wrap items-baseline gap-x-2">
+      <span>{weight.primary}</span><span className="text-sm text-slate-500">{weight.secondary}</span>
+    </span>;
   }
 
-  return safeValue.toLocaleString('en-GB');
+  return formatWeavingNumber(safeValue);
 };
 
 const WeavingDashboardPage = () => {
   const navigate = useNavigate();
 
-  const [summary, setSummary] = useState({
-    ...EMPTY_WEAVING_DASHBOARD_SUMMARY,
-  });
   const [profitOpen, setProfitOpen] = useState(false);
 
   const canViewProfit = hasPermission('weaving.reports.profit');
-  const canViewLooms = hasPermission('weaving.masters.view');
-
   const canUsePayments =
     hasPermission('weaving.payments.view') && hasPermission('weaving.payments.create');
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const fetchDashboardSummary = async () => {
-      try {
-        const [
-          expenseResult,
-          attendanceResult,
-          payrollResult,
-          stockResult,
-          operationsResult,
-          loomResult,
-        ] =
-          await Promise.allSettled([
-            getAllExpenses({ moduleScope: 'weaving' }),
-            getWeavingAttendanceSummary(),
-            getWeavingPayrollSummary(),
-            getYarnStockSummary(),
-            getWeavingDashboardSummary(),
-            canViewLooms ? listWeavingLooms() : Promise.resolve([]),
-          ]);
-
-        if (!cancelled) {
-          const nextSummary = {};
-
-          if (expenseResult.status === 'fulfilled') {
-            nextSummary.totalExpenses = expenseResult.value.reduce(
-              (sum, expense) => sum + Number(expense.amount || 0),
-              0
-            );
-          }
-
-          if (attendanceResult.status === 'fulfilled') {
-            nextSummary.attendance = {
-              present: Number(attendanceResult.value?.present || 0),
-              total: Number(attendanceResult.value?.total || 0),
-            };
-          }
-
-          if (payrollResult.status === 'fulfilled') {
-            nextSummary.payrollDue = Number(payrollResult.value?.remaining || 0);
-          }
-
-          if (stockResult.status === 'fulfilled') {
-            nextSummary.stockSummary = Number(stockResult.value?.totals?.totalKg || 0);
-          }
-
-          if (loomResult.status === 'fulfilled') {
-            nextSummary.looms = {
-              total: loomResult.value.length,
-              active: loomResult.value.filter((loom) => loom.isActive !== false).length,
-            };
-          }
-
-          if (operationsResult.status === 'fulfilled') {
-            nextSummary.productionMeters = Number(operationsResult.value?.productionMeters || 0);
-
-            nextSummary.salesRevenue = Number(operationsResult.value?.salesRevenue || 0);
-
-            nextSummary.purchaseTotal = Number(operationsResult.value?.purchaseTotal || 0);
-
-            nextSummary.readyToInvoice = Number(operationsResult.value?.readyToInvoice || 0);
-
-            nextSummary.pendingRejectionMeter = Number(
-              operationsResult.value?.pendingRejectionMeter || 0
-            );
-
-            nextSummary.netProfit = {
-              status: operationsResult.value?.profitStatus || 'partial',
-              amount: operationsResult.value?.profitStatus === 'complete'
-                ? operationsResult.value?.netProfit
-                : operationsResult.value?.provisionalNetProfit,
-            };
-          }
-
-          setSummary((previous) => ({
-            ...previous,
-            ...nextSummary,
-          }));
-        }
-      } catch (error) {
-        console.error('Weaving dashboard summary load failed:', error);
-      }
-    };
-
-    fetchDashboardSummary();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [canViewLooms]);
+  const sources = useMemo(() => {
+    const keys = [];
+    if (hasAnyPermission(['weaving.reports.view', 'weaving.reports.production',
+      'weaving.reports.sales', 'weaving.reports.profit', 'weaving.purchases.view'])) keys.push('operations');
+    if (hasPermission('weaving.masters.view')) keys.push('looms');
+    if (hasAnyPermission(['weaving.attendance.view', 'weaving.attendance.manage', 'weaving.attendance.override'])) keys.push('attendance');
+    if (hasPermission('weaving.yarn_stock.view')) keys.push('yarn');
+    if (hasAnyPermission(['payroll.view', 'employees.view'])) keys.push('employee');
+    return keys;
+  }, []);
+  const { data } = useWeavingOverview(sources);
+  const summary = getDashboardMetrics(data);
 
   const openSummaryCard = (card) => {
     if (card.key === 'netProfit') {

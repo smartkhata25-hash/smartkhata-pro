@@ -683,7 +683,7 @@ const AttendanceHistory = ({ meta, filterClass }) => {
         <p className="rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{loadError}</p>
       )}
       <div className="overflow-x-auto rounded-xl border border-slate-200">
-        <table className="min-w-[900px] w-full text-xs">
+        <table data-wv-grid="attendance" className="min-w-[900px] w-full text-xs">
           <thead className="bg-slate-900 text-white">
             <tr>
               {[
@@ -1731,7 +1731,7 @@ const WeavingAttendancePage = () => {
               mobileDetailsOpen ? 'overflow-x-auto' : 'overflow-x-hidden'
             } md:overflow-x-auto md:overflow-y-hidden`}
           >
-            <table
+            <table data-wv-grid="mark"
               className={`w-full border-collapse text-[10px] sm:text-[11px] md:min-w-[1000px] md:table-auto md:text-sm ${
                 mobileDetailsOpen ? 'min-w-[760px]' : 'min-w-0 table-fixed'
               }`}

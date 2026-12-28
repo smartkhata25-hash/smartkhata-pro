@@ -50,7 +50,8 @@ test('payment permissions and one authoritative posting path are wired', () => {
   const controller = fs.readFileSync(path.join(__dirname, '../controllers/installmentsPaymentController.js'), 'utf8');
   const routes = fs.readFileSync(path.join(__dirname, '../routes/installmentsPaymentRoutes.js'), 'utf8');
   assert.match(controller, /postPayment\(/);
-  assert.match(controller, /paymentSource: req\.body\.paymentSource === 'today_collections'/);
+  assert.match(controller, /const isDailyCollection = req\.body\.paymentSource === 'today_collections'/);
+  assert.match(controller, /paymentSource: isDailyCollection \? 'today_collections' : 'manual'/);
   assert.match(controller, /verifiedAvailableAdvance/);
   assert.match(routes, /installments\.payments\.receive/);
   assert.match(routes, /installments\.payments\.reverse/);

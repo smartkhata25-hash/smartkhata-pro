@@ -5,10 +5,11 @@ import { createWeftConsumption } from '../../services/weavingYarnStockService';
 import { getBusinessDateInputValue } from '../../utils/localDateTime';
 import SearchableCreatableSelect from './SearchableCreatableSelect';
 import { useWeavingFeedback } from './WeavingFeedbackModal';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 
 const input = 'mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100';
 const requestKey = () => window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-const number = (value) => Number(value || 0).toLocaleString('en-GB', { maximumFractionDigits: 3 });
+const number = formatWeavingNumber;
 const emptyLine = () => ({ source: null, quantityKg: '' });
 
 export default function WeftConsumptionModal({ meta, onClose, onDone }) {

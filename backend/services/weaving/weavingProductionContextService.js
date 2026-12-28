@@ -86,8 +86,8 @@ const attachProductionContexts = (contracts, issues = []) => {
     issues: issues.map((issue) => ({ ...issue, productionContext: contextFromSources(contractMap.get(id(issue.contractId)), issue) })) };
 };
 
-const purchaseLineContext = async (userId, payload, line, previous = null) => {
-  const read = (value) => value ? WeavingContract.findOne({ _id: value, userId }).lean() : null;
+const purchaseLineContext = async (userId, payload, line, previous = null, session = null) => {
+  const read = (value) => value ? WeavingContract.findOne({ _id: value, userId }).session(session).lean() : null;
   const legacy = await read(line.contractId);
   const purchaseContractId = line.purchaseContractId || (legacy?.type === "purchase" ? legacy._id : null);
   const productionContractId = line.productionContractId || (payload.purchaseType === "yarn" && isProductionContract(legacy) ? legacy._id : null);
@@ -107,6 +107,7 @@ const purchaseLineContext = async (userId, payload, line, previous = null) => {
   if (productionContractId) {
     if (payload.purchaseType !== "yarn") throw fail("Fabric purchases do not pass through production");
     production = await productionIdentity(userId, { contractId: productionContractId, fabricQualityId: line.productionFabricQualityId }, {
+      session,
       existing: previous && id(previous.productionContractId || previous.contractId) === id(productionContractId) ? { contractId: productionContractId } : null,
     });
     if (payload.yarnSource === "party") {
@@ -116,7 +117,7 @@ const purchaseLineContext = async (userId, payload, line, previous = null) => {
   } else if (payload.purchaseType === "yarn" && line.destinationType === "direct_sizing") {
     production = await productionIdentity(userId, { fabricQualityId: line.productionFabricQualityId,
       ownershipType: payload.yarnSource === "party" ? "party" : "own", ownerPartyId: payload.yarnSource === "party" ? payload.partyId : null },
-    { existing: previous, requireQuality: false });
+    { session, existing: previous, requireQuality: false });
   }
   if (fulfillmentContractId) {
     const contract = await read(fulfillmentContractId);

@@ -11,13 +11,20 @@ import {
   travelQuickActions,
 } from '../../components/travel/dashboard/travelDashboardConfig';
 import { t } from '../../i18n/i18n';
-import { fetchTravelDashboardSummary } from '../../services/travelMasterService';
+import {
+  fetchTravelDashboardSummary,
+  hasFreshTravelDashboardCache,
+} from '../../services/travelMasterService';
 import { hasAnyPermission, hasPermission } from '../../utils/permissionHelper';
 import TravelProfitSummaryModal from '../../components/travel/reports/TravelProfitSummaryModal';
 import { TravelErrorModal } from '../../components/travel/master/TravelMasterUI';
 import { formatTravelCurrencyAmount } from '../../utils/travelDisplay';
 
 const formatDashboardValue = (value, format) => {
+  if (value === null || value === undefined) {
+    return '—';
+  }
+
   const safeValue = Number(value || 0);
 
   if (format === 'currency') {
@@ -79,6 +86,10 @@ const TravelDashboardPage = () => {
               forceRefresh: Boolean(options.forceRefresh),
             });
 
+        if (!data) {
+          throw new Error('Travel dashboard summary is unavailable');
+        }
+
         if (activeLoadRef.current) {
           setSummary({
             ...EMPTY_TRAVEL_DASHBOARD_SUMMARY,
@@ -121,7 +132,8 @@ const TravelDashboardPage = () => {
     if (
       !shouldForceRefresh &&
       fetchTravelDashboardSummaryFromLayout &&
-      layoutTravelDashboardSummaryLoadedAt
+      layoutTravelDashboardSummaryLoadedAt &&
+      hasFreshTravelDashboardCache()
     ) {
       return () => {
         activeLoadRef.current = false;
@@ -154,6 +166,30 @@ const TravelDashboardPage = () => {
     []
   );
 
+  const operationalCards = useMemo(
+    () =>
+      travelOperationalSummaryCards.map((card) => ({
+        ...card,
+        disabled:
+          card.disabled ||
+          (card.permission ? !hasPermission(card.permission) : false) ||
+          (card.anyPermissions ? !hasAnyPermission(card.anyPermissions) : false),
+      })),
+    []
+  );
+
+  const financialCards = useMemo(
+    () =>
+      travelFinancialSummaryCards.map((card) => ({
+        ...card,
+        disabled:
+          card.disabled ||
+          (card.permission ? !hasPermission(card.permission) : false) ||
+          (card.anyPermissions ? !hasAnyPermission(card.anyPermissions) : false),
+      })),
+    []
+  );
+
   const openSummaryCard = (card) => {
     if (card.key === 'netProfit') {
       setProfitModalOpen(true);
@@ -171,9 +207,11 @@ const TravelDashboardPage = () => {
     () => ({
       ...EMPTY_TRAVEL_DASHBOARD_SUMMARY,
       ...summary,
-      ...(layoutTravelDashboardSummary || {}),
+      ...(layoutTravelDashboardSummaryLoadedAt
+        ? layoutTravelDashboardSummary || {}
+        : summary),
     }),
-    [layoutTravelDashboardSummary, summary]
+    [layoutTravelDashboardSummary, layoutTravelDashboardSummaryLoadedAt, summary]
   );
   const displayLoading = loading || Boolean(layoutTravelDashboardSummaryLoading);
 
@@ -217,7 +255,7 @@ const TravelDashboardPage = () => {
 
       <section aria-label={t('travel.dashboard.sections.operationalSummary')}>
         {renderSummaryCards(
-          travelOperationalSummaryCards,
+          operationalCards,
           displaySummary,
           openSummaryCard,
           travelReminderSummary,
@@ -227,7 +265,7 @@ const TravelDashboardPage = () => {
 
       <section aria-label={t('travel.dashboard.sections.financialSummary')}>
         <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-          {travelFinancialSummaryCards.map((card) => (
+          {financialCards.map((card) => (
             <TravelSummaryCard
               key={card.key}
               card={card}

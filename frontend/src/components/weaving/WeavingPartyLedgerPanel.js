@@ -24,6 +24,7 @@ import {
 import { hasPermission } from '../../utils/permissionHelper';
 import { sendWhatsAppReminder } from '../../utils/whatsapp';
 import { formatDocumentReference, formatReferenceText } from '../../utils/referenceDisplay';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 import { sendPdfToWhatsApp } from '../../utils/whatsappPdf';
 import CompactDateInput from '../CompactDateInput';
 import { t } from '../../i18n/i18n';
@@ -227,7 +228,7 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
       ? sendWhatsAppReminder({
           phone: party.phone,
           customerName: party.name,
-          balance: Math.abs(ledger?.summary?.closing || 0).toLocaleString(),
+          balance: formatWeavingNumber(Math.abs(ledger?.summary?.closing || 0)),
           businessName: 'Smart Khata',
           lang: 'en',
         })
@@ -238,7 +239,7 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
       ? sendPdfToWhatsApp({
           phone: party.phone,
           customerName: party.name,
-          balance: Math.abs(ledger?.summary?.closing || 0).toLocaleString(),
+          balance: formatWeavingNumber(Math.abs(ledger?.summary?.closing || 0)),
           businessName: 'Smart Khata',
           lang: 'en',
           pdfUrl: getCounterpartyLedgerOutputUrl(party._id, 'pdf', params),
@@ -428,7 +429,7 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
         </div>
       ) : ledger ? (
         <div ref={ledgerScrollRef} className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[760px] border-collapse text-sm">
+          <table data-wv-grid="ledger" className="w-full min-w-[760px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-slate-900 text-[11px] font-bold uppercase text-white">
               <tr>
                 {['Date', 'Ref', 'Type', 'Description', 'Debit', 'Credit', 'Balance'].map(

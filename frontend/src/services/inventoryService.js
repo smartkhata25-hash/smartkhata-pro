@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { invalidateItemCodeOptions, invalidateInvoiceFormOptionsSections } from './invoiceFormOptionsService';
+import { invalidatePurchaseInvoiceFormOptionsSections, invalidatePurchaseItemCodeOptions } from './purchaseInvoiceService';
 
 const BASE_URL = process.env.REACT_APP_API_BASE_URL;
 const API_URL = `${BASE_URL}/api/products`;
@@ -80,7 +81,10 @@ export const updateProduct = async (id, updatedData) => {
   };
 
   const res = await axios.put(`${API_URL}/${id}`, updatedData, { headers });
-  if (updatedData?.get?.("itemCode") || updatedData?.itemCode) invalidateInvoiceFormOptionsSections(["products"]);
+  if (updatedData?.get?.("itemCode") || updatedData?.itemCode) {
+    invalidateInvoiceFormOptionsSections(["products"]);
+    invalidatePurchaseInvoiceFormOptionsSections(["products"]);
+  }
 
   return res.data;
 };
@@ -173,5 +177,6 @@ export const fetchItemCodeSettings = async () => (await axios.get(API_URL + '/it
 export const saveItemCodeSettings = async (settings) => {
   const { data } = await axios.put(API_URL + '/item-code-settings', settings, getAuthHeader());
   invalidateItemCodeOptions(data.enabled);
+  invalidatePurchaseItemCodeOptions(data.enabled);
   return data;
 };

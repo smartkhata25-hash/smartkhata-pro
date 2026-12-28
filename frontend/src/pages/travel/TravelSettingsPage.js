@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-import { FaCoins, FaImage, FaSave, FaSyncAlt, FaTrash } from 'react-icons/fa';
+import { FaCog, FaCoins, FaImage, FaSave, FaSyncAlt, FaTrash } from 'react-icons/fa';
 
 import WhatsAppTemplateEditor from '../../components/whatsapp/WhatsAppTemplateEditor';
+import UmrahVoucherSettings from '../../components/travel/umrah/UmrahVoucherSettings';
 import {
   fetchTravelCurrencySettings,
+  fetchTravelVendors,
   updateTravelCurrencySettings,
 } from '../../services/travelMasterService';
 import {
@@ -74,6 +76,16 @@ const TravelSettingsPage = () => {
   const [brandingLoading, setBrandingLoading] = useState(false);
 
   const canManage = hasPermission('travel.settings');
+  const [voucherProfilesOpen, setVoucherProfilesOpen] = useState(false);
+  const [voucherVendors, setVoucherVendors] = useState([]);
+  useEffect(() => {
+    if (!voucherProfilesOpen) return undefined;
+    let current = true;
+    fetchTravelVendors().then((rows) => {
+      if (current) setVoucherVendors(Array.isArray(rows) ? rows.filter((row) => row.isActive !== false) : []);
+    }).catch(() => { if (current) setVoucherVendors([]); });
+    return () => { current = false; };
+  }, [voucherProfilesOpen]);
 
   const rateCodes = useMemo(() => getRateCodes(settings), [settings]);
 
@@ -461,6 +473,14 @@ const TravelSettingsPage = () => {
           </TravelActionButton>
         </div>
       </form>
+      <section className="my-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3 dark:border-teal-900 dark:bg-teal-950/30">
+        <h2 className="text-sm font-bold">{t('travel.voucher.providerProfiles')}</h2>
+        <TravelActionButton icon={FaCog} variant="secondary" onClick={() => setVoucherProfilesOpen(true)}>
+          {t('travel.voucher.settings')}
+        </TravelActionButton>
+      </section>
+      {voucherProfilesOpen && <UmrahVoucherSettings vendors={voucherVendors} canManage={canManage}
+        onClose={() => setVoucherProfilesOpen(false)} />}
       <WhatsAppTemplateEditor
         moduleScope="travel"
         title={t('whatsappSettings.travelTitle')}

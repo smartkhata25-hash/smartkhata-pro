@@ -17,7 +17,8 @@ const InviteCode = require("../models/InviteCode");
 const PasswordReset = require("../models/PasswordReset");
 const { businessRecords, accountRecords, retainedRecordFiles } = require("../services/deletionRegistry");
 const { Authority } = require("../models/FinancialAuthority");
-const { execute, preview } = require("../services/permanentDeletion");
+const { ProvisionalBatch } = require("../models/FinancialSync");
+const { execute, preview, startRecovery } = require("../services/permanentDeletion");
 const { beginActivity } = require("../services/tenantActivity");
 const { backupAllUsers } = require("../services/backupScheduler");
 const { createBackup } = require("../services/backupService");
@@ -42,7 +43,7 @@ function response() {
 
 function fixture(t) {
   const tables = new Map();
-  const models = new Set([User, UserDeletion, InviteCode, PasswordReset, Authority, ...accountRecords,
+  const models = new Set([User, UserDeletion, InviteCode, PasswordReset, Authority, ProvisionalBatch, ...accountRecords,
     ...businessRecords.map(({ model }) => model)]);
   let failModel;
 
@@ -256,6 +257,120 @@ test("tenant preview and deletion preserve other data, revoke access, and resume
   }
   assert.equal((await createBackup(owner._id)).success, false);
   assert.equal((await restoreBackup(owner._id)).success, false);
+});
+
+test("expired deletion resumes from persisted checkpoints exactly once", async (t) => {
+  fixture(t);
+  const admin = await user({ role: "admin" });
+  const owner = await user({ deletionPending: true, adminBlocked: true });
+  const unrelated = await user();
+  const first = businessRecords[0];
+  const next = businessRecords[1];
+  const leaseUntil = new Date(Date.now() + 60000);
+  await UserDeletion.create({
+    _id: owner._id, administratorId: admin._id, tenantId: owner._id,
+    status: "deleting", lease: "old-worker", leaseUntil,
+    finishedCollections: [first.model.modelName], counts: { [first.model.modelName]: 7 },
+    storage: { status: "cleaned" },
+  });
+  await next.model.create([{ [next.field]: owner._id }, { [next.field]: unrelated._id }]);
+  const request = { targetId: owner._id, tenantId: owner._id, adminId: admin._id, email: owner.email };
+  const noStorage = { cleanStorage: () => assert.fail("Storage was already verified clean") };
+  const listFirst = first.model.find;
+  t.mock.method(first.model, "find", (...args) => {
+    assert.notEqual(String(args[0][first.field]), owner._id, "Completed collections must be skipped");
+    return listFirst(...args);
+  });
+  await assert.rejects(execute(request, noStorage), /already running/);
+  assert.equal((await UserDeletion.findById(owner._id)).lease, "old-worker");
+  await UserDeletion.updateOne({ _id: owner._id }, { $set: { leaseUntil: new Date(0) } });
+  const interrupted = response();
+  await deletionController.status({ params: { id: owner._id } }, interrupted);
+  assert.equal(interrupted.body.state, "interrupted");
+  assert.equal(interrupted.body.completedCollections, 1);
+  assert.equal(interrupted.body.lease, undefined);
+
+  await User.updateOne({ _id: owner._id }, { $set: { deletionHold: true } });
+  await assert.rejects(execute(request, noStorage), /hold/);
+  await User.updateOne({ _id: owner._id }, { $unset: { deletionHold: 1 } });
+  await assert.rejects(execute({ ...request, tenantId: unrelated._id }, noStorage), /no longer matches/);
+  await Authority.create({ _id: owner._id, domain: "connected-financial", state: "cloud", epoch: 1, legacyWriter: "retained-lock" });
+  await assert.rejects(execute(request, noStorage), /retained accounting evidence/);
+  assert.equal((await Authority.findById(owner._id)).legacyWriter, "retained-lock");
+  assert.match((await UserDeletion.findById(owner._id)).failure, /Financial authority/);
+  assert.ok(await User.findById(owner._id));
+  // Only the fixture removes this authority record. Deletion recovery never clears a stale writer.
+  await Authority.deleteMany({ _id: owner._id });
+
+  const claims = await Promise.allSettled([execute(request, noStorage), execute(request, noStorage)]);
+  assert.equal(claims.filter(({ status }) => status === "fulfilled").length, 1);
+  const result = claims.find(({ status }) => status === "fulfilled").value;
+  assert.equal(result.state, "deleted");
+  assert.equal(result.completedCollections, businessRecords.length);
+  assert.equal(result.counts[first.model.modelName], 7);
+  assert.equal(result.counts[next.model.modelName], 1);
+  assert.equal(await User.findById(owner._id), null);
+  assert.ok(await User.findById(unrelated._id));
+  assert.equal(await next.model.countDocuments({ [next.field]: unrelated._id }), 1);
+});
+
+test("automatic deletion recovery is closed without verified database isolation", async (t) => {
+  fixture(t);
+  const env = { SMARTKHATA_DELETION_RECOVERY: "true", SMARTKHATA_DELETION_RECOVERY_ID: "a".repeat(32),
+    SMARTKHATA_OFFLINE_HOST_MODE: "isolated-loopback" };
+  assert.equal(startRecovery(false, env), undefined);
+  assert.equal(startRecovery(true, env), undefined);
+  assert.equal(startRecovery(true, {}), undefined);
+  await assert.rejects(execute({ targetId: id(), tenantId: id(), adminId: id(), recovery: true }), /unavailable/);
+});
+
+test("the verified recovery worker resumes only bound, storage-cleaned jobs and stops scheduling", async (t) => {
+  fixture(t);
+  const connection = mongoose.connection;
+  for (const [key, value] of Object.entries({ readyState: 1, host: "127.0.0.1", name: "smartkhata_authority_test" })) {
+    const descriptor = Object.getOwnPropertyDescriptor(connection, key);
+    Object.defineProperty(connection, key, { configurable: true, value });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(connection, key, descriptor);
+      else delete connection[key];
+    });
+  }
+  const client = { options: { directConnection: true } };
+  t.mock.method(connection, "getClient", () => client);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const environment = "a".repeat(32);
+  const env = { SMARTKHATA_DELETION_RECOVERY: "true", SMARTKHATA_DELETION_RECOVERY_ID: environment,
+    SMARTKHATA_OFFLINE_HOST_MODE: "isolated-loopback" };
+  const admin = await user({ role: "admin" });
+  async function staged(overrides) {
+    const owner = await user({ deletionPending: true, adminBlocked: true });
+    await UserDeletion.create({
+      _id: owner._id, administratorId: admin._id, tenantId: owner._id, status: "deleting",
+      lease: "interrupted-worker", leaseUntil: new Date(0), recoveryAttempts: 0, counts: {},
+      storage: { status: "cleaned" },
+      authorization: { environment, email: owner.email, members: owner._id },
+      ...overrides,
+    });
+    return owner._id;
+  }
+  const authorized = await staged();
+  const legacy = await staged({ authorization: undefined });
+  const unclean = await staged({ storage: { status: "incomplete" } });
+  const active = await staged({ leaseUntil: new Date(Date.now() + 60000) });
+  await Authority.create({ _id: authorized, domain: "connected-financial", state: "cloud", epoch: 1, fence: 0, legacyWriter: null });
+  const stop = startRecovery(true, env);
+  assert.equal(typeof stop, "function");
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  await stop();
+  const recovered = await UserDeletion.findById(authorized);
+  assert.equal(recovered.status, "deleted", recovered.failure);
+  assert.equal(await User.findById(authorized), null);
+  t.mock.timers.tick(10 * 60 * 1000);
+  for (const excluded of [legacy, unclean, active]) {
+    assert.ok(await User.findById(excluded));
+    assert.equal((await UserDeletion.findById(excluded)).recoveryAttempts, 0);
+  }
 });
 
 test("staff deletion removes account data and preserves tenant business and activity", async (t) => {

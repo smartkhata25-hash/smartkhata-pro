@@ -535,6 +535,15 @@ const buildPassengerFlightDetails = (ticket = {}, topTravelerIndex) => {
       : "",
     returnDate: canShowReturn ? formatDateTime(ticket.returnDateTime) : "",
     travelClass: cleanText(ticket.travelClass),
+    flightNumber: cleanText(ticket.flightNumber),
+    arrival: formatDateTime(ticket.arrivalDateTime),
+    outboundBaggage: cleanText(ticket.outboundBaggage),
+    outboundPnr: cleanText(ticket.outboundPnr),
+    returnAirline: canShowReturn ? getDisplayName(ticket.returnAirlineId, ticket.returnAirline) : "",
+    returnFlightNumber: canShowReturn ? cleanText(ticket.returnFlightNumber) : "",
+    returnArrival: canShowReturn ? formatDateTime(ticket.returnArrivalDateTime) : "",
+    returnBaggage: canShowReturn ? cleanText(ticket.returnBaggage) : "",
+    returnPnr: canShowReturn ? cleanText(ticket.returnPnr) : "",
   };
 
   const rows = (Array.isArray(ticket.passengerTickets) ? ticket.passengerTickets : [])
@@ -554,9 +563,18 @@ const buildPassengerFlightDetails = (ticket = {}, topTravelerIndex) => {
           : "",
         returnDate: canShowReturn ? formatDateTime(passenger.returnDateTime) : "",
         travelClass: cleanText(passenger.travelClass),
+        flightNumber: cleanText(passenger.flightNumber),
+        arrival: formatDateTime(passenger.arrivalDateTime),
+        outboundBaggage: cleanText(passenger.outboundBaggage || (ticket.sameFlightForAll === false ? passenger.baggage : "")),
+        outboundPnr: cleanText(passenger.outboundPnr),
+        returnAirline: canShowReturn ? getDisplayName(passenger.returnAirlineId, passenger.returnAirline) : "",
+        returnFlightNumber: canShowReturn ? cleanText(passenger.returnFlightNumber) : "",
+        returnArrival: canShowReturn ? formatDateTime(passenger.returnArrivalDateTime) : "",
+        returnBaggage: canShowReturn ? cleanText(passenger.returnBaggage) : "",
+        returnPnr: canShowReturn ? cleanText(passenger.returnPnr) : "",
       };
       const differingValues = Object.entries(passengerValues)
-        .filter(([key, value]) => value && value.toLowerCase() !== shared[key].toLowerCase())
+        .filter(([key, value]) => value && (ticket.sameFlightForAll === false || value.toLowerCase() !== shared[key].toLowerCase()))
         .map(([key, value]) => {
           const labels = {
             airline: "Airline",
@@ -565,6 +583,10 @@ const buildPassengerFlightDetails = (ticket = {}, topTravelerIndex) => {
             returnRoute: "Return Route",
             returnDate: "Return",
             travelClass: "Class",
+            flightNumber: "Flight Number", arrival: "Arrival",
+            outboundBaggage: "Outbound Baggage", outboundPnr: "Outbound PNR",
+            returnAirline: "Return Airline", returnFlightNumber: "Return Flight Number",
+            returnArrival: "Return Arrival", returnBaggage: "Return Baggage", returnPnr: "Return PNR",
           };
 
           return `${labels[key]}: ${value}`;
@@ -652,9 +674,9 @@ const buildUmrahStayDetails = (umrah, city) => {
   const topHotel = city === "makkah" ? umrah.makkahHotelId : umrah.madinahHotelId;
   const hotelName = getDisplayName(topHotel) || getDisplayName(component?.hotelId);
   const pricing = component?.hotelPricing || {};
-  const checkIn = formatDate(pricing.checkIn || plannerStay?.isoCheckIn || plannerStay?.checkIn);
+  const checkIn = formatDate(umrah[city + "CheckIn"] || pricing.checkIn || plannerStay?.isoCheckIn || plannerStay?.checkIn);
   const checkOut = formatDate(
-    pricing.checkOut || plannerStay?.isoCheckOutDay || plannerStay?.checkOut,
+    umrah[city + "CheckOut"] || pricing.checkOut || plannerStay?.isoCheckOutDay || plannerStay?.checkOut,
   );
   const nights = formatStayNights(resolveUmrahCityNights(umrah, city));
   const details = [];
@@ -663,6 +685,9 @@ const buildUmrahStayDetails = (umrah, city) => {
   if (checkIn) details.push(`${cityLabel} Check-in: ${checkIn}`);
   if (checkOut) details.push(`${cityLabel} Check-out: ${checkOut}`);
   if (nights) details.push(`${cityLabel} Stay: ${nights}`);
+  if (cleanText(umrah[city + "Confirmation"])) {
+    details.push(`${cityLabel} Confirmation: ${cleanText(umrah[city + "Confirmation"])}`);
+  }
   buildRoomLines(pricing.roomPricing).forEach((room) =>
     details.push(`${cityLabel} ${room}`),
   );
@@ -703,10 +728,14 @@ const buildItemDetails = (booking, item) => {
           getLocationName(sector.destination, sector.destinationAirportId),
         );
         const sectorDeparture = formatDateTime(sector.departureDateTime);
-        const values = [sectorAirline, sectorRoute, sectorDeparture].filter(Boolean);
+        const values = [sectorAirline, cleanText(sector.flightNumber), sectorRoute,
+          sectorDeparture && `Departure: ${sectorDeparture}`,
+          formatDateTime(sector.arrivalDateTime) && `Arrival: ${formatDateTime(sector.arrivalDateTime)}`,
+          cleanText(sector.baggage) && `Baggage: ${cleanText(sector.baggage)}`,
+          cleanText(sector.pnr) && `PNR: ${cleanText(sector.pnr)}`].filter(Boolean);
         if (values.length > 0) details.push(`Sector ${sectorIndex + 1}: ${values.join(" | ")}`);
       });
-    } else {
+    } else if (ticket.sameFlightForAll !== false) {
       if (airline) details.push(`Airline: ${airline}`);
       if (route) details.push(`Route: ${route}`);
       if (formatDateTime(ticket.departureDateTime)) {
@@ -718,9 +747,20 @@ const buildItemDetails = (booking, item) => {
       if (canShowReturn && formatDateTime(ticket.returnDateTime)) {
         details.push(`Return: ${formatDateTime(ticket.returnDateTime)}`);
       }
+      const fields = [
+        ["Flight Number", cleanText(ticket.flightNumber)], ["Arrival", formatDateTime(ticket.arrivalDateTime)],
+        ["Outbound Baggage", cleanText(ticket.outboundBaggage)], ["Outbound PNR", cleanText(ticket.outboundPnr)],
+        ...(canShowReturn ? [
+          ["Return Airline", getDisplayName(ticket.returnAirlineId, ticket.returnAirline)],
+          ["Return Flight Number", cleanText(ticket.returnFlightNumber)],
+          ["Return Arrival", formatDateTime(ticket.returnArrivalDateTime)],
+          ["Return Baggage", cleanText(ticket.returnBaggage)], ["Return PNR", cleanText(ticket.returnPnr)],
+        ] : []),
+      ];
+      fields.forEach(([label, value]) => { if (value) details.push(`${label}: ${value}`); });
     }
     if (cleanText(ticket.travelClass)) details.push(`Class: ${cleanText(ticket.travelClass)}`);
-    if (cleanText(ticket.pnr)) details.push(`PNR: ${cleanText(ticket.pnr)}`);
+    if (ticket.sameFlightForAll !== false && cleanText(ticket.pnr)) details.push(`PNR: ${cleanText(ticket.pnr)}`);
     if (cleanText(ticket.ticketNumber)) {
       details.push(`Ticket Number: ${cleanText(ticket.ticketNumber)}`);
     }
@@ -729,13 +769,13 @@ const buildItemDetails = (booking, item) => {
       details.push(`Passenger Details: ${row}`),
     );
 
-    if (!hasMultiCitySectors) {
+    if (!hasMultiCitySectors && ticket.sameFlightForAll === false) {
       buildPassengerFlightDetails(ticket, topTravelerIndex).forEach((row) =>
         details.push(row),
       );
     }
 
-    buildTicketBaggageDetails(ticket).forEach((row) => details.push(row));
+    if (ticket.sameFlightForAll !== false) buildTicketBaggageDetails(ticket).forEach((row) => details.push(row));
   }
 
   if (type === "visit_visa") {
@@ -744,14 +784,27 @@ const buildItemDetails = (booking, item) => {
     if (cleanText(visa.country)) details.push(`Country: ${cleanText(visa.country)}`);
     if (cleanText(visa.visaType)) details.push(`Visa Type: ${cleanText(visa.visaType)}`);
     if (cleanText(visa.duration)) details.push(`Duration: ${cleanText(visa.duration)}`);
-    if (cleanText(visa.passportNumber)) {
-      details.push(`Passport: ${cleanText(visa.passportNumber)}`);
+    const linkedPassport = cleanText(visa.travelerId?.passportNumber);
+    if (linkedPassport || cleanText(visa.passportNumber)) {
+      details.push(`Passport: ${linkedPassport || cleanText(visa.passportNumber)}`);
     }
-    if (cleanText(visa.reference)) details.push(`Reference: ${cleanText(visa.reference)}`);
+    if (cleanText(visa.reference)) details.push(`Application Reference: ${cleanText(visa.reference)}`);
+    if (cleanText(visa.visaNumber)) details.push(`Visa Number: ${cleanText(visa.visaNumber)}`);
+    if (formatDate(visa.visaExpiry)) details.push(`Visa Expiry: ${formatDate(visa.visaExpiry)}`);
 
-    summarizePassengerRows(visa.travelerVisas, topTravelerIndex).forEach((row) =>
+    const visaTravelers = (visa.travelerVisas || []).map((row) => ({
+      ...row, passportNumber: row.travelerId?.passportNumber || row.passportNumber,
+    }));
+    summarizePassengerRows(visaTravelers, topTravelerIndex).forEach((row) =>
       details.push(`Passenger Visa: ${row}`),
     );
+    visaTravelers.forEach((row, index) => {
+      const values = [
+        cleanText(row.visaNumber) && `Visa Number: ${cleanText(row.visaNumber)}`,
+        formatDate(row.visaExpiry) && `Visa Expiry: ${formatDate(row.visaExpiry)}`,
+      ].filter(Boolean);
+      if (values.length) details.push(`${getPassengerLabel(row, index, topTravelerIndex)}: ${values.join(" | ")}`);
+    });
   }
 
   if (type === "hotel") {
@@ -788,16 +841,105 @@ const buildItemDetails = (booking, item) => {
     if (formatDate(umrah.returnDate)) {
       details.push(`Return Date: ${formatDate(umrah.returnDate)}`);
     }
-    buildUmrahStayDetails(umrah, "makkah").forEach((row) => details.push(row));
-    buildUmrahStayDetails(umrah, "madinah").forEach((row) => details.push(row));
+    if (umrah.packageMode !== "custom_component_package") {
+      const ticket = item.ticketDetails || {};
+      const flights = [
+        ["Outbound", ticket.airlineId, ticket.airline, ticket.flightNumber,
+          ticket.origin, ticket.destination, ticket.departureDateTime, ticket.arrivalDateTime, ticket.outboundBaggage, ticket.outboundPnr],
+        ["Return", ticket.returnAirlineId, ticket.returnAirline, ticket.returnFlightNumber,
+          ticket.returnOrigin, ticket.returnDestination, ticket.returnDateTime, ticket.returnArrivalDateTime, ticket.returnBaggage, ticket.returnPnr],
+      ];
+      for (const [label, airlineId, airline, number, origin, destination, departure, arrival, baggage, pnr] of flights) {
+        const values = [
+          getDisplayName(airlineId, airline),
+          cleanText(number),
+          buildRoute(origin, destination),
+          departure && `Departure: ${formatDateTime(departure)}`,
+          arrival && `Arrival: ${formatDateTime(arrival)}`,
+          cleanBaggage(baggage) && `Baggage: ${cleanBaggage(baggage)}`,
+          cleanText(pnr) && `PNR: ${cleanText(pnr)}`,
+        ].filter(Boolean);
+        if (values.length) details.push(`${label} Flight: ${values.join(" | ")}`);
+      }
+      if (cleanText(ticket.pnr)) details.push(`PNR: ${cleanText(ticket.pnr)}`);
+      if (cleanBaggage(ticket.baggage)) details.push(`Baggage: ${cleanBaggage(ticket.baggage)}`);
+      const visa = item.visaDetails || {};
+      const visaValues = [visa.country, visa.visaType, visa.duration,
+        visa.visaNumber && `Visa Number: ${visa.visaNumber}`,
+        visa.visaExpiry && `Visa Expiry: ${formatDate(visa.visaExpiry)}`].filter(Boolean);
+      if (visaValues.length) details.push(`Visa: ${visaValues.join(" | ")}`);
+      const transport = item.transportDetails || {};
+      const transportValues = [buildRoute(transport.pickup, transport.dropoff),
+        formatDateTime(transport.dateTime), cleanText(transport.vehicleType)].filter(Boolean);
+      if (transportValues.length) details.push(`Transport: ${transportValues.join(" | ")}`);
+    }
+    const customPackage = umrah.packageMode === "custom_component_package";
+    if (!customPackage && Array.isArray(umrah.hotelStays)) {
+      let sequence = 0;
+      for (const stay of umrah.hotelStays) {
+        const values = [
+          cleanText(stay.hotelName) || getDisplayName(stay.hotelId),
+          stay.checkIn && `Check-in: ${formatDate(stay.checkIn)}`,
+          stay.checkOut && `Check-out: ${formatDate(stay.checkOut)}`,
+          formatStayNights(stay.nights),
+          cleanText(stay.confirmationNumber) && `Confirmation: ${cleanText(stay.confirmationNumber)}`,
+        ].filter(Boolean);
+        if (values.length) details.push(`Stay ${++sequence} · ${humanize(stay.city)}: ${values.join(" | ")}`);
+      }
+    } else if (!customPackage || !components.some((component) => component.componentType === "hotel")) {
+      const cities = ["makkah", "madinah"];
+      if (umrah.packageMode !== "custom_component_package" &&
+          umrah.makkahCheckIn && umrah.madinahCheckIn &&
+          new Date(umrah.madinahCheckIn) < new Date(umrah.makkahCheckIn)) cities.reverse();
+      cities.forEach((city) => details.push(...buildUmrahStayDetails(umrah, city)));
+    }
 
-    components.forEach((component) => {
+    components.forEach((component, index) => {
       const componentType = cleanText(component.componentType).toLowerCase();
       const label = cleanText(component.label) || getDisplayName(component.serviceId);
       const hotelName = getDisplayName(component.hotelId);
       const includedLabel = label || hotelName || humanize(componentType);
 
-      if (componentType !== "hotel" && includedLabel) {
+      if (customPackage) {
+        const operations = component.operations || {};
+        const componentLabel = `${index + 1}. ${includedLabel}`;
+        details.push(componentLabel);
+        if (componentType === "hotel") {
+          const pricing = component.hotelPricing || {};
+          const values = [hotelName, humanize(pricing.city),
+            pricing.checkIn && `Check-in: ${formatDate(pricing.checkIn)}`,
+            pricing.checkOut && `Check-out: ${formatDate(pricing.checkOut)}`,
+            formatStayNights(pricing.nights),
+            operations.confirmationNumber && `Confirmation: ${operations.confirmationNumber}`].filter(Boolean);
+          if (values.length) details.push(`Stay ${index + 1}: ${values.join(" | ")}`);
+          buildRoomLines(pricing.roomPricing).forEach((row) => details.push(`Stay ${index + 1} ${row}`));
+        } else if (componentType === "air_ticket") {
+          const addFlight = (label, airline, flightNo, origin, destination, departure, arrival, baggage, pnr) => {
+            const values = [airline, flightNo, buildRoute(origin, destination),
+              departure && `Departure: ${formatDateTime(departure)}`,
+              arrival && `Arrival: ${formatDateTime(arrival)}`,
+              baggage && `Baggage: ${baggage}`, pnr && `PNR: ${pnr}`].filter(Boolean);
+            if (values.length) details.push(`${index + 1}. ${label}: ${values.join(" | ")}`);
+          };
+          addFlight("Outbound Flight", getDisplayName(operations.airlineId, operations.airline), operations.flightNumber,
+            operations.origin, operations.destination, operations.departureDateTime, operations.arrivalDateTime,
+            operations.baggage, operations.pnr);
+          if (operations.journeyType === "round_trip") {
+            addFlight("Return Flight", getDisplayName(operations.returnAirlineId, operations.returnAirline), operations.returnFlightNumber,
+              operations.returnOrigin, operations.returnDestination, operations.returnDateTime, operations.returnArrivalDateTime,
+              operations.returnBaggage, operations.returnPnr);
+          }
+        } else {
+          const values = componentType === "visit_visa"
+            ? [operations.country, operations.visaType, operations.duration,
+                operations.visaNumber && `Visa Number: ${operations.visaNumber}`,
+                operations.visaExpiry && `Visa Expiry: ${formatDate(operations.visaExpiry)}`]
+            : componentType === "transport"
+              ? [buildRoute(operations.pickup, operations.dropoff), formatDateTime(operations.dateTime), operations.vehicleType]
+              : [formatDateTime(operations.dateTime), operations.reference];
+          if (values.some(Boolean)) details.push(`${componentLabel}: ${values.filter(Boolean).join(" | ")}`);
+        }
+      } else if (componentType !== "hotel" && includedLabel) {
         details.push(`Included ${humanize(componentType) || "Service"}: ${includedLabel}`);
       } else if (componentType === "hotel" && label && label !== hotelName) {
         details.push(`Included Hotel: ${label}`);
@@ -825,6 +967,29 @@ const buildItemDetails = (booking, item) => {
       details.push(`Vehicle: ${cleanText(transport.vehicleType)}`);
     }
   }
+
+  const serviceDetails = {
+    appointment: [
+      ["Appointment", formatDateTime(item.appointmentDetails?.dateTime)],
+      ["Location / Center", item.appointmentDetails?.location],
+      ["Reference", item.appointmentDetails?.reference],
+      ["Notes", item.appointmentDetails?.notes],
+    ],
+    token: [
+      ["Token Number", item.tokenDetails?.tokenNumber],
+      ["Token Date", formatDate(item.tokenDetails?.tokenDate)],
+      ["Notes", item.tokenDetails?.notes],
+    ],
+    insurance: [
+      ["Policy Number", item.insuranceDetails?.policyNumber],
+      ["Coverage Start", formatDate(item.insuranceDetails?.coverageStartDate)],
+      ["Coverage Expiry", formatDate(item.insuranceDetails?.coverageExpiryDate)],
+      ["Notes", item.insuranceDetails?.notes],
+    ],
+  }[type] || [];
+  serviceDetails.forEach(([label, value]) => {
+    if (cleanText(value)) details.push(`${label}: ${cleanText(value)}`);
+  });
 
   if (item.description) {
     pushTextLines(details, sanitizeCustomerFacingDescription(item.description));

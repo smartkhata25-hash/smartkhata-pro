@@ -516,64 +516,72 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
       labelKey: 'employees.columns.employee',
       render: (payroll) => payroll.employeeId?.name || '-',
     },
-    { key: 'periodKey', labelKey: 'payroll.columns.period' },
+    { key: 'periodKey', labelKey: 'payroll.columns.period', className: isTravel ? 'w-24' : undefined },
     {
       key: 'netSalary',
+      align: isTravel ? 'right' : undefined,
+      className: isTravel ? 'w-28' : undefined,
       labelKey: 'payroll.columns.netSalary',
       render: (payroll) => formatTravelMoney(payroll.netSalary || 0),
     },
     {
       key: 'paidAmount',
+      align: isTravel ? 'right' : undefined,
+      className: isTravel ? 'w-28' : undefined,
       labelKey: 'payroll.columns.paid',
       render: (payroll) => formatTravelMoney(payroll.paidAmount || 0),
     },
     {
       key: 'remainingDue',
+      align: isTravel ? 'right' : undefined,
+      className: isTravel ? 'w-28' : undefined,
       labelKey: 'payroll.columns.due',
       render: (payroll) => formatTravelMoney(payroll.remainingDue || 0),
     },
     {
       key: 'status',
+      className: isTravel ? 'w-28' : undefined,
       labelKey: 'employees.columns.status',
       render: (payroll) => payroll.status || '-',
     },
     {
       key: 'actions',
       labelKey: 'travel.common.actions',
+      className: isTravel ? 'w-48 text-right' : undefined,
       render: (payroll) => (
-        <div className="flex flex-wrap gap-1.5">
+        <div className={isTravel ? "flex flex-nowrap items-center justify-end gap-1" : "flex flex-wrap gap-1.5"}>
           {recordState === 'inactive' && (
-            <TravelActionButton icon={FaEye} variant="soft" onClick={() => setViewingPayroll(payroll)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaEye} variant="soft" onClick={() => setViewingPayroll(payroll)}>
               {t('travel.common.view')}
             </TravelActionButton>
           )}
           {recordState === 'inactive' && canEdit && (
-            <TravelActionButton icon={FaRedo} variant="success" onClick={() => handleRestorePayroll(payroll)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaRedo} variant="success" onClick={() => handleRestorePayroll(payroll)}>
               {t('payroll.restore')}
             </TravelActionButton>
           )}
           {recordState === 'active' && canPay && Number(payroll.remainingDue || 0) > 0 && (
-            <TravelActionButton icon={FaMoneyBillWave} variant="success" onClick={() => openPayForm(payroll)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaMoneyBillWave} variant="success" onClick={() => openPayForm(payroll)}>
               {t('payroll.pay')}
             </TravelActionButton>
           )}
           {recordState === 'active' && canEdit && (
-            <TravelActionButton icon={FaEdit} variant="secondary" onClick={() => openEditPayroll(payroll)}>
+            <TravelActionButton iconOnly={isTravel} iconVariant="edit" icon={FaEdit} variant="secondary" onClick={() => openEditPayroll(payroll)}>
               {t('travel.common.edit')}
             </TravelActionButton>
           )}
           {recordState === 'active' && canPrint && (
             <>
-              <TravelActionButton icon={FaPrint} variant="soft" onClick={() => openPrint(`/payroll/${payroll._id}/print`)}>
+              <TravelActionButton iconOnly={isTravel} icon={FaPrint} variant="soft" onClick={() => openPrint(`/payroll/${payroll._id}/print`)}>
                 {t('travel.common.print')}
               </TravelActionButton>
-              <TravelActionButton icon={FaDownload} variant="secondary" onClick={() => downloadPdf(`/payroll/${payroll._id}/pdf`, `Salary-${payroll.periodKey}.pdf`)}>
+              <TravelActionButton iconOnly={isTravel} title={isTravel ? t('payroll.downloadPdf') : undefined} icon={FaDownload} variant="secondary" onClick={() => downloadPdf(`/payroll/${payroll._id}/pdf`, `Salary-${payroll.periodKey}.pdf`)}>
                 PDF
               </TravelActionButton>
             </>
           )}
           {recordState === 'active' && canDelete && (
-            <TravelActionButton icon={FaTrash} variant="danger" onClick={() => handleVoidPayroll(payroll)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaTrash} variant="danger" onClick={() => handleVoidPayroll(payroll)}>
               {t('travel.common.delete')}
             </TravelActionButton>
           )}
@@ -591,11 +599,15 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     { key: 'kind', labelKey: 'payroll.columns.type' },
     {
       key: 'amount',
+      align: isTravel ? 'right' : undefined,
+      className: isTravel ? 'w-28' : undefined,
       labelKey: 'payroll.columns.amount',
       render: (entry) => formatTravelMoney(entry.amount || 0),
     },
     {
       key: 'outstandingAmount',
+      align: isTravel ? 'right' : undefined,
+      className: isTravel ? 'w-28' : undefined,
       labelKey: 'payroll.columns.outstanding',
       render: (entry) => formatTravelMoney(entry.outstandingAmount || 0),
     },
@@ -607,20 +619,21 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     {
       key: 'actions',
       labelKey: 'travel.common.actions',
+      className: isTravel ? 'w-32 text-right' : undefined,
       render: (entry) => (
-        <div className="flex flex-wrap gap-1.5">
+        <div className={isTravel ? "flex flex-nowrap items-center justify-end gap-1" : "flex flex-wrap gap-1.5"}>
           {isTravel && canEdit && entry.journalEntryId && !Number(entry.recoveredAmount || 0) && !entry.recoveryHistory?.length && (
-            <TravelActionButton icon={FaEdit} variant="secondary" onClick={() => openEditAdvance(entry)}>
+            <TravelActionButton iconOnly={isTravel} iconVariant="edit" icon={FaEdit} variant="secondary" onClick={() => openEditAdvance(entry)}>
               {t('travel.common.edit')}
             </TravelActionButton>
           )}
           {canPay && Number(entry.outstandingAmount || 0) > 0 && (
-            <TravelActionButton icon={FaMoneyBillWave} variant="success" onClick={() => openRecoveryForm(entry)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaMoneyBillWave} variant="success" onClick={() => openRecoveryForm(entry)}>
               {t('payroll.recover')}
             </TravelActionButton>
           )}
           {canDelete && (
-            <TravelActionButton icon={FaTrash} variant="danger" onClick={() => handleVoidAdvanceLoan(entry)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaTrash} variant="danger" onClick={() => handleVoidAdvanceLoan(entry)}>
               {t('travel.common.delete')}
             </TravelActionButton>
           )}
@@ -661,27 +674,20 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
     { name: 'notes', labelKey: 'employees.fields.notes', type: 'textarea', fullWidth: true },
   ];
 
-  return (
-    <TravelMasterPageFrame
-      titleKey={moduleScope === 'travel' ? 'travel.payroll.title' : 'payroll.title'}
-      subtitleKey={moduleScope === 'travel' ? 'travel.payroll.subtitle' : 'payroll.subtitle'}
-      actions={
-        <>
-          {canCreate && (
-            <TravelActionButton icon={FaPlus} onClick={openCreatePayroll}>
-              {t('payroll.add')}
-            </TravelActionButton>
-          )}
-          {canCreate && (
-            <TravelActionButton icon={FaPlus} variant="secondary" onClick={openCreateAdvance}>
-              {t('payroll.addAdvanceLoan')}
-            </TravelActionButton>
-          )}
-        </>
-      }
-      filters={
-        <TravelMasterToolbar>
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+  const payrollActions = canCreate && (
+    <>
+      <TravelActionButton icon={FaPlus} onClick={openCreatePayroll}>
+        {t('payroll.add')}
+      </TravelActionButton>
+      <TravelActionButton icon={FaPlus} variant="secondary" onClick={openCreateAdvance}>
+        {t('payroll.addAdvanceLoan')}
+      </TravelActionButton>
+    </>
+  );
+
+  const payrollFilters = (
+    <>
+          <div className={`inline-flex rounded-lg border border-slate-200 bg-white p-1 ${isTravel ? 'max-w-full flex-wrap' : ''}`}>
             {['payroll', 'advance'].map((tab) => (
               <button
                 key={tab}
@@ -703,17 +709,42 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
               ]}
             />
           )}
-        </TravelMasterToolbar>
-      }
+    </>
+  );
+
+  return (
+    <TravelMasterPageFrame
+      embedded={isTravel}
+      className={isTravel ? 'min-h-full overflow-x-hidden bg-gradient-to-br from-slate-50 via-white to-cyan-50/60 px-3 pb-3 pt-1.5 sm:px-4 md:px-5 lg:px-6' : ''}
+      titleKey="payroll.title"
+      subtitleKey={isTravel ? undefined : 'payroll.subtitle'}
+      actions={isTravel ? null : payrollActions}
+      filters={isTravel ? null : <TravelMasterToolbar>{payrollFilters}</TravelMasterToolbar>}
     >
-      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {isTravel && (
+        <section className="mb-2 rounded-lg border border-cyan-100 bg-white shadow-sm">
+          <div className="h-0.5 rounded-t-lg bg-gradient-to-r from-cyan-500 via-blue-500 to-emerald-500" />
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 md:px-4">
+            <h1 className="text-lg font-extrabold leading-tight text-slate-950 md:text-xl">
+              {t('travel.payroll.title')}
+            </h1>
+            {payrollFilters}
+            {canCreate && (
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 lg:ms-auto">
+                {payrollActions}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+      <div className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 ${isTravel ? 'mb-2 gap-2' : 'mb-3 gap-3'}`}>
         {[
           ['employees.summary.payable', formatTravelMoney(summary?.totalPayable || 0)],
           ['employees.summary.recoverable', formatTravelMoney(summary?.totalRecoverable || 0)],
           ['employees.summary.advanceOutstanding', formatTravelMoney(summary?.advanceOutstanding || 0)],
           ['employees.summary.loanOutstanding', formatTravelMoney(summary?.loanOutstanding || 0)],
         ].map(([labelKey, value]) => (
-          <div key={labelKey} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
+          <div key={labelKey} className={`rounded-lg border border-slate-200 bg-white shadow-sm ${isTravel ? 'px-3 py-2' : 'p-3'}`}>
             <p className="text-xs font-extrabold uppercase tracking-normal text-slate-400">{t(labelKey)}</p>
             <p className="mt-1 text-lg font-black text-slate-950">{value}</p>
           </div>
@@ -732,6 +763,8 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
         </div>
       ) : activeTab === 'payroll' ? (
         <TravelMasterList
+          compact={isTravel}
+          tableWidthClass="min-w-[850px]"
           columns={payrollColumns}
           records={payrolls}
           emptyKey="payroll.empty"
@@ -741,15 +774,16 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <TravelCardLine labelKey="payroll.columns.period" value={payroll.periodKey} />
                 <TravelCardLine labelKey="payroll.columns.due" value={formatTravelMoney(payroll.remainingDue || 0)} />
+                {isTravel && <TravelCardLine labelKey="employees.columns.status" value={payroll.status || '-'} />}
               </div>
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className={isTravel ? "mt-3 flex flex-nowrap items-center gap-1" : "mt-3 flex flex-wrap gap-1.5"}>
                 {recordState === 'inactive' && (
-                  <TravelActionButton icon={FaEye} variant="soft" onClick={() => setViewingPayroll(payroll)}>
+                  <TravelActionButton iconOnly={isTravel} icon={FaEye} variant="soft" onClick={() => setViewingPayroll(payroll)}>
                     {t('travel.common.view')}
                   </TravelActionButton>
                 )}
                 {recordState === 'inactive' && canEdit && (
-                  <TravelActionButton icon={FaRedo} variant="success" onClick={() => handleRestorePayroll(payroll)}>
+                  <TravelActionButton iconOnly={isTravel} icon={FaRedo} variant="success" onClick={() => handleRestorePayroll(payroll)}>
                     {t('payroll.restore')}
                   </TravelActionButton>
                 )}
@@ -759,6 +793,8 @@ const EmployeePayrollPage = ({ moduleScope = 'trading' }) => {
         />
       ) : (
         <TravelMasterList
+          compact={isTravel}
+          tableWidthClass="min-w-[730px]"
           columns={advanceColumns}
           records={advanceLoans}
           emptyKey="payroll.advanceEmpty"

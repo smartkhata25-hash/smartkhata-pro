@@ -18,6 +18,7 @@ import { fetchTravelDashboardSummary as fetchTravelDashboardWorkspaceSummary } f
 import { fetchTravelReminderSummary as fetchTravelReminderWorkspaceSummary } from '../services/travelReminderService';
 
 import { isTravelContext } from '../utils/travelContext';
+import '../components/weaving/WeavingTables.css';
 import { isWeavingContext } from '../utils/weavingContext';
 import { isInstallmentsContext } from '../utils/installmentsContext';
 import { clearInstallmentsMasterCache } from '../utils/installmentsMasterCache';
@@ -776,7 +777,7 @@ const MainLayout = () => {
 
         {/* ================= MAIN CONTENT ================= */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className={isWeavingWorkspace ? "weaving-screen min-w-0 flex-1 overflow-y-auto" : "min-w-0 flex-1 overflow-y-auto"}>
             {offlineFallback ?? <Outlet context={outletContext} />}
           </div>
         </div>

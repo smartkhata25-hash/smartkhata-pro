@@ -82,6 +82,7 @@ app.use(
   require("./routes/travelPurchaseInvoiceRoutes"),
 );
 app.use("/api/travel/print", require("./routes/travelPrintRoutes"));
+app.use("/api/travel/umrah-vouchers", require("./routes/umrahVoucherRoutes"));
 app.use("/api/travel/refunds", require("./routes/travelRefundRoutes"));
 app.use("/api/travel/payments", require("./routes/travelPaymentRoutes"));
 app.use("/api/travel/reminders", require("./routes/travelReminderRoutes"));

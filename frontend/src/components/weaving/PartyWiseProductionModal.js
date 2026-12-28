@@ -4,10 +4,11 @@ import { t } from '../../i18n/i18n';
 import { listWeavingContracts } from '../../services/weavingOperationsService';
 import { hasPermission } from '../../utils/permissionHelper';
 import { getOperationalProgress } from './WeavingProductionContext';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 
 const tr = (key) => t(`weaving.partyProduction.${key}`);
 const numeric = (value) => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
-const format = (value) => numeric(value) === null ? '-' : Number(value).toLocaleString('en-GB', { maximumFractionDigits: 3 });
+const format = (value) => numeric(value) === null ? '-' : formatWeavingNumber(value);
 const columns = ['party', 'contract', 'type', 'quality', 'target', 'gross', 'aGrade', 'bGrade', 'rejected', 'external', 'supplied', 'gap'];
 const control = 'h-10 rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100';
 

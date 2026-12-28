@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
+import { formatWeavingCount } from '../../utils/weaving/numberDisplay';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   FaBalanceScale,
@@ -929,7 +930,7 @@ const WeavingEmployeeFinancePage = () => {
               <div className="min-w-0">
                 <p className="truncate text-[10px] font-black uppercase text-slate-700">Active</p>
                 <p className="truncate text-sm font-black text-slate-950">
-                  {summary.activeCount.toLocaleString('en-GB')}
+                  {formatWeavingCount(summary.activeCount)}
                 </p>
               </div>
             </div>
@@ -993,7 +994,7 @@ const WeavingEmployeeFinancePage = () => {
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
         <div className="overflow-auto">
-          <table className="min-w-[1100px] w-full table-fixed border-collapse text-left text-sm">
+          <table data-wv-grid="finance" data-wv-actions="" className="min-w-[1100px] w-full table-fixed border-collapse text-left text-sm">
             <thead className="bg-slate-900 text-[11px] font-black uppercase tracking-normal text-white">
               <tr>
                 <th className="w-[18%] border border-slate-700 px-3 py-2.5">

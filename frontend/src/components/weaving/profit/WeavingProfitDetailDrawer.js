@@ -5,11 +5,12 @@ import { FaChevronLeft, FaChevronRight, FaSpinner, FaTimes } from 'react-icons/f
 
 import { t } from '../../../i18n/i18n';
 import { useWeavingFeedback } from '../WeavingFeedbackModal';
+import { formatWeavingNumber } from '../../../utils/weaving/numberDisplay';
 
 const number = (value) =>
   value === null || value === undefined
     ? '\u2014'
-    : Number(value || 0).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+    : formatWeavingNumber(value);
 
 const money = (value) =>
   value === null || value === undefined ? '\u2014' : `${t('currency.rs')} ${formatMoneyDisplay(value)}`;

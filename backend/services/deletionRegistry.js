@@ -10,7 +10,7 @@ const ownership = {
     "Supplier", "TravelAirline", "TravelAirport", "TravelBooking", "TravelCity",
     "TravelCurrencySetting", "Traveler", "TravelHotel", "TravelRefund",
     "TravelReminder", "TravelReminderSettings", "TravelService", "TravelServiceCategory",
-    "TravelVendorReturn", "WhatsAppTemplate",
+    "TravelVendorReturn", "UmrahVoucher", "WhatsAppTemplate",
     "WeavingAttendance", "WeavingAttendanceCorrection", "WeavingBeam", "WeavingBeamSet",
     "WeavingContract", "WeavingCostSnapshot", "WeavingDepartment", "WeavingFabricMovement",
     "WeavingFabricQuality", "WeavingFoldingEntry", "WeavingGodown", "WeavingItem",
@@ -24,6 +24,7 @@ const ownership = {
     "WeavingYarnMovement",
   ],
   createdBy: ["Customer", "Invoice", "JournalEntry", "PurchaseReturn", "Quotation", "RefundInvoice"],
+  _id: ["UmrahVoucherProfile"],
   businessOwnerId: [
     "ActivityLog", "InstallmentsAccountEntry", "InstallmentsCommittee", "InstallmentsInvoice",
     "InstallmentsLedgerEntry", "InstallmentsMember", "InstallmentsPaymentAccount",

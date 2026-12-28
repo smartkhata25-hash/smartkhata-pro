@@ -48,6 +48,7 @@ const PAGE_DEFAULTS = {
   toDate: '',
   balance: '',
   datePreset: '',
+  dashboardScope: '',
   page: '1',
   selectedId: '',
 };
@@ -59,6 +60,7 @@ const URL_FILTER_FIELDS = [
   'toDate',
   'balance',
   'datePreset',
+  'dashboardScope',
   'page',
 ];
 
@@ -360,6 +362,7 @@ const TravelBookingsPage = () => {
             toDate: pageMemory.toDate,
             balance: pageMemory.balance,
             datePreset: pageMemory.datePreset,
+            dashboardScope: pageMemory.dashboardScope,
             page: currentPage,
             limit: PAGE_SIZE,
           },
@@ -392,6 +395,7 @@ const TravelBookingsPage = () => {
       currentPage,
       pageMemory.balance,
       pageMemory.datePreset,
+      pageMemory.dashboardScope,
       pageMemory.fromDate,
       pageMemory.search,
       pageMemory.serviceType,

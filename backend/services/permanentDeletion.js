@@ -23,10 +23,31 @@ function isOwner(user) {
   return [undefined, null, "", "owner"].includes(user.accountRole) && !user.businessOwnerId;
 }
 
+const availableLease = (now, recovery = false) => [
+  { status: { $in: recovery ? ["pending"] : ["pending", "failed"] } },
+  { status: "deleting", $or: [{ leaseUntil: { $lte: now } }, { leaseUntil: null }] },
+];
+const ownedLease = (_id, lease) => ({ _id, lease, status: "deleting", leaseUntil: { $gt: new Date() } });
+
+function deletionStatus(item, now = new Date()) {
+  let state = item.status;
+  if (item.status === "deleting" && !(item.leaseUntil > now)) state = "interrupted";
+  if (item.recoveryBlocked && ["pending", "interrupted"].includes(state)) state = "failed";
+  const authorizedCollections = String(item._id) === String(item.tenantId) ? businessRecords.length : 0;
+  return {
+    _id: item._id, tenantId: item.tenantId, administratorId: item.administratorId,
+    status: item.status, state, retryable: ["failed", "interrupted"].includes(state),
+    completedCollections: item.finishedCollections?.length ?? (item.status === "deleted" ? null : 0),
+    totalCollections: authorizedCollections, lastProgressAt: item.lastProgressAt || item.updatedAt,
+    createdAt: item.createdAt, completedAt: item.completedAt, storage: item.storage,
+    counts: item.counts, failure: item.failure,
+  };
+}
+
 async function inspectTarget(targetId, adminId, session = null) {
   if (!mongoose.isObjectIdOrHexString(targetId)) throw refusal("Invalid user ID.", 400);
-  const target = await User.findById(targetId).session(session).lean();
-  if (!target) throw refusal("User not found.", 404);
+  const target = await User.findById(targetId).select("+activeOperations").session(session).lean();
+  if (!target || target.isDeleted) throw refusal("User not found.", 404);
   if (String(target._id) === String(adminId) || target.role !== "staff") {
     throw refusal("Privileged accounts cannot be permanently deleted.", 403);
   }
@@ -36,12 +57,12 @@ async function inspectTarget(targetId, adminId, session = null) {
   if (!owner && (target.accountRole !== "staff" || !target.businessOwnerId)) {
     throw refusal("Account ownership could not be verified.");
   }
-  const tenant = owner ? target : await User.findById(target.businessOwnerId).session(session).lean();
+  const tenant = owner ? target : await User.findById(target.businessOwnerId).select("+activeOperations").session(session).lean();
   if (!tenant || !isOwner(tenant) || (!owner && (tenant.deletionPending || tenant.isDeleted || tenant.deletionHold))) {
     throw refusal("The business owner is unavailable or subject to a deletion hold.");
   }
 
-  const linked = await User.find({ businessOwnerId: target._id }).session(session).lean();
+  const linked = await User.find({ businessOwnerId: target._id }).select("+activeOperations").session(session).lean();
   if (linked.length && (!owner || linked.some((user) =>
     user.accountRole !== "staff" || user.role !== "staff" || user.deletionHold || user.deletionPending
   ))) {
@@ -60,6 +81,12 @@ async function inspectTarget(targetId, adminId, session = null) {
 
 async function preview(targetId, adminId, storageProvider = storage) {
   const { target, tenant, owner, linked, ids } = await inspectTarget(targetId, adminId);
+  const audit = await UserDeletion.findById(target._id).lean();
+  if (target.deletionPending && audit) return {
+    ...deletionStatus(audit), id: target._id, name: target.name, email: target.email,
+    accountType: owner ? "Business owner" : "Staff", modules: [], staffCount: linked.length,
+    retentionNotice: storage.retentionNotice,
+  };
   const counts = [];
   if (owner) {
     for (const { model, field } of businessRecords) {
@@ -77,7 +104,6 @@ async function preview(targetId, adminId, storageProvider = storage) {
     inventory.backupCount += scope.backupCount;
     inventory.storageBytes += scope.storageBytes;
   }
-  const audit = await UserDeletion.findById(target._id).select("status failure").lean();
   return {
     id: target._id, tenantId: tenant._id, name: target.name, email: target.email,
     accountType: owner ? "Business owner" : "Staff",
@@ -88,8 +114,30 @@ async function preview(targetId, adminId, storageProvider = storage) {
   };
 }
 
-async function stage(targetId, adminId, email, tenantId) {
+async function verifyAdministrator(adminId, session = null) {
+  const admin = await User.findById(adminId).session(session).lean();
+  if (!admin || admin.role !== "admin" || !isOwner(admin) || admin.isDeleted ||
+      admin.adminBlocked || admin.deletionPending) throw refusal("Administrator authority could not be verified.", 403);
+}
+
+async function verifyStaged(plan, tenantId, adminId, email, environment, session = null) {
+  const { target, tenant, ids, linked, owner } = plan;
+  const audit = await UserDeletion.findById(target._id).select("+authorization").session(session).lean();
+  if (!audit || !target.deletionPending || String(audit.tenantId) !== tenantId || audit.status === "deleted" ||
+      [target, ...linked].some((user) => !user.adminBlocked || user.activeOperations?.length) ||
+      (!owner && tenant.activeOperations?.length)) throw refusal("Deletion state requires review.");
+  if (environment && (audit.authorization?.environment !== environment || audit.authorization.email !== email ||
+      audit.authorization.members !== ids.map(String).sort().join(",") ||
+      String(audit.administratorId) !== adminId || audit.storage?.status !== "cleaned" ||
+      !["pending", "deleting"].includes(audit.status) ||
+      (audit.status === "deleting" && audit.leaseUntil > new Date()))) {
+    throw refusal("Stored deletion authorization requires review.", 403);
+  }
+}
+
+async function stage(targetId, adminId, email, tenantId, environment, recovery) {
   return mongoose.connection.transaction(async (session) => {
+    await verifyAdministrator(adminId, session);
     await touchCloudAuthority(tenantId, session);
     const plan = await inspectTarget(targetId, adminId, session);
     const { target, tenant, ids, linked, owner } = plan;
@@ -97,10 +145,10 @@ async function stage(targetId, adminId, email, tenantId) {
       throw refusal("The target email or business identity no longer matches the preview.", 400);
     }
     if (target.deletionPending) {
-      const audit = await UserDeletion.findById(target._id).session(session).lean();
-      if (!audit || String(audit.tenantId) !== tenantId) throw refusal("Deletion state requires review.");
+      await verifyStaged(plan, tenantId, adminId, email, recovery ? environment : null, session);
       return;
     }
+    if (recovery) throw refusal("The account deletion lock is missing.");
 
     // Serialize against authenticated work, login provisioning, backup and restore.
     // For a staff target, also serialize against in-flight owner staff management.
@@ -140,31 +188,117 @@ async function stage(targetId, adminId, email, tenantId) {
     }
     await UserDeletion.create([{
       _id: target._id, administratorId: adminId, tenantId: tenant._id,
-      status: "pending", counts,
+      status: "pending", counts, lastProgressAt: new Date(),
+      ...(environment && { authorization: { environment, email, members: ids.map(String).sort().join(",") } }),
     }], { session });
   });
 }
 
-async function execute({ targetId, adminId, email, tenantId, background = false }, storageProvider = storage) {
+let verifiedEnvironment;
+
+const recoveryScope = (environment) => ({
+  "authorization.environment": environment, "storage.status": "cleaned",
+  recoveryAttempts: { $lt: 3 },
+});
+
+function startRecovery(verifiedLoopback, env = process.env) {
+  const environment = env.SMARTKHATA_DELETION_RECOVERY_ID;
+  const connection = mongoose.connection;
+  if (!verifiedLoopback || env.SMARTKHATA_DELETION_RECOVERY !== "true" ||
+      env.SMARTKHATA_OFFLINE_HOST_MODE !== "isolated-loopback" ||
+      connection.readyState !== 1 || connection.name !== "smartkhata_authority_test" ||
+      connection.host !== "127.0.0.1" || !/^[a-f0-9]{32}$/.test(environment || "")) return;
+  const client = connection.getClient();
+  if (client?.options?.directConnection !== true) return;
+  const binding = () => connection.readyState === 1 && connection.getClient() === client &&
+    connection.name === "smartkhata_authority_test" && connection.host === "127.0.0.1" &&
+    env.SMARTKHATA_OFFLINE_HOST_MODE === "isolated-loopback" && env.SMARTKHATA_DELETION_RECOVERY === "true" &&
+    env.SMARTKHATA_DELETION_RECOVERY_ID === environment
+    ? environment : null;
+  verifiedEnvironment = binding;
+  let stopped = false;
+  let timer;
+  let active;
+
+  async function recover() {
+    if (!binding() || stopped) return;
+    const query = {
+      ...recoveryScope(environment),
+      recoveryBlocked: { $ne: true },
+      $or: availableLease(new Date(), true),
+    };
+    const jobs = await UserDeletion.find(query).select("+authorization").sort({ leaseUntil: 1 }).limit(1).lean();
+    const job = jobs[0];
+    if (!job || stopped || !binding()) return;
+    try {
+      await execute({ targetId: job._id, tenantId: job.tenantId, adminId: job.administratorId,
+        email: job.authorization?.email, recovery: true });
+    } catch (error) {
+      // Do not change lease eligibility: another worker may already hold the financial
+      // exclusion and be about to claim this job. A successful claim clears the diagnostic.
+      await UserDeletion.updateOne({ ...query, _id: job._id, lease: job.lease ?? null }, {
+        $set: { recoveryBlocked: true,
+          failure: error.status ? error.message : `Automatic recovery stopped (${diagnosticCode(error)}).` },
+      });
+    }
+  }
+
+  function schedule(delay) {
+    timer = setTimeout(() => {
+      active = recover().catch((error) => console.error("Deletion recovery scan failed:", diagnosticCode(error)))
+        .finally(() => { if (!stopped) schedule(5 * 60 * 1000); });
+    }, delay);
+    timer.unref();
+  }
+  schedule(5000);
+  return async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await active;
+    if (verifiedEnvironment === binding) verifiedEnvironment = null;
+  };
+}
+
+async function execute({ targetId, adminId, email, tenantId, background = false, recovery = false }, storageProvider = storage) {
+  if (![targetId, adminId, tenantId].every((id) => mongoose.isObjectIdOrHexString(id))) {
+    throw refusal("Invalid deletion identity.", 400);
+  }
+  targetId = String(targetId).toLowerCase();
+  adminId = String(adminId).toLowerCase();
+  tenantId = String(tenantId).toLowerCase();
+  const environment = verifiedEnvironment?.();
+  if (recovery && !environment) throw refusal("Automatic deletion recovery is unavailable.", 403);
+  if (recovery) {
+    await verifyAdministrator(adminId);
+    const plan = await inspectTarget(targetId, adminId);
+    if (plan.target.email !== email || String(plan.tenant._id) !== tenantId) {
+      throw refusal("The target email or business identity no longer matches the request.", 400);
+    }
+    await verifyStaged(plan, tenantId, adminId, email, environment);
+  }
   let acknowledge;
   const started = new Promise((resolve) => { acknowledge = resolve; });
   const cleanup = withConnectedFinancialExclusion(tenantId, async () => {
-    await stage(targetId, adminId, email, tenantId);
-    targetId = String(new mongoose.Types.ObjectId(targetId));
+    await stage(targetId, adminId, email, tenantId, environment, recovery);
     const lease = randomUUID();
     const leaseUntil = () => new Date(Date.now() + 15 * 60 * 1000);
     const audit = await UserDeletion.findOneAndUpdate({
-      _id: targetId,
-      $or: [{ status: { $in: ["pending", "failed"] } }, { status: "deleting", leaseUntil: { $lt: new Date() } }],
+      _id: targetId, tenantId, $or: availableLease(new Date(), recovery),
+      ...(recovery && recoveryScope(environment)),
     }, {
       $set: { status: "deleting", lease, leaseUntil: leaseUntil() },
-      $unset: { failure: 1 },
+      $unset: { failure: 1, recoveryBlocked: 1 },
+      ...(recovery && { $inc: { recoveryAttempts: 1 } }),
     }, { returnDocument: "after" }).lean();
     if (!audit) throw refusal("Deletion is already running. Check deletion history.");
     acknowledge({ _id: targetId, status: "deleting" });
-    return runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUntil, storageProvider });
-  }, { pristine: true }).catch((error) => {
-    if (error.code === "AUTHORITY_CONFLICT") throw refusal("Financial authority and retained accounting evidence require review before permanent deletion.");
+    return runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUntil, storageProvider, recovery });
+  }, { pristine: true }).catch(async (error) => {
+    if (error.code === "AUTHORITY_CONFLICT") {
+      const failure = "Financial authority and retained accounting evidence require review before permanent deletion.";
+      await UserDeletion.updateOne({ _id: targetId, tenantId, $or: availableLease(new Date()) }, { $set: { failure } });
+      throw refusal(failure);
+    }
     throw error;
   });
   if (!background) return cleanup;
@@ -172,7 +306,7 @@ async function execute({ targetId, adminId, email, tenantId, background = false 
   return Promise.race([started, cleanup]);
 }
 
-async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUntil, storageProvider }) {
+async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUntil, storageProvider, recovery }) {
   let step = "storage cleanup";
   try {
     const checkpoint = async () => {
@@ -181,11 +315,12 @@ async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUnti
         deletionHold: true,
       });
       if (held) throw refusal("Account deletion is paused because of a deletion hold.");
-      const result = await UserDeletion.updateOne({ _id: targetId, lease }, { $set: { leaseUntil: leaseUntil() } });
+      const result = await UserDeletion.updateOne(ownedLease(targetId, lease), { $set: { leaseUntil: leaseUntil() } });
       if (!result.matchedCount) throw refusal("Deletion worker lost its lease.");
     };
     let storageResult = audit.storage;
     if (storageResult?.status !== "cleaned") {
+      if (recovery) throw refusal("Storage cleanup requires manual review.");
       await checkpoint();
       const { ids } = await inspectTarget(targetId, adminId);
       for (const id of ids) {
@@ -193,11 +328,14 @@ async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUnti
         if (scope?.status !== "cleaned") throw new Error("Storage cleanup could not be verified");
       }
       storageResult = { status: "cleaned", retentionNotice: storage.retentionNotice };
-      const saved = await UserDeletion.updateOne({ _id: targetId, lease }, { $set: { storage: storageResult } });
+      const saved = await UserDeletion.updateOne(ownedLease(targetId, lease),
+        { $set: { storage: storageResult, lastProgressAt: new Date() } });
       if (!saved.matchedCount) throw refusal("Deletion worker lost its lease.");
     }
     if (String(audit.tenantId) === targetId) {
+      const finished = new Set(audit.finishedCollections);
       for (const { model, field } of businessRecords) {
+        if (finished.has(model.modelName)) continue;
         step = `database cleanup for ${model.modelName}`;
         await cleanCollection({ model, field, targetId, lease, leaseUntil });
       }
@@ -205,10 +343,14 @@ async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUnti
     step = "account and notification cleanup";
     const result = await mongoose.connection.transaction(async (session) => {
       await touchCloudAuthority(tenantId, session);
-      const current = await UserDeletion.findOne({ _id: targetId, lease }).session(session).lean();
+      const current = await UserDeletion.findOne(ownedLease(targetId, lease)).session(session).lean();
       if (!current) throw refusal("Deletion worker lost its lease.");
-      const { target, ids } = await inspectTarget(targetId, adminId, session);
-      if (!target.deletionPending) throw refusal("Deletion lock is missing.");
+      const { target, tenant, ids, linked } = await inspectTarget(targetId, adminId, session);
+      if (!target.deletionPending || String(tenant._id) !== tenantId || current.storage?.status !== "cleaned" ||
+          [target, ...linked].some((user) => !user.adminBlocked || user.activeOperations?.length) ||
+          (targetId === tenantId && !businessRecords.every(({ model }) => current.finishedCollections?.includes(model.modelName)))) {
+        throw refusal("Required deletion checkpoints or account locks are missing.");
+      }
       const counts = { ...current.counts };
       const notifications = await Notification.deleteMany({ userId: { $in: ids } }).session(session);
       counts.Notification = notifications.deletedCount;
@@ -216,10 +358,12 @@ async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUnti
       const users = await User.deleteMany({ _id: { $in: ids }, role: "staff" }).session(session);
       if (users.deletedCount !== ids.length) throw refusal("Account membership changed during deletion.");
       counts.User = users.deletedCount;
-      return UserDeletion.findOneAndUpdate({ _id: targetId, lease }, {
-        $set: { status: "deleted", counts, completedAt: new Date() },
-        $unset: { lease: 1, leaseUntil: 1, finishedCollections: 1 },
-      }, { session, returnDocument: "after" }).select("-lease -leaseUntil -finishedCollections").lean();
+      const completed = await UserDeletion.findOneAndUpdate(ownedLease(targetId, lease), {
+        $set: { status: "deleted", counts, completedAt: new Date(), lastProgressAt: new Date() },
+        $unset: { lease: 1, leaseUntil: 1, authorization: 1 },
+      }, { session, returnDocument: "after" }).lean();
+      if (!completed) throw refusal("Deletion worker lost its lease.");
+      return deletionStatus(completed);
     });
     clearProgress(targetId);
     if (String(targetId) === String(tenantId)) {
@@ -232,8 +376,10 @@ async function runCleanup({ targetId, tenantId, adminId, audit, lease, leaseUnti
     const detail = error.status === 409 ? error.message : diagnosticCode(error);
     const failure = `${step} failed (${detail}).`;
     const failureState = { status: "failed", failure };
-    if (step === "storage cleanup") failureState.storage = { status: "incomplete", retentionNotice: storage.retentionNotice };
-    await UserDeletion.updateOne({ _id: targetId, lease }, {
+    if (step === "storage cleanup" && audit.storage?.status !== "cleaned") {
+      failureState.storage = { status: "incomplete", retentionNotice: storage.retentionNotice };
+    }
+    await UserDeletion.updateOne(ownedLease(targetId, lease), {
       $set: failureState,
       $unset: { lease: 1, leaseUntil: 1 },
     });
@@ -252,7 +398,7 @@ async function cleanCollection({ model, field, targetId, lease, leaseUntil }) {
   while (!finished) {
     finished = await mongoose.connection.transaction(async (session) => {
       await touchCloudAuthority(targetId, session);
-      const auditFilter = { _id: targetId, lease };
+      const auditFilter = ownedLease(targetId, lease);
       const job = await UserDeletion.findOne(auditFilter).session(session).lean();
       if (!job) throw refusal("Deletion worker lost its lease.");
       if (job.finishedCollections?.includes(model.modelName)) return true;
@@ -265,14 +411,15 @@ async function cleanCollection({ model, field, targetId, lease, leaseUntil }) {
         : { deletedCount: 0 };
       if (removed.deletedCount !== rows.length) throw refusal("The matched business records changed during cleanup.");
       const update = {
-        $set: { leaseUntil: leaseUntil() },
+        $set: { leaseUntil: leaseUntil(), lastProgressAt: new Date() },
         $inc: { [`counts.${model.modelName}`]: removed.deletedCount },
       };
       if (rows.length < 500) update.$addToSet = { finishedCollections: model.modelName };
-      await UserDeletion.updateOne(auditFilter, update, { session });
+      const saved = await UserDeletion.updateOne(ownedLease(targetId, lease), update, { session });
+      if (!saved.matchedCount) throw refusal("Deletion worker lost its lease.");
       return rows.length < 500;
     });
   }
 }
 
-module.exports = { preview, execute, refusal };
+module.exports = { preview, execute, refusal, deletionStatus, startRecovery };

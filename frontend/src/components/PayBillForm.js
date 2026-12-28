@@ -25,11 +25,10 @@ const PayBillForm = () => {
   const [parties, setParties] = useState([]);
   const [selectedSupplierType, setSelectedSupplierType] = useState('supplier');
   const [accounts, setAccounts] = useState([]);
-  const [supplierLedger, setSupplierLedger] = useState([]);
+  const [ledgerResult, setLedgerResult] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
-  const [ledgerLoading, setLedgerLoading] = useState(false);
 
   const [existingAttachments, setExistingAttachments] = useState([]);
   const [attachments, setAttachments] = useState([]);
@@ -37,7 +36,7 @@ const PayBillForm = () => {
 
   const fileInputRef = useRef(null);
   const createRequestKey = useRef(null);
-  const printRef = useRef();
+  const ledgerScrollRef = useRef(null);
 
   const [formData, setFormData] = useState({
     supplier: '',
@@ -79,39 +78,6 @@ const PayBillForm = () => {
   const canViewPayBills = hasPermission('pay_bills.view');
   const canCreatePayBills = hasPermission('pay_bills.create');
   const canEditPayBills = hasPermission('pay_bills.edit');
-
-  const loadLedger = useCallback(async (recordId, type = 'supplier') => {
-    if (!recordId) {
-      setSupplierLedger([]);
-      setLedgerLoading(false);
-      return;
-    }
-
-    try {
-      setLedgerLoading(true);
-
-      if (local) { setSupplierLedger([]); return; }
-      if (type === 'party') {
-        const res = await getPartyLedger(recordId);
-
-        setSupplierLedger(Array.isArray(res?.ledger) ? res.ledger : []);
-
-        return;
-      }
-
-      const res = await fetchSupplierLedger(recordId);
-
-      setSupplierLedger(
-        Array.isArray(res?.entries) ? res.entries : Array.isArray(res?.ledger) ? res.ledger : []
-      );
-    } catch (error) {
-      console.error('❌ Supplier ledger load error:', error);
-
-      setSupplierLedger([]);
-    } finally {
-      setLedgerLoading(false);
-    }
-  }, [local]);
 
   useEffect(() => {
     if (id && (!canViewPayBills || !canEditPayBills)) {
@@ -300,16 +266,39 @@ const PayBillForm = () => {
     };
   }, [id, canViewPayBills, canEditPayBills, canCreatePayBills, local]);
 
+  const ledgerId = selectedSupplierType === 'party' ? formData.partyId : formData.supplier;
+  const ledgerKey = !local && ledgerId ? `${selectedSupplierType}:${ledgerId}` : null;
+  const currentLedger = ledgerKey && ledgerResult?.key === ledgerKey ? ledgerResult : null;
+  const supplierLedger = currentLedger?.rows;
+  const ledgerLoading = Boolean(ledgerKey && !currentLedger);
+
   useEffect(() => {
-    const selectedId = selectedSupplierType === 'party' ? formData.partyId : formData.supplier;
+    setLedgerResult(null);
+    if (!ledgerKey) return;
 
-    if (!selectedId) {
-      setSupplierLedger([]);
-      return;
+    let cancelled = false;
+    const loadLedger = async () => {
+      try {
+        const isParty = selectedSupplierType === 'party';
+        const response = isParty ? await getPartyLedger(ledgerId) : await fetchSupplierLedger(ledgerId);
+        const rows = !isParty && Array.isArray(response?.entries) ? response.entries : response?.ledger;
+        if (!cancelled) setLedgerResult({ key: ledgerKey, rows: Array.isArray(rows) ? rows : [] });
+      } catch (error) {
+        if (cancelled) return;
+        console.error('Supplier ledger load error:', error);
+        setLedgerResult({ key: ledgerKey, rows: [] });
+      }
+    };
+    void loadLedger();
+    return () => { cancelled = true; };
+  }, [ledgerKey, ledgerId, selectedSupplierType]);
+
+  useEffect(() => {
+    const panel = ledgerScrollRef.current;
+    if (supplierLedger?.length && panel && window.matchMedia('(min-width: 1024px)').matches) {
+      panel.scrollTop = panel.scrollHeight;
     }
-
-    loadLedger(selectedId, selectedSupplierType);
-  }, [selectedSupplierType, formData.supplier, formData.partyId, loadLedger]);
+  }, [supplierLedger]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -330,10 +319,6 @@ const PayBillForm = () => {
       partyId: type === 'party' ? selectedId : '',
     }));
 
-    if (!selectedId) {
-      setSupplierLedger([]);
-      setLedgerLoading(false);
-    }
   };
 
   const handleFileChange = (e) => {
@@ -385,8 +370,6 @@ const PayBillForm = () => {
         paymentType: 'Cash',
       },
     ]);
-
-    setSupplierLedger([]);
 
     setExistingAttachments([]);
     setAttachments([]);
@@ -737,6 +720,7 @@ const PayBillForm = () => {
         </div>
       )}
 
+      <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
       <form
         onSubmit={(e) => handleSubmit(e, 'close')}
         className="bg-gradient-to-br from-white via-gray-50 to-gray-100 shadow-xl rounded-xl md:rounded-2xl p-3 md:p-4 grid grid-cols-1 md:grid-cols-2 gap-y-2 gap-x-3 border border-gray-200 content-start"
@@ -1106,16 +1090,29 @@ const PayBillForm = () => {
               </>
             )}
         </div>
+        <AttachmentViewerModal
+          attachment={modalAttachment}
+          onClose={() => setModalAttachment(null)}
+        />
+      </form>
+      <aside
+        aria-label={t('supplier.ledgerPreview')}
+        className={`min-w-0 lg:rounded-2xl lg:border lg:border-gray-200 lg:bg-white lg:p-4 lg:shadow-xl ${
+          ledgerLoading || supplierLedger?.length ? 'mt-3 lg:mt-0' : 'hidden lg:block'
+        }`}
+      >
+        <h3 className={`mb-2 text-lg font-semibold ${supplierLedger?.length ? '' : 'hidden lg:block'}`}>
+          {t('supplier.ledgerPreview')}
+        </h3>
         {ledgerLoading && (
-          <div className="md:col-span-2 text-center text-sm text-gray-500 py-3">
+          <div role="status" className="text-center text-sm text-gray-500 py-3">
             Supplier Ledger Loading...
           </div>
         )}
-        {supplierLedger.length > 0 && (
-          <div className="md:col-span-2 border-t pt-4" ref={printRef}>
-            <h3 className="text-lg font-semibold mb-2">{t('supplier.ledgerPreview')}</h3>
-            <table className="w-full text-sm border">
-              <thead>
+        <div ref={ledgerScrollRef} className="overflow-x-auto lg:max-h-[calc(100vh-180px)] lg:overflow-y-auto lg:overscroll-contain">
+          {supplierLedger?.length > 0 && (
+            <table className="w-full border text-sm lg:text-xs lg:border-separate lg:border-spacing-0">
+              <thead className="lg:sticky lg:top-0 lg:z-10">
                 <tr className="bg-gray-100">
                   <th className="border p-1">{t('common.date')}</th>
                   <th className="border p-1">{t('common.billNo')}</th>
@@ -1127,24 +1124,21 @@ const PayBillForm = () => {
               </thead>
               <tbody>
                 {supplierLedger.map((e, i) => (
-                  <tr key={i}>
+                  <tr key={i} className="lg:even:bg-gray-50 lg:hover:bg-blue-50">
                     <td className="border p-1">{formatBusinessDateForDisplay(e.date)}</td>
                     <td className="border p-1">{e.billNo || '-'}</td>
                     <td className="border p-1">{e.description || '-'}</td>
-                    <td className="border p-1 text-right">{formatMoneyDisplay(e.debit)}</td>
-                    <td className="border p-1 text-right">{formatMoneyDisplay(e.credit)}</td>
-                    <td className="border p-1 text-right">{formatMoneyDisplay(e.balance)}</td>
+                    <td className="border p-1 text-right lg:tabular-nums">{formatMoneyDisplay(e.debit)}</td>
+                    <td className="border p-1 text-right lg:tabular-nums">{formatMoneyDisplay(e.credit)}</td>
+                    <td className="border p-1 text-right lg:font-semibold lg:tabular-nums">{formatMoneyDisplay(e.balance)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-        <AttachmentViewerModal
-          attachment={modalAttachment}
-          onClose={() => setModalAttachment(null)}
-        />
-      </form>
+          )}
+        </div>
+      </aside>
+      </div>
     </>
   );
 };

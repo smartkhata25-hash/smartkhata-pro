@@ -283,7 +283,7 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
       className: 'w-[24%]',
       render: (employee) => (
         <div className="min-w-0">
-          <p className="truncate font-extrabold text-slate-900">{employee.name}</p>
+          <p className="truncate font-extrabold text-slate-900 dark:text-slate-100" title={employee.name}>{employee.name}</p>
           <p className="truncate text-xs font-semibold text-slate-500">{employee.phone || '-'}</p>
         </div>
       ),
@@ -295,42 +295,44 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
     },
     {
       key: 'baseSalary',
+      align: isTravel ? 'right' : undefined,
       labelKey: 'employees.columns.baseSalary',
       render: (employee) => formatTravelMoney(employee.baseSalary || 0),
     },
     {
       key: 'balance',
+      align: isTravel ? 'right' : undefined,
       labelKey: 'employees.columns.balance',
       render: getBalanceLabel,
     },
-    {
+    ...(!isTravel ? [{
       key: 'status',
       labelKey: 'employees.columns.status',
       render: (employee) => <TravelStatusBadge active={!employee.isDeleted && employee.status === 'active'} />,
-    },
+    }] : []),
     {
       key: 'actions',
       labelKey: 'travel.common.actions',
-      className: 'w-[16%]',
+      className: isTravel ? 'w-32 text-right' : 'w-[16%]',
       render: (employee) => (
-        <div className="flex flex-wrap gap-1.5">
+        <div className={isTravel ? "flex flex-nowrap items-center justify-end gap-1" : "flex flex-wrap gap-1.5"}>
           {canViewLedger && (
-            <TravelActionButton icon={FaBook} variant="soft" title={t('employees.actions.ledger')} onClick={() => openLedger(employee)}>
+            <TravelActionButton iconOnly={isTravel} iconVariant="ledger" icon={FaBook} variant="soft" title={t('employees.actions.ledger')} onClick={() => openLedger(employee)}>
               {t('employees.actions.ledger')}
             </TravelActionButton>
           )}
           {status === 'active' && canEdit && (
-            <TravelActionButton icon={FaEdit} variant="secondary" title={t('travel.common.edit')} onClick={() => openEditForm(employee)}>
+            <TravelActionButton iconOnly={isTravel} iconVariant="edit" icon={FaEdit} variant="secondary" title={t('travel.common.edit')} onClick={() => openEditForm(employee)}>
               {t('travel.common.edit')}
             </TravelActionButton>
           )}
           {status === 'active' && canDelete && (
-            <TravelActionButton icon={FaTrash} variant="danger" title={t('travel.common.delete')} onClick={() => handleDelete(employee)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaTrash} variant="danger" title={t('travel.common.delete')} onClick={() => handleDelete(employee)}>
               {t('travel.common.delete')}
             </TravelActionButton>
           )}
           {status === 'inactive' && canEdit && (
-            <TravelActionButton icon={FaRedo} variant="success" title={t('employees.actions.restore')} onClick={() => handleRestore(employee)}>
+            <TravelActionButton iconOnly={isTravel} icon={FaRedo} variant="success" title={t('employees.actions.restore')} onClick={() => handleRestore(employee)}>
               {t('employees.actions.restore')}
             </TravelActionButton>
           )}
@@ -395,6 +397,7 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
         </div>
       ) : (
         <TravelMasterList
+          compact={isTravel}
           columns={columns}
           records={employees}
           emptyKey="employees.empty"
@@ -405,30 +408,30 @@ const EmployeesPage = ({ moduleScope = 'trading' }) => {
                   <p className="truncate text-sm font-black text-slate-950">{employee.name}</p>
                   <p className="truncate text-xs font-semibold text-slate-500">{employee.phone || '-'}</p>
                 </div>
-                <TravelStatusBadge active={!employee.isDeleted && employee.status === 'active'} />
+                {!isTravel && <TravelStatusBadge active={!employee.isDeleted && employee.status === 'active'} />}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <TravelCardLine labelKey="employees.columns.designation" value={employee.designationName || '-'} />
                 <TravelCardLine labelKey="employees.columns.balance" value={getBalanceLabel(employee)} />
               </div>
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className={isTravel ? "mt-3 flex flex-nowrap items-center gap-1" : "mt-3 flex flex-wrap gap-1.5"}>
                 {canViewLedger && (
-                  <TravelActionButton icon={FaBook} variant="soft" onClick={() => openLedger(employee)}>
+                  <TravelActionButton iconOnly={isTravel} iconVariant="ledger" icon={FaBook} variant="soft" onClick={() => openLedger(employee)}>
                     {t('employees.actions.ledger')}
                   </TravelActionButton>
                 )}
                 {status === 'active' && canEdit && (
-                  <TravelActionButton icon={FaEdit} variant="secondary" onClick={() => openEditForm(employee)}>
+                  <TravelActionButton iconOnly={isTravel} iconVariant="edit" icon={FaEdit} variant="secondary" onClick={() => openEditForm(employee)}>
                     {t('travel.common.edit')}
                   </TravelActionButton>
                 )}
                 {status === 'active' && canDelete && (
-                  <TravelActionButton icon={FaTrash} variant="danger" onClick={() => handleDelete(employee)}>
+                  <TravelActionButton iconOnly={isTravel} icon={FaTrash} variant="danger" onClick={() => handleDelete(employee)}>
                     {t('travel.common.delete')}
                   </TravelActionButton>
                 )}
                 {status === 'inactive' && canEdit && (
-                  <TravelActionButton icon={FaRedo} variant="success" onClick={() => handleRestore(employee)}>
+                  <TravelActionButton iconOnly={isTravel} icon={FaRedo} variant="success" onClick={() => handleRestore(employee)}>
                     {t('employees.actions.restore')}
                   </TravelActionButton>
                 )}

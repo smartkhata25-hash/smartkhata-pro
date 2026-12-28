@@ -3442,7 +3442,7 @@ export default function WeavingPurchasePage() {
 
           {history.length ? (
             <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
+              <table data-wv-actions="" className="min-w-full text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
                     <th className="px-4 py-3 text-left">Purchase No.</th>

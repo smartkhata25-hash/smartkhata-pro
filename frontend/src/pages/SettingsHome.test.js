@@ -50,5 +50,9 @@ test('only the flag is loaded and stored, Urdu label follows language', async ()
   fireEvent.click(option);
   await waitFor(() => expect(option.checked).toBe(true));
   expect(global.fetch).toHaveBeenCalledTimes(2);
+  expect(global.fetch.mock.calls[0][0]).toMatch(/\/api\/print-settings\/bill-book$/);
+  expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+  expect(global.fetch.mock.calls[1][0]).toMatch(/\/api\/print-settings\/sales\/bill-book$/);
+  expect(global.fetch.mock.calls[1][1].method).toBe('PUT');
   expect(global.fetch.mock.calls[1][1].body).toBe('{"enabled":true}');
 });

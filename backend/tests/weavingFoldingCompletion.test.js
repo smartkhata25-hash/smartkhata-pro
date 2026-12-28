@@ -77,6 +77,7 @@ const requireFake = (name) => {
   if (name === "./weavingBeamService") return beamService;
   if (name === "./weavingProductionContextService") return context;
   if (name === "./weavingCostingService") return { withCostingInvalidation: (fn) => fn };
+  if (name === "./weavingSettingsService") return { requireMode: async () => "detailed" };
   if (name === "./weavingOperationsUtils") return { lbsFromKg: (kg) => kg * 2.2046226218 };
   if (name === "../employee/employeeAccountingService") return {
     createHttpError: (message, statusCode) => Object.assign(new Error(message), { statusCode }),

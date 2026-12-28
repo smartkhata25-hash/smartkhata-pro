@@ -84,6 +84,8 @@ test.each([
 ])('%s embedded and standalone share verified revisions and Days', async (type, Embedded, Standalone) => {
   const { unmount } = render(<Embedded />);
   await screen.findByText('02/01/26');
+  expect(screen.getByLabelText('Book No').checked).toBe(false);
+  fireEvent.click(screen.getByLabelText('Book No'));
   expect(screen.getByRole('cell', { name: '00125' })).toBeTruthy();
   const embeddedCount = requests().length;
   fireEvent.scroll(screen.getByRole('table'));

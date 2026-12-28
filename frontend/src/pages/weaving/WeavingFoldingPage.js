@@ -1,11 +1,11 @@
 import WeavingProductionContext, { contextForRun, contractIsOpen } from '../../components/weaving/WeavingProductionContext';
-import WeightKgLbsInput from '../../components/weaving/WeightKgLbsInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FaEdit, FaPrint, FaSpinner } from 'react-icons/fa';
 import { requestWeavingConfirmation, showWeavingError, showWeavingSuccess, showWeavingWarning } from '../../components/weaving/WeavingFeedbackModal';
 import SearchableCreatableSelect from '../../components/weaving/SearchableCreatableSelect';
 import { t } from '../../i18n/i18n';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 import {
   createFoldingEntry,
   updateFoldingEntry,
@@ -28,7 +28,6 @@ const emptyForm = (keep = {}) => ({
   fabricQualityId: keep.fabricQualityId || '',
   meter: '',
   weightKg: '',
-  weightLbs: '',
   ownershipType: keep.ownershipType || '',
   ownerPartyId: keep.ownerPartyId || '',
   grade: 'a',
@@ -230,7 +229,7 @@ export default function WeavingFoldingPage() {
   };
 
   const partial = form.grade === 'partial';
-  const canSave = form.loomId && form.fabricQualityId && form.ownershipType &&
+  const canSave = form.loomId && form.fabricQualityId && form.ownershipType && Number(form.meter) > 0 &&
     (form.ownershipType !== 'party' || form.ownerPartyId) && resolved && !hasMismatch && !saving && !resolving && hasPermission(editing ? 'weaving.folding.edit' : 'weaving.folding.create');
   const setValue = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   const edit = (row) => {
@@ -335,10 +334,10 @@ export default function WeavingFoldingPage() {
               {t('weaving.folding.meter')}
               <input ref={meterRef} required type="number" min="0.001" step="0.001" className={inputClass} value={form.meter} onChange={setValue('meter')} />
             </label>
-            <div className="sm:col-span-2">
-              <WeightKgLbsInput required kg={form.weightKg} lbs={form.weightLbs}
-                onChange={({ kg, lbs }) => setForm((current) => ({ ...current, weightKg: kg, weightLbs: lbs }))} />
-            </div>
+            <label className="text-sm font-bold">
+              {t('weaving.folding.weightKg')}
+              <input type="number" min="0" step="0.001" className={inputClass} value={form.weightKg ?? ''} onChange={setValue('weightKg')} />
+            </label>
             <label className="text-sm font-bold">
               {t('weaving.folding.grade')}
               <select className={inputClass} value={form.grade} onChange={setValue('grade')}>
@@ -396,14 +395,14 @@ export default function WeavingFoldingPage() {
             <button type="button" onClick={() => window.open(`${process.env.REACT_APP_API_BASE_URL}/api/weaving/folding/parchi?date=${form.date}&token=${localStorage.getItem('token')}`, '_blank')} className="inline-flex items-center gap-2 text-sm font-bold text-teal-700"><FaPrint />{t('weaving.folding.print')}</button>
           </div>
           <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
+            <table data-wv-grid="folding" data-wv-actions="" className="min-w-full text-sm">
               <thead className="bg-slate-900 text-left text-xs text-white"><tr><th className="p-3">Than</th><th className="p-3">Loom</th><th className="p-3">{t('weaving.production.contract')}</th><th className="p-3">{t('weaving.production.customer')}</th><th className="p-3">Quality</th><th className="p-3">Meter</th><th className="p-3">KG</th><th className="p-3">Grade</th><th className="p-3" /></tr></thead>
               <tbody className="divide-y">
                 {rows.map((row) => <tr key={row._id}>
                   <td className="p-3 font-bold">{formatDocumentReference(row.thanNo)}</td><td className="p-3">{row.loomId?.loomNumber}</td>
                   <td className="p-3">{row.contractId?.type === 'purchase' ? '-' : row.contractNoSnapshot || row.contractId?.contractNo || '-'}</td><td className="p-3">{row.contractId?.type === 'sales' ? row.contractId.partyName : ownerLabel(row)}</td>
-                  <td className="p-3">{row.qualitySnapshot?.name}</td><td className="p-3">{row.meter}</td>
-                  <td className="p-3">{row.weightKg}</td><td className="p-3 uppercase">{row.grade}</td>
+                  <td className="p-3">{row.qualitySnapshot?.name}</td><td className="p-3">{formatWeavingNumber(row.meter)}</td>
+                  <td className="p-3">{row.weightKg === null || row.weightKg === undefined ? '-' : row.weightKg}</td><td className="p-3 uppercase">{row.grade}</td>
                   <td className="p-3">{hasPermission('weaving.folding.edit') && !row.activeKacchiId && <button type="button" aria-label={`Edit ${row.thanNo}`} disabled={saving || resolving} onClick={() => edit(row)} className="mr-3 text-teal-700"><FaEdit /></button>}<button type="button" className="text-xs font-bold text-rose-600" onClick={async () => { if (await requestWeavingConfirmation({ message: t('weaving.folding.voidConfirm') })) { try { await voidFoldingEntry(row._id, 'Voided from Folding'); await load(); } catch (error) { showWeavingError(error, t('weaving.folding.saveFailed')); } } }}>Void</button></td>
                 </tr>)}
               </tbody>

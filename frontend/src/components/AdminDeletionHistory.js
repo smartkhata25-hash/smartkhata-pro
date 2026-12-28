@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AdminDialog, AdminStatus, dateTime, tr } from './AdminConsole';
-import { deletionRequest } from './AdminUserDeletion';
+import { deletionLabel, DeletionProgress, deletionRequest } from './AdminUserDeletion';
 
-export default function AdminDeletionHistory({ onClose }) {
+export default function AdminDeletionHistory({ onClose, onResume }) {
   const [items, setItems] = useState(null);
   const [error, setError] = useState('');
 
@@ -19,15 +19,16 @@ export default function AdminDeletionHistory({ onClose }) {
     {error ? <p role="alert" className="sk-admin-alert danger">{error}</p> : !items || !items.length ?
       <p role="status">{items ? tr('No deletion requests yet.', 'حذف کی کوئی درخواست موجود نہیں۔') : tr('Loading history…', 'تاریخ کھل رہی ہے…')}</p> : null}
     {items?.map((item) => <article key={item._id} className="sk-admin-panel sk-admin-stack">
-      <h3>{item.name || item._id} <AdminStatus tone={item.status === 'deleted' ? 'success' : item.status === 'failed' ? 'danger' : 'warning'}>{item.status}</AdminStatus></h3>
+      <h3>{item._id} <AdminStatus tone={item.state === 'deleted' ? 'success' : item.state === 'failed' ? 'danger' : 'warning'}>{deletionLabel(item.state)}</AdminStatus></h3>
       <dl className="sk-admin-details">
         <div><dt>{tr('Administrator', 'ایڈمن')}</dt><dd>{item.administratorId}</dd></div>
         <div><dt>{tr('Requested', 'درخواست دی گئی')}</dt><dd>{dateTime(item.createdAt)}</dd></div>
-        <div><dt>{tr('Completed', 'مکمل')}</dt><dd>{dateTime(item.completedAt)}</dd></div>
         <div><dt>{tr('Records removed', 'حذف شدہ ریکارڈ')}</dt><dd>{item.counts ? Object.values(item.counts).reduce((sum, count) => sum + count, 0) : '—'}</dd></div>
-        <div><dt>{tr('Backup and storage cleanup', 'بیک اپ اور اسٹوریج کی صفائی')}</dt><dd>{item.storage?.status || '—'}</dd></div>
       </dl>
-      {item.failure && <p className="sk-admin-alert danger">{item.failure}</p>}
+      <DeletionProgress item={item} />
+      {item.retryable && <button type="button" className="sk-admin-button" onClick={() => onResume(item._id)}>
+        {tr('Resume deletion', 'حذف دوبارہ شروع کریں')}
+      </button>}
     </article>)}
   </AdminDialog>;
 }

@@ -12,6 +12,7 @@ import {
   upsertCachedTravelRecord,
   TRAVEL_CACHE_DOMAINS,
 } from '../utils/travelMasterCache';
+import { isValidTravelDashboardSummary } from '../utils/travelDashboardContract';
 
 const BASE_URL = process.env.REACT_APP_API_BASE_URL;
 const TRAVEL_API = `${BASE_URL}/api/travel`;
@@ -20,6 +21,20 @@ const CUSTOMER_API = `${BASE_URL}/api/customers`;
 const TRAVEL_DASHBOARD_CACHE_MAX_AGE_MS = 30 * 1000;
 const TRAVEL_REPORT_CACHE_MAX_AGE_MS = 30 * 1000;
 const activeListRequests = new Map();
+
+export const hasFreshTravelDashboardCache = () => {
+  if (
+    !hasTravelCache(TRAVEL_CACHE_DOMAINS.DASHBOARD, {
+      maxAgeMs: TRAVEL_DASHBOARD_CACHE_MAX_AGE_MS,
+    })
+  ) {
+    return false;
+  }
+
+  return isValidTravelDashboardSummary(
+    getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.DASHBOARD)[0]
+  );
+};
 
 const getConfig = (params = {}) => ({
   headers: {
@@ -437,6 +452,9 @@ export const fetchTravelAirports = (params = {}, options = {}) =>
     options
   );
 
+export const fetchTravelAirportById = async (id) =>
+  (await axios.get(`${TRAVEL_API}/airports/${id}`, getConfig())).data;
+
 export const createTravelAirport = (data) =>
   createRecord(TRAVEL_CACHE_DOMAINS.AIRPORTS, `${TRAVEL_API}/airports`, data);
 
@@ -699,6 +717,20 @@ export const fetchTravelPrintBranding = async () => {
 export const getTravelBookingPrintUrl = (id) => `${TRAVEL_API}/print/bookings/${id}/print`;
 
 export const getTravelBookingPdfUrl = (id) => `${TRAVEL_API}/print/bookings/${id}/pdf`;
+
+const VOUCHER_API = `${TRAVEL_API}/umrah-vouchers`;
+export const fetchVoucherProfiles = async () => (await axios.get(`${VOUCHER_API}/profiles`, getConfig())).data;
+export const saveVoucherProfile = async (data) => (await axios.put(`${VOUCHER_API}/profiles`, data, getConfig())).data;
+export const fetchBookingVouchers = async (id) => (await axios.get(`${VOUCHER_API}/bookings/${id}`, getConfig())).data;
+export const issueBookingVoucher = async (id, expectedRevision) =>
+  (await axios.post(`${VOUCHER_API}/bookings/${id}`, { expectedRevision }, getConfig())).data;
+export const revokeBookingVoucher = async (id, revision) =>
+  (await axios.post(`${VOUCHER_API}/bookings/${id}/revoke`, { revision }, getConfig())).data;
+export const getBookingVoucherUrl = (id, type, revision) =>
+  `${VOUCHER_API}/bookings/${id}/${type}${revision == null ? '' : `?revision=${revision}`}`;
+export const getLiveBookingVoucherUrl = (id) => id
+  ? `${VOUCHER_API}/bookings/${id}/preview?live=1`
+  : `${VOUCHER_API}/preview`;
 
 export const getTravelReceivePaymentPrintUrl = (id) =>
   `${TRAVEL_API}/print/payments/received/${id}/print`;
@@ -1082,12 +1114,7 @@ export const deleteTravelVendorReturn = async (id, options = {}) => {
 };
 
 export const fetchTravelDashboardSummary = async (options = {}) => {
-  if (
-    !options.forceRefresh &&
-    hasTravelCache(TRAVEL_CACHE_DOMAINS.DASHBOARD, {
-      maxAgeMs: TRAVEL_DASHBOARD_CACHE_MAX_AGE_MS,
-    })
-  ) {
+  if (!options.forceRefresh && hasFreshTravelDashboardCache()) {
     return getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.DASHBOARD)[0] || null;
   }
 
@@ -1095,6 +1122,11 @@ export const fetchTravelDashboardSummary = async (options = {}) => {
     `${TRAVEL_API}/dashboard-summary`,
     getConfig(options.forceRefresh ? { refresh: 'true' } : {})
   );
+
+  if (!isValidTravelDashboardSummary(response.data)) {
+    throw new Error('Travel dashboard response is incomplete');
+  }
+
   setCachedTravelRecords(TRAVEL_CACHE_DOMAINS.DASHBOARD, response.data ? [response.data] : []);
 
   return response.data;

@@ -1,18 +1,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
+const { isolatedMongo } = require('./isolatedReplica');
 
+const binary = process.env.PURCHASE_TEST_MONGOD;
 const uri = process.env.INSTALLMENTS_TEST_MONGO_URI || '';
-const safeUri = /(?:^|[\/_-])(test|testing)(?:[?&\/_-]|$)/i.test(uri) && /replicaSet=/i.test(uri);
+const safeUri = /^mongodb:\/\/127\.0\.0\.1:\d+\/[a-z_]*test(?:ing)?\?/i.test(uri) && /[?&]replicaSet=/i.test(uri);
 
-test('isolated replica-set payment posting, retry and reversal', { skip: !safeUri }, async () => {
+test('isolated replica-set payment posting, retry and reversal', { skip: !binary && !safeUri }, async (t) => {
   const Account = require('../models/Account');
   const Member = require('../models/InstallmentsMember');
   const PaymentTransaction = require('../models/InstallmentsPaymentTransaction');
   const JournalEntry = require('../models/JournalEntry');
   const AccountEntry = require('../models/InstallmentsAccountEntry');
   const { PAYMENT_TYPES, postPayment, reversePayment } = require('../services/installments/installmentsPaymentService');
-  await mongoose.connect(uri);
+  if (binary) await isolatedMongo(t, binary, 'installments');
+  else await mongoose.connect(uri);
+  await Promise.all([Account.init(), Member.init(), PaymentTransaction.init(), JournalEntry.init(), AccountEntry.init()]);
   const owner = new mongoose.Types.ObjectId();
   const actor = owner;
   try {
@@ -29,7 +33,9 @@ test('isolated replica-set payment posting, retry and reversal', { skip: !safeUr
     assert.equal((await PaymentTransaction.findById(first.transaction._id)).status, 'reversed');
     await assert.rejects(() => reversePayment({ businessOwnerId: owner, transactionId: first.transaction._id, actorId: actor, reason: 'Again' }), /already reversed/);
   } finally {
-    await mongoose.connection.db.dropDatabase();
-    await mongoose.disconnect();
+    if (!binary) {
+      await mongoose.connection.db.dropDatabase();
+      await mongoose.disconnect();
+    }
   }
 });

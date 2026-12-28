@@ -11,6 +11,7 @@ const sandbox = {
   exports: {},
   require(name) {
     if (name === "mongoose") return mongoose;
+    if (name.endsWith("financialFence")) return { withLegacyFinancialFence: (handler) => handler };
     if (name.endsWith("activityLogger")) return { logActivity: async () => {} };
     if (name.endsWith("permissionList")) {
       return { PERMISSIONS: { WEAVING_ATTENDANCE: { MANAGE: "manage", OVERRIDE: "override" } } };

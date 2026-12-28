@@ -1,7 +1,7 @@
 import { t } from '../../i18n/i18n';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   FaBoxes,
@@ -22,7 +22,9 @@ import { getYarnStockSummary } from '../../services/weavingYarnStockService';
 import {
   autoYarnWeight,
   defaultPackageProfileFor,
+  LBS_TO_KG,
   packageProfilesFor,
+  roundYarnQuantity,
 } from '../../utils/weaving/yarnPackaging';
 
 import {
@@ -49,7 +51,11 @@ import {
   updateSizingReturn,
 } from '../../services/weavingCommercialService';
 
-import { getBusinessDateInputValue } from '../../utils/localDateTime';
+import { formatBusinessDateForDisplay, getBusinessDateInputValue } from '../../utils/localDateTime';
+import {
+  formatWeavingCount,
+  formatWeavingNumber,
+} from '../../utils/weaving/numberDisplay';
 
 const control =
   'mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100';
@@ -61,6 +67,16 @@ const today = () => getBusinessDateInputValue();
 
 const money = (value) =>
   `Rs. ${formatMoneyDisplay(value)}`;
+
+const lbsFromKg = (value) => roundYarnQuantity(Number(value || 0) / LBS_TO_KG);
+
+const SignedQuantity = ({ incoming, outgoing }) => {
+  const inValue = Number(incoming || 0);
+  const outValue = Number(outgoing || 0);
+  if (inValue) return <span className="font-bold text-emerald-700">+{formatWeavingCount(inValue)}</span>;
+  if (outValue) return <span className="font-bold text-rose-700">-{formatWeavingCount(outValue)}</span>;
+  return <span className="text-slate-400">-</span>;
+};
 
 const dueFrom = (date, days) => {
   if (!date || !Number(days)) return '';
@@ -84,6 +100,7 @@ const WeavingSizingPage = () => {
     ? params.get('tab')
     : 'issue';
   const [tab, setTab] = useState(requestedTab);
+  const requestedListType = params.get('type') || 'combined';
 
   const [meta, setMeta] = useState({
     parties: [],
@@ -106,9 +123,10 @@ const WeavingSizingPage = () => {
     dateRange: 'all',
     from: '',
     to: '',
-    sizingPartyId: '',
-    yarnId: '',
-    ownershipType: '',
+    sizingPartyId: params.get('sizingPartyId') || '',
+    yarnId: params.get('yarnId') || '',
+    ownershipType: params.get('ownershipType') || '',
+    ownerPartyId: params.get('ownerPartyId') || '',
     paymentStatus: '',
   });
   const [notice, setNotice] = useState(null);
@@ -343,9 +361,10 @@ const WeavingSizingPage = () => {
       sizingPartyId: listFilters.sizingPartyId || undefined,
       yarnId: listFilters.yarnId || undefined,
       ownershipType: listFilters.ownershipType || undefined,
+      ownerPartyId: listFilters.ownerPartyId || undefined,
     };
     if (nextTab === 'list') {
-      const type = params.get('type') || 'combined';
+      const type = requestedListType;
       if (type === 'issue') setRows(await listSizingIssues(query));
       else if (type === 'receipt' || type === 'combined') setRows(await listSizingReceipts(query));
       else if (type === 'return') setRows(await listSizingReturns(query));
@@ -379,11 +398,46 @@ const WeavingSizingPage = () => {
 
   useEffect(() => {
     loadRows(tab).catch(() => setRows([]));
-  }, [tab, listFilters, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ // eslint-disable-line react-hooks/exhaustive-deps
+    tab,
+    requestedListType,
+    listFilters.dateRange,
+    listFilters.from,
+    listFilters.to,
+    listFilters.sizingPartyId,
+    listFilters.yarnId,
+    listFilters.ownershipType,
+    listFilters.ownerPartyId,
+    listFilters.paymentStatus,
+  ]);
 
   useEffect(() => {
     if (requestedTab !== tab) setTab(requestedTab);
   }, [requestedTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const urlSizingPartyId = params.get('sizingPartyId') || '';
+  const urlYarnId = params.get('yarnId') || '';
+  const urlOwnershipType = params.get('ownershipType') || '';
+  const urlOwnerPartyId = params.get('ownerPartyId') || '';
+
+  useEffect(() => {
+    if (!['stock', 'ledger'].includes(requestedTab)) return;
+    setListFilters((current) => {
+      if (
+        current.sizingPartyId === urlSizingPartyId &&
+        current.yarnId === urlYarnId &&
+        current.ownershipType === urlOwnershipType &&
+        current.ownerPartyId === urlOwnerPartyId
+      ) return current;
+      return {
+        ...current,
+        sizingPartyId: urlSizingPartyId,
+        yarnId: urlYarnId,
+        ownershipType: urlOwnershipType,
+        ownerPartyId: urlOwnerPartyId,
+      };
+    });
+  }, [requestedTab, urlOwnerPartyId, urlOwnershipType, urlSizingPartyId, urlYarnId]);
 
   useEffect(() => {
     const billId = params.get('billId');
@@ -1218,9 +1272,89 @@ const WeavingSizingPage = () => {
     ['ledger', 'Material Ledger', FaListAlt],
   ];
 
+  const filteredRows = useMemo(() => {
+    const term = listFilters.search.trim().toLowerCase();
+    if (!term) return rows;
+    return rows.filter((row) =>
+      [
+        row.movementLabel,
+        row.sizingParty?.name,
+        row.sizingPartyId?.name,
+        row.yarn?.name,
+        row.yarnId?.name,
+        row.owner?.name,
+        row.ownerPartyId?.name,
+        row.returnNo,
+      ].some((value) => String(value || '').toLowerCase().includes(term))
+    );
+  }, [listFilters.search, rows]);
+
+  const stockTotals = useMemo(
+    () =>
+      filteredRows.reduce(
+        (total, row) => ({
+          kg: total.kg + Number(row.balanceKg || 0),
+          lbs: total.lbs + Number(row.balanceLbs ?? lbsFromKg(row.balanceKg)),
+          packages: total.packages + Number(row.balancePackages ?? row.packageBalance ?? 0),
+          small: total.small + Number(row.balanceSmallCones ?? row.smallConeBalance ?? 0),
+          large: total.large + Number(row.balanceLargeCones ?? row.largeConeBalance ?? 0),
+        }),
+        { kg: 0, lbs: 0, packages: 0, small: 0, large: 0 }
+      ),
+    [filteredRows]
+  );
+
+  const ledgerTotals = useMemo(() => {
+    const closingByIdentity = new Map();
+    const total = filteredRows.reduce(
+      (value, row) => {
+        closingByIdentity.set(
+          row.stockIdentity ||
+            `${row.sizingPartyId?._id}:${row.yarnId?._id}:${row.ownershipType}:${row.ownerPartyId?._id || 'own'}`,
+          row
+        );
+        return {
+          inLbs: value.inLbs + Number(row.inLbs || 0),
+          outLbs: value.outLbs + Number(row.outLbs || 0),
+          packages: value.packages + Number(row.packageIn || 0) - Number(row.packageOut || 0),
+          smallIn: value.smallIn + Number(row.smallConesIn || 0),
+          smallOut: value.smallOut + Number(row.smallConesOut || 0),
+          largeIn: value.largeIn + Number(row.largeConesIn || 0),
+          largeOut: value.largeOut + Number(row.largeConesOut || 0),
+        };
+      },
+      { inLbs: 0, outLbs: 0, packages: 0, smallIn: 0, smallOut: 0, largeIn: 0, largeOut: 0 }
+    );
+    const closing = [...closingByIdentity.values()].reduce(
+      (value, row) => ({
+        kg: value.kg + Number(row.balanceKg || 0),
+        lbs: value.lbs + Number(row.balanceLbs ?? lbsFromKg(row.balanceKg)),
+      }),
+      { kg: 0, lbs: 0 }
+    );
+    return { ...total, ...closing };
+  }, [filteredRows]);
+
+  const clearStockLedgerFilters = () => {
+    setListFilters({
+      search: '',
+      dateRange: 'all',
+      from: '',
+      to: '',
+      sizingPartyId: '',
+      yarnId: '',
+      ownershipType: '',
+      ownerPartyId: '',
+      paymentStatus: '',
+    });
+    setParams({ tab });
+  };
+
+  const compactLedgerLayout = ['stock', 'ledger'].includes(tab);
+
   return (
-    <div className="min-h-full bg-gradient-to-br from-slate-50 via-white to-teal-50/60 p-3 sm:p-5">
-      <div className="mx-auto max-w-[1650px] space-y-4">
+    <div className={`bg-gradient-to-br from-slate-50 via-white to-teal-50/60 px-3 pb-3 pt-0 sm:px-5 sm:pb-5 ${compactLedgerLayout ? 'h-full min-h-0 overflow-hidden' : 'min-h-full pt-3 sm:pt-5'}`}>
+      <div className={`mx-auto max-w-[1650px] ${compactLedgerLayout ? 'flex h-full min-h-0 flex-col gap-2' : 'space-y-4'}`}>
         {/* ===================================================
             TOP HEADER
         =================================================== */}
@@ -1393,7 +1527,7 @@ const WeavingSizingPage = () => {
                     <option value="">Select Godown</option>
                     {eligibleGodowns.map((row) => (
                       <option key={row.godownId} value={row.godownId}>
-                        {row.godownName} ({Number(row.kg).toFixed(3)} KG)
+                        {row.godownName} ({formatWeavingNumber(row.kg)} KG)
                       </option>
                     ))}
                   </select>
@@ -1693,7 +1827,7 @@ const WeavingSizingPage = () => {
 
                 {/* TABLE */}
                 <div className="overflow-x-auto">
-                  <table className="min-w-full border-collapse text-sm">
+                  <table data-wv-grid={type === 'combined' ? 'sizing-combined' : 'sizing'} data-wv-actions="" className="min-w-full border-collapse text-sm">
                     <thead className="bg-gradient-to-r from-slate-800 via-teal-800 to-emerald-800 text-[11px] font-bold uppercase tracking-wide text-white">
                       <tr>
                         {(type === 'combined'
@@ -1773,7 +1907,7 @@ const WeavingSizingPage = () => {
                                 {formatDocumentReference(row.issueId?.issueNo) || '-'}
                               </td>
                               <td className="whitespace-nowrap px-3 py-3 text-center font-bold text-slate-800">
-                                {row.netWeightKg == null ? '-' : `${row.netWeightKg} KG`}
+                                {row.netWeightKg == null ? '-' : `${formatWeavingNumber(row.netWeightKg)} KG`}
                               </td>
                               <td className="whitespace-nowrap px-3 py-3 text-center">
                                 <button
@@ -1840,7 +1974,7 @@ const WeavingSizingPage = () => {
                                 ? `${money((row.lines || []).reduce((total, line) => total + Number(line.quantityKg || 0), 0))} KG`
                                 : row.billAmount
                                   ? money(row.billAmount)
-                                  : `${row.quantityKg || row.netWeightKg || '-'} KG`}
+                                  : `${row.quantityKg || row.netWeightKg ? formatWeavingNumber(row.quantityKg || row.netWeightKg) : '-'} KG`}
                             </td>
 
                             <td className="whitespace-nowrap px-3 py-3 text-center">
@@ -2747,28 +2881,8 @@ const WeavingSizingPage = () => {
             STOCK AT SIZING
         =================================================== */}
         {tab === 'stock' && (
-          <section className="overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-lg shadow-slate-200/60">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-teal-600 via-cyan-600 to-emerald-600 px-4 py-3 text-white">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 ring-1 ring-white/25">
-                  <FaBoxes />
-                </div>
-
-                <div>
-                  <h2 className="text-base font-bold sm:text-lg">Stock at Sizing</h2>
-
-                  <p className="text-[11px] text-white/80">
-                    Click a row to view its Material Ledger
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-full border border-white/25 bg-white/15 px-3 py-1 text-xs font-bold">
-                {rows.length} Balances
-              </div>
-            </div>
-
-            <div className="border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-teal-50/70 px-3 py-2.5">
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-teal-100 bg-white shadow-sm">
+            <div className="shrink-0 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-teal-50/70 px-3 py-2">
               <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
                 <input
                   className="h-10 min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
@@ -2827,6 +2941,7 @@ const WeavingSizingPage = () => {
                     setListFilters((v) => ({
                       ...v,
                       ownershipType: e.target.value,
+                      ownerPartyId: e.target.value === 'party' ? v.ownerPartyId : '',
                     }))
                   }
                 >
@@ -2835,36 +2950,40 @@ const WeavingSizingPage = () => {
                   <option value="party">Party</option>
                 </select>
 
+                {listFilters.ownershipType === 'party' && (
+                  <select
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm sm:w-[180px]"
+                    value={listFilters.ownerPartyId}
+                    onChange={(e) =>
+                      setListFilters((v) => ({ ...v, ownerPartyId: e.target.value }))
+                    }
+                  >
+                    <option value="">All Owners</option>
+                    {meta.productionParties.map((party) => (
+                      <option key={party._id} value={party._id}>{party.name}</option>
+                    ))}
+                  </select>
+                )}
+
                 <button
                   type="button"
                   className="h-10 shrink-0 rounded-lg bg-gradient-to-r from-slate-700 to-slate-900 px-4 text-sm font-bold text-white shadow-sm hover:from-slate-800 hover:to-black"
-                  onClick={() =>
-                    setListFilters({
-                      search: '',
-                      dateRange: 'all',
-                      from: '',
-                      to: '',
-                      sizingPartyId: '',
-                      yarnId: '',
-                      ownershipType: '',
-                      paymentStatus: '',
-                    })
-                  }
+                  onClick={clearStockLedgerFilters}
                 >
                   Clear Filters
                 </button>
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="min-w-full border-collapse text-sm">
-                <thead className="bg-gradient-to-r from-slate-800 via-teal-800 to-emerald-800 text-[11px] font-bold uppercase tracking-wide text-white">
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table data-wv-grid="sizing-stock" className="min-w-full border-collapse border border-slate-200 text-[13px]">
+                <thead className="sticky top-0 z-20 bg-gradient-to-r from-slate-800 via-teal-800 to-emerald-800 text-[11px] font-bold uppercase tracking-wide text-white shadow-sm">
                   <tr>
                     {[
                       'Sizing Party',
                       'Yarn',
-                      'Ownership',
                       'Owner',
+                      'Balance LBS',
                       'Balance KG',
                       'Packages',
                       'Small Cones',
@@ -2872,7 +2991,7 @@ const WeavingSizingPage = () => {
                     ].map((head) => (
                       <th
                         key={head}
-                        className="whitespace-nowrap border-r border-white/10 px-4 py-3 text-center last:border-r-0"
+                        className="whitespace-nowrap border-r border-white/10 px-3 py-2 text-center last:border-r-0"
                       >
                         {head}
                       </th>
@@ -2881,66 +3000,74 @@ const WeavingSizingPage = () => {
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-                  {rows
-                    .filter(
-                      (row) =>
-                        !listFilters.search ||
-                        [row.sizingParty?.name, row.yarn?.name, row.owner?.name].some((value) =>
-                          String(value || '')
-                            .toLowerCase()
-                            .includes(listFilters.search.toLowerCase())
-                        )
-                    )
-                    .map((row, index) => (
+                  {filteredRows.map((row, index) => (
                       <tr
                         key={index}
                         className={`cursor-pointer transition hover:bg-teal-50 ${
                           index % 2 ? 'bg-slate-50/60' : 'bg-white'
                         }`}
-                        onClick={() =>
+                        onClick={() => {
+                          setListFilters((value) => ({
+                            ...value,
+                            sizingPartyId: row.sizingParty?._id || '',
+                            yarnId: row.yarn?._id || '',
+                            ownershipType: row.ownershipType || '',
+                            ownerPartyId: row.owner?._id || '',
+                          }));
                           setParams({
                             tab: 'ledger',
                             sizingPartyId: row.sizingParty?._id || '',
                             yarnId: row.yarn?._id || '',
                             ownershipType: row.ownershipType || '',
-                          })
-                        }
+                            ownerPartyId: row.owner?._id || '',
+                          });
+                        }}
                       >
-                        <td className="px-4 py-3 font-semibold text-slate-800">
+                        <td className="px-3 py-2 font-semibold text-slate-800">
                           {row.sizingParty?.name || '-'}
                         </td>
 
-                        <td className="px-4 py-3">{row.yarn?.name || '-'}</td>
+                        <td className="px-3 py-2">{row.yarn?.name || '-'}</td>
 
-                        <td className="px-4 py-3 text-center">
-                          <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold capitalize text-sky-700">
-                            {row.ownershipType || '-'}
-                          </span>
+                        <td className="px-3 py-2 font-semibold">
+                          {row.ownershipType === 'own' ? 'Own' : row.owner?.name || '-'}
                         </td>
 
-                        <td className="px-4 py-3">{row.owner?.name || '-'}</td>
-
-                        <td className="px-4 py-3 text-right font-bold text-teal-700">
-                          {row.balanceKg ?? 0}
+                        <td className={`px-3 py-2 text-right font-bold ${Number(row.balanceLbs ?? lbsFromKg(row.balanceKg)) < 0 ? 'text-rose-700' : 'text-blue-700'}`}>
+                          {formatWeavingNumber(row.balanceLbs ?? lbsFromKg(row.balanceKg))}
                         </td>
 
-                        <td className="px-4 py-3 text-right font-semibold">
-                          {row.balancePackages ?? row.packageBalance ?? 0}
+                        <td className={`px-3 py-2 text-right font-bold ${Number(row.balanceKg || 0) < 0 ? 'text-rose-700' : 'text-blue-700'}`}>
+                          {formatWeavingNumber(row.balanceKg)}
                         </td>
 
-                        <td className="px-4 py-3 text-right">
-                          {row.balanceSmallCones ?? row.smallConeBalance ?? 0}
+                        <td className={`px-3 py-2 text-right font-semibold ${Number(row.balancePackages ?? row.packageBalance ?? 0) < 0 ? 'text-rose-700' : ''}`}>
+                          {formatWeavingCount(row.balancePackages ?? row.packageBalance)}
                         </td>
 
-                        <td className="px-4 py-3 text-right">
-                          {row.balanceLargeCones ?? row.largeConeBalance ?? 0}
+                        <td className={`px-3 py-2 text-right ${Number(row.balanceSmallCones ?? row.smallConeBalance ?? 0) < 0 ? 'font-semibold text-rose-700' : ''}`}>
+                          {formatWeavingCount(row.balanceSmallCones ?? row.smallConeBalance)}
+                        </td>
+
+                        <td className={`px-3 py-2 text-right ${Number(row.balanceLargeCones ?? row.largeConeBalance ?? 0) < 0 ? 'font-semibold text-rose-700' : ''}`}>
+                          {formatWeavingCount(row.balanceLargeCones ?? row.largeConeBalance)}
                         </td>
                       </tr>
                     ))}
                 </tbody>
+                <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-xs font-black text-white shadow-[0_-2px_6px_rgba(15,23,42,0.2)]">
+                  <tr>
+                    <td className="px-3 py-2" colSpan="3">Filtered Totals ({filteredRows.length})</td>
+                    <td className="px-3 py-2 text-right">{formatWeavingNumber(stockTotals.lbs)}</td>
+                    <td className="px-3 py-2 text-right">{formatWeavingNumber(stockTotals.kg)}</td>
+                    <td className="px-3 py-2 text-right">{formatWeavingCount(stockTotals.packages)}</td>
+                    <td className="px-3 py-2 text-right">{formatWeavingCount(stockTotals.small)}</td>
+                    <td className="px-3 py-2 text-right">{formatWeavingCount(stockTotals.large)}</td>
+                  </tr>
+                </tfoot>
               </table>
 
-              {!rows.length && (
+              {!filteredRows.length && (
                 <div className="bg-gradient-to-r from-slate-50 via-white to-teal-50/50 p-10 text-center text-sm text-slate-400">
                   No Stock Found
                 </div>
@@ -2952,26 +3079,8 @@ const WeavingSizingPage = () => {
             MATERIAL LEDGER
         =================================================== */}
         {tab === 'ledger' && (
-          <section className="overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-lg shadow-slate-200/60">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-teal-600 via-cyan-600 to-emerald-600 px-4 py-3 text-white">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 ring-1 ring-white/25">
-                  <FaListAlt />
-                </div>
-
-                <div>
-                  <h2 className="text-base font-bold sm:text-lg">Material Ledger</h2>
-
-                  <p className="text-[11px] text-white/80">Complete yarn movement history</p>
-                </div>
-              </div>
-
-              <div className="rounded-full border border-white/25 bg-white/15 px-3 py-1 text-xs font-bold">
-                {rows.length} Movements
-              </div>
-            </div>
-
-            <div className="border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-teal-50/70 px-3 py-2.5">
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-teal-100 bg-white shadow-sm">
+            <div className="shrink-0 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-teal-50/70 px-3 py-2">
               <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
                 <input
                   className="h-10 min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
@@ -3002,6 +3111,37 @@ const WeavingSizingPage = () => {
                   <option value="thisYear">This Year</option>
                   <option value="custom">Custom</option>
                 </select>
+
+                <select
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm sm:w-[150px]"
+                  value={listFilters.ownershipType}
+                  onChange={(e) =>
+                    setListFilters((v) => ({
+                      ...v,
+                      ownershipType: e.target.value,
+                      ownerPartyId: e.target.value === 'party' ? v.ownerPartyId : '',
+                    }))
+                  }
+                >
+                  <option value="">All Ownership</option>
+                  <option value="own">Own</option>
+                  <option value="party">Party</option>
+                </select>
+
+                {listFilters.ownershipType === 'party' && (
+                  <select
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm sm:w-[180px]"
+                    value={listFilters.ownerPartyId}
+                    onChange={(e) =>
+                      setListFilters((v) => ({ ...v, ownerPartyId: e.target.value }))
+                    }
+                  >
+                    <option value="">All Owners</option>
+                    {meta.productionParties.map((party) => (
+                      <option key={party._id} value={party._id}>{party.name}</option>
+                    ))}
+                  </select>
+                )}
 
                 <select
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm sm:w-[195px]"
@@ -3072,47 +3212,37 @@ const WeavingSizingPage = () => {
                 <button
                   type="button"
                   className="h-10 shrink-0 rounded-lg bg-gradient-to-r from-slate-700 to-slate-900 px-4 text-sm font-bold text-white shadow-sm hover:from-slate-800 hover:to-black"
-                  onClick={() =>
-                    setListFilters({
-                      search: '',
-                      dateRange: 'all',
-                      from: '',
-                      to: '',
-                      sizingPartyId: '',
-                      yarnId: '',
-                      ownershipType: '',
-                      paymentStatus: '',
-                    })
-                  }
+                  onClick={clearStockLedgerFilters}
                 >
                   Clear Filters
                 </button>
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="min-w-full border-collapse text-sm">
-                <thead className="bg-gradient-to-r from-slate-800 via-teal-800 to-emerald-800 text-[11px] font-bold uppercase tracking-wide text-white">
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table data-wv-grid="movements" className="min-w-full border-collapse text-sm">
+                <thead className="sticky top-0 z-20 bg-gradient-to-r from-slate-800 via-teal-800 to-emerald-800 text-[11px] font-bold uppercase tracking-wide text-white shadow-sm">
                   <tr>
                     {[
                       'Date',
                       'Movement',
                       'Sizing Party',
                       'Yarn',
-                      'In KG',
-                      'Out KG',
-                      'Pkg In',
-                      'Pkg Out',
-                      'Small In',
-                      'Small Out',
-                      'Large In',
-                      'Large Out',
+                      'Owner',
+                      'In LBS',
+                      'Out LBS',
+                      'Packages',
+                      'S In',
+                      'S Out',
+                      'L In',
+                      'L Out',
+                      'Balance LBS',
                       'Balance KG',
                       'Contract',
                     ].map((head) => (
                       <th
                         key={head}
-                        className="whitespace-nowrap border-r border-white/10 px-3 py-3 text-center last:border-r-0"
+                        className="whitespace-nowrap border-r border-white/25 px-2 py-1.5 text-center last:border-r-0"
                       >
                         {head}
                       </th>
@@ -3120,23 +3250,8 @@ const WeavingSizingPage = () => {
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-slate-100">
-                  {rows
-                    .filter(
-                      (row) =>
-                        !listFilters.search ||
-                        [
-                          row.movementLabel,
-                          row.sizingPartyId?.name,
-                          row.yarnId?.name,
-                          row.returnNo,
-                        ].some((value) =>
-                          String(value || '')
-                            .toLowerCase()
-                            .includes(listFilters.search.toLowerCase())
-                        )
-                    )
-                    .map((row, index) => (
+                <tbody>
+                  {filteredRows.map((row, index) => (
                       <tr
                         key={row._id || index}
                         className={`cursor-pointer transition hover:bg-teal-50 ${
@@ -3170,51 +3285,74 @@ const WeavingSizingPage = () => {
                           }
                         }}
                       >
-                        <td className="whitespace-nowrap px-3 py-3 text-slate-600">{row.date}</td>
+                        <td className="whitespace-nowrap border-b border-r border-slate-200 px-2 py-1.5 text-center text-slate-600">
+                          {formatBusinessDateForDisplay(row.date, { month: '2-digit' })}
+                        </td>
 
-                        <td className="whitespace-nowrap px-3 py-3">
-                          <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-bold text-cyan-800">
+                        <td className="whitespace-nowrap border-b border-r border-slate-200 px-2 py-1.5 text-center">
+                          <span className="inline-flex rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800">
                             {row.movementLabel}
                           </span>
                         </td>
 
-                        <td className="px-3 py-3 font-semibold text-slate-800">
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center font-semibold text-slate-800">
                           {row.sizingPartyId?.name || '-'}
                         </td>
 
-                        <td className="px-3 py-3">{row.yarnId?.name || '-'}</td>
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center">{row.yarnId?.name || '-'}</td>
 
-                        <td className="px-3 py-3 text-right font-bold text-emerald-700">
-                          {row.inKg || '-'}
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center font-semibold">
+                          {row.ownershipType === 'own' ? 'Own' : row.ownerPartyId?.name || '-'}
                         </td>
 
-                        <td className="px-3 py-3 text-right font-bold text-rose-700">
-                          {row.outKg || '-'}
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center font-bold text-emerald-700">
+                          {row.inLbs ? formatWeavingNumber(row.inLbs) : '-'}
                         </td>
 
-                        <td className="px-3 py-3 text-right">{row.packageIn || '-'}</td>
-
-                        <td className="px-3 py-3 text-right">{row.packageOut || '-'}</td>
-
-                        <td className="px-3 py-3 text-right">{row.smallConesIn || '-'}</td>
-
-                        <td className="px-3 py-3 text-right">{row.smallConesOut || '-'}</td>
-
-                        <td className="px-3 py-3 text-right">{row.largeConesIn || '-'}</td>
-
-                        <td className="px-3 py-3 text-right">{row.largeConesOut || '-'}</td>
-
-                        <td className="px-3 py-3 text-right font-black text-teal-700">
-                          {row.balanceKg ?? '-'}
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center font-bold text-rose-700">
+                          {row.outLbs ? formatWeavingNumber(row.outLbs) : '-'}
                         </td>
 
-                        <td className="px-3 py-3">{formatDocumentReference(row.contractId?.contractNo) || '-'}</td>
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center"><SignedQuantity incoming={row.packageIn} outgoing={row.packageOut} /></td>
+
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center text-emerald-700">{row.smallConesIn ? formatWeavingCount(row.smallConesIn) : '-'}</td>
+
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center text-rose-700">{row.smallConesOut ? formatWeavingCount(row.smallConesOut) : '-'}</td>
+
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center text-emerald-700">{row.largeConesIn ? formatWeavingCount(row.largeConesIn) : '-'}</td>
+
+                        <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center text-rose-700">{row.largeConesOut ? formatWeavingCount(row.largeConesOut) : '-'}</td>
+
+                        <td className={`border-b border-r border-slate-200 px-2 py-1.5 text-center font-black ${Number(row.balanceLbs || 0) < 0 ? 'text-rose-700' : 'text-blue-700'}`}>
+                          {formatWeavingNumber(row.balanceLbs ?? lbsFromKg(row.balanceKg))}
+                        </td>
+
+                        <td className={`border-b border-r border-slate-200 px-2 py-1.5 text-center font-black ${Number(row.balanceKg || 0) < 0 ? 'text-rose-700' : 'text-blue-700'}`}>
+                          {row.balanceKg === null || row.balanceKg === undefined ? '-' : formatWeavingNumber(row.balanceKg)}
+                        </td>
+
+                        <td className="border-b border-slate-200 px-2 py-1.5 text-center">{formatDocumentReference(row.contractId?.contractNo) || '-'}</td>
                       </tr>
                     ))}
                 </tbody>
+                <tfoot className="sticky bottom-0 z-20 bg-slate-900 text-xs font-black text-white shadow-[0_-2px_6px_rgba(15,23,42,0.2)]">
+                  <tr>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center" colSpan="5">Filtered Totals ({filteredRows.length})</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center text-emerald-300">{formatWeavingNumber(ledgerTotals.inLbs)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center text-rose-300">{formatWeavingNumber(ledgerTotals.outLbs)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center">{formatWeavingCount(ledgerTotals.packages)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center text-emerald-300">{formatWeavingCount(ledgerTotals.smallIn)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center text-rose-300">{formatWeavingCount(ledgerTotals.smallOut)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center text-emerald-300">{formatWeavingCount(ledgerTotals.largeIn)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center text-rose-300">{formatWeavingCount(ledgerTotals.largeOut)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center">{formatWeavingNumber(ledgerTotals.lbs)}</td>
+                    <td className="border-r border-slate-700 px-2 py-1.5 text-center">{formatWeavingNumber(ledgerTotals.kg)}</td>
+                    <td className="px-2 py-1.5 text-center">-</td>
+                  </tr>
+                </tfoot>
               </table>
 
-              {!rows.length && (
+              {!filteredRows.length && (
                 <div className="bg-gradient-to-r from-slate-50 via-white to-teal-50/50 p-10 text-center text-sm text-slate-400">
                   No Ledger Movements Found
                 </div>

@@ -28,4 +28,7 @@ assert.strictEqual(balance([opening(500), movement("sale_out", 125, { godownId: 
 assert.strictEqual(balance([opening(500), movement("sale_out", 125, { godownId: null, sourceGodownId: godownA }), movement("sale_return", 125)]), 500, "voided Yarn Sale return restores stock once");
 assert.strictEqual(balance([opening(500), movement("sale_out", 125, { ownershipType: "party", ownerPartyId: partyA, godownId: null, sourceGodownId: godownA })]), 500, "Party-owned sale movement cannot reduce Own Yarn");
 assert.strictEqual(_test.toGodownEffect(movement("sizing_receipt", 50, { destinationType: "direct_sizing", godownId: null })), null);
+assert.strictEqual(_test.hasNonZeroStock({ kg: -2.67, packages: 0, smallCones: -5, largeCones: 0 }), true, "All Stock preserves negative balances");
+assert.strictEqual(_test.hasAvailableStock({ kg: -2.67, packages: 0, smallCones: -5, largeCones: 0 }), false, "Available Stock excludes negative-only identities");
+assert.strictEqual(_test.hasAvailableStock({ kg: 0, packages: 1, smallCones: 0, largeCones: 0 }), true, "available packaging remains visible when KG is zero");
 console.log("weaving yarn stock tests passed");

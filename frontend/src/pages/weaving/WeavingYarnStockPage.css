@@ -1,0 +1,63 @@
+.yarn-stock-page {
+  height: 100%;
+  container: yarn-stock / size;
+  min-height: 0;
+  overflow: hidden;
+  padding: 4px 12px 8px;
+}
+
+.yarn-stock-grid {
+  min-width: 780px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.yarn-stock-grid :is(th, td) {
+  border-inline-end: 1px solid #d5dfea;
+  border-bottom: 1px solid #d5dfea;
+}
+
+.yarn-stock-grid th {
+  background: #10233e;
+  border-color: #40516b;
+  white-space: nowrap;
+}
+
+.yarn-stock-grid tbody td {
+  padding-block: 5px;
+  line-height: 1.25;
+}
+
+.yarn-stock-grid :is(th, td):first-child { width: 24%; }
+.yarn-stock-grid :is(th, td):nth-child(2) { width: 18%; }
+.yarn-stock-grid :is(th, td):nth-child(n+3) { white-space: nowrap; }
+.yarn-stock-grid th:nth-last-child(-n+2) { width: 8%; }
+.yarn-stock-grid tfoot td { border-color: #40516b; }
+
+/* Compact the controls before falling back to a single scroll region. */
+@media (max-height: 580px), (max-width: 639px) {
+  .yarn-stock-page { padding-inline: 6px; }
+  .yarn-stock-page > div { gap: 5px; }
+  .yarn-stock-page > div > section:first-of-type {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .yarn-stock-page > div > section:first-of-type button {
+    padding: 4px;
+    overflow-wrap: anywhere;
+  }
+  .yarn-stock-page > div > section:first-of-type strong { font-size: 14px; }
+}
+
+@container yarn-stock (height < 340px) or ((width < 640px) and (height < 510px)) {
+  .yarn-stock-page > div {
+    overflow: auto;
+  }
+  .yarn-stock-page > div > section:last-of-type {
+    flex: none;
+    overflow: visible;
+  }
+  .yarn-stock-page > div > section:last-of-type > div:last-child {
+    overflow: visible;
+  }
+}

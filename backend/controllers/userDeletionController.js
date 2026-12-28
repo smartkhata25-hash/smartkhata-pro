@@ -85,16 +85,14 @@ const remove = handle(async (req) => {
 const status = handle(async (req) => {
   if (!mongoose.isObjectIdOrHexString(req.params.id)) throw deletion.refusal("Invalid user ID.", 400);
   const item = await UserDeletion.findById(req.params.id)
-    .select("-lease -finishedCollections -__v").lean();
+    .lean();
   if (!item) throw deletion.refusal("Deletion request not found.", 404);
-  const { leaseUntil, ...audit } = item;
-  return { ...audit, retryable: item.status === "deleting" && Boolean(leaseUntil && leaseUntil <= new Date()) };
+  return deletion.deletionStatus(item);
 });
 
-const history = handle(() => UserDeletion.find()
-  .select("-lease -leaseUntil -finishedCollections -__v")
+const history = handle(async () => (await UserDeletion.find()
   .sort({ createdAt: -1 })
   .limit(50)
-  .lean());
+  .lean()).map((item) => deletion.deletionStatus(item)));
 
 module.exports = { systemAdminOnly, preview, reauthenticate, remove, history, status };

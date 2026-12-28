@@ -45,6 +45,25 @@ export const normalizeSearch = (value = '') =>
 export const formatTravelMoney = (value, currency = '') =>
   formatTravelCurrencyAmount(value, currency || 'PKR');
 
+export const TravelRowAction = ({ icon: Icon, title, variant = 'edit', disabled = false, onClick, onMouseDown }) => {
+  const tones = {
+    edit: 'bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300',
+    ledger: 'bg-teal-50 text-teal-700 hover:bg-teal-100 dark:bg-teal-950 dark:text-teal-300',
+    soft: 'bg-cyan-50 text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950 dark:text-cyan-300',
+    secondary: 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200',
+    activate: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-300',
+    deactivate: 'bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-300',
+    delete: 'bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950 dark:text-rose-300',
+  };
+  const tone = variant === 'success' ? 'activate' : variant === 'danger' ? 'delete' : variant;
+  return (
+    <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} onMouseDown={onMouseDown}
+      className={`inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md border border-transparent transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 disabled:cursor-not-allowed disabled:opacity-50 ${tones[tone] || tones.secondary}`}>
+      <Icon aria-hidden="true" className="text-xs" />
+    </button>
+  );
+};
+
 export const TravelActionButton = ({
   children,
   icon: Icon = null,
@@ -54,7 +73,13 @@ export const TravelActionButton = ({
   disabled = false,
   title,
   onMouseDown,
+  iconOnly = false,
+  iconVariant,
 }) => {
+  if (iconOnly && Icon) return (
+    <TravelRowAction icon={Icon} title={title || children} variant={iconVariant || variant}
+      disabled={disabled} onClick={onClick} onMouseDown={onMouseDown} />
+  );
   const variantClasses = {
     primary: 'border-cyan-600 bg-cyan-600 text-white hover:bg-cyan-700',
     secondary: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
@@ -462,6 +487,8 @@ export const TravelMasterList = ({
   emptyKey,
   selectedId = '',
   onRowClick = null,
+  compact = false,
+  tableWidthClass = 'min-w-[640px]',
 }) => {
   const shouldIgnoreRowNavigation = (target) =>
     Boolean(target?.closest?.('button, a, input, select, textarea, [role="button"]'));
@@ -479,15 +506,16 @@ export const TravelMasterList = ({
   };
 
   return (
-  <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+  <section className={`overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm ${compact ? 'dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200' : ''}`}>
     <div className="hidden overflow-auto md:block">
-      <table className="min-w-[980px] w-full table-fixed border-collapse text-left text-sm">
-        <thead className="bg-slate-100 text-xs font-extrabold uppercase tracking-normal text-slate-600">
+      <table className={`w-full table-fixed border-collapse text-sm ${compact ? tableWidthClass + ' text-start' : 'min-w-[980px] text-left'}`}>
+        <thead className={compact ? 'bg-slate-100 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200' : 'bg-slate-100 text-xs font-extrabold uppercase tracking-normal text-slate-600'}>
           <tr>
             {columns.map((column) => (
               <th
                 key={column.key}
-                className={`border border-slate-300 px-3 py-3 ${column.className || ''}`}
+                scope="col"
+                className={`${compact ? 'border border-slate-200 px-3 py-2.5 dark:border-slate-700' : 'border border-slate-300 px-3 py-3'} ${column.align === 'right' ? 'text-right' : ''} ${column.className || ''}`}
               >
                 {t(column.labelKey)}
               </th>
@@ -508,12 +536,12 @@ export const TravelMasterList = ({
                 role={onRowClick ? 'link' : undefined}
                 className={`border-b border-slate-200 transition ${
                   selected ? 'bg-cyan-50' : 'odd:bg-white even:bg-slate-50/40 hover:bg-cyan-50/60'
-                } ${onRowClick ? 'cursor-pointer' : ''}`}
+                } ${compact ? `dark:border-slate-700 ${selected ? 'dark:bg-cyan-950' : 'dark:odd:bg-slate-900 dark:even:bg-slate-800/50 dark:hover:bg-slate-800'}` : ''} ${onRowClick ? 'cursor-pointer' : ''}`}
               >
                 {columns.map((column) => (
                   <td
                     key={column.key}
-                    className={`border-x border-slate-200 px-3 py-2.5 align-top ${column.cellClassName || ''}`}
+                    className={`border-x border-slate-200 ${compact ? 'break-words px-3 py-2 align-middle dark:border-slate-700' : 'px-3 py-2.5 align-top'} ${column.align === 'right' ? 'text-right tabular-nums' : ''} ${column.cellClassName || ''}`}
                   >
                     {column.render ? column.render(record) : record[column.key] || '-'}
                   </td>
@@ -853,8 +881,33 @@ export const TravelRelationPicker = ({
   );
 };
 
+const noSearchResults = [];
+
+export function useTravelMasterSearch(search, query, open, scope) {
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const [result, setResult] = useState(null);
+  const enabled = Boolean(search && query && open);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const records = await searchRef.current(query);
+        if (!cancelled) setResult({ query, scope, records, failed: false });
+      } catch {
+        if (!cancelled) setResult({ query, scope, records: [], failed: true });
+      }
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [enabled, query, scope]);
+  const current = enabled && result?.query === query && result.scope === scope ? result : null;
+  return { records: current?.records || noSearchResults, pending: enabled && !current, failed: Boolean(current?.failed) };
+}
+
 export const TravelCompactAutocomplete = ({
   labelKey,
+  labelIcon: LabelIcon,
   value,
   onChange,
   records = [],
@@ -864,6 +917,11 @@ export const TravelCompactAutocomplete = ({
   emptyKey = 'travel.common.noMatches',
   onQuickAdd = null,
   onAddDetails = null,
+  addDetailsLabelKey = 'travel.common.addWithDetails',
+  savedLabel = '',
+  getSearchTerms = null,
+  onSearch = null,
+  searchScope,
   disabled = false,
   className = '',
 }) => {
@@ -871,6 +929,8 @@ export const TravelCompactAutocomplete = ({
   const [open, setOpen] = useState(false);
   const [quickAddPending, setQuickAddPending] = useState(false);
   const quickAddPendingRef = useRef(false);
+  const cleanQuery = normalizeSearch(query);
+  const remote = useTravelMasterSearch(onSearch, cleanQuery, open && !disabled, searchScope);
 
   const selectedRecord = useMemo(
     () => records.find((record) => String(record?._id) === String(value)) || null,
@@ -879,9 +939,9 @@ export const TravelCompactAutocomplete = ({
 
   useEffect(() => {
     if (!open) {
-      setQuery(selectedRecord ? getLabel(selectedRecord) : '');
+      setQuery(selectedRecord ? getLabel(selectedRecord) : savedLabel);
     }
-  }, [getLabel, open, selectedRecord]);
+  }, [getLabel, open, savedLabel, selectedRecord]);
 
   const filteredRecords = useMemo(() => {
     const cleanQuery = normalizeSearch(query);
@@ -890,21 +950,29 @@ export const TravelCompactAutocomplete = ({
       return selectedRecord ? [selectedRecord] : [];
     }
 
-    return records
+    return [...new Map([...records, ...remote.records].map((record) => [String(record._id), record])).values()]
       .filter((record) => {
         const label = getLabel(record).toLowerCase();
         const meta = getMeta ? String(getMeta(record) || '').toLowerCase() : '';
 
-        return label.includes(cleanQuery) || meta.includes(cleanQuery);
+        return label.includes(cleanQuery) || meta.includes(cleanQuery) ||
+          getSearchTerms?.(record).some((term) => normalizeSearch(term).includes(cleanQuery));
+      })
+      .sort((left, right) => {
+        if (!onSearch || !getSearchTerms) return 0;
+        const exact = (record) => getSearchTerms(record).some((term) => normalizeSearch(term) === cleanQuery);
+        return Number(exact(right)) - Number(exact(left));
       })
       .slice(0, 8);
-  }, [getLabel, getMeta, query, records, selectedRecord]);
+  }, [getLabel, getMeta, getSearchTerms, onSearch, query, records, remote.records, selectedRecord]);
 
-  const cleanQuery = normalizeSearch(query);
-  const hasExactMatch = filteredRecords.some(
-    (record) => normalizeSearch(getLabel(record)) === cleanQuery
+  const hasExactMatch = (getSearchTerms ? records : filteredRecords).some(
+    (record) => normalizeSearch(getLabel(record)) === cleanQuery ||
+      getSearchTerms?.(record).some((term) => normalizeSearch(term) === cleanQuery)
   );
-  const showCreationActions = cleanQuery && !hasExactMatch && (onQuickAdd || onAddDetails);
+  const showCreationActions = !disabled && cleanQuery && (onSearch
+    ? !remote.pending && !remote.failed && filteredRecords.length === 0
+    : !hasExactMatch) && (onQuickAdd || onAddDetails);
 
   const selectRecord = (record) => {
     onChange(record._id, record);
@@ -934,7 +1002,10 @@ export const TravelCompactAutocomplete = ({
   return (
     <div className={`relative block min-w-0 ${className}`}>
       {labelKey && (
-        <span className="mb-1 block text-xs font-extrabold text-slate-500">{t(labelKey)}</span>
+        <span className={`mb-1 text-xs font-extrabold text-slate-500 ${LabelIcon ? 'flex items-center gap-1.5' : 'block'}`}>
+          {LabelIcon && <LabelIcon aria-hidden="true" className="shrink-0 text-current" />}
+          {t(labelKey)}
+        </span>
       )}
       <span className="relative block">
         <FaSearch
@@ -951,14 +1022,14 @@ export const TravelCompactAutocomplete = ({
             setQuery(event.target.value);
             setOpen(true);
 
-            if (!event.target.value) {
+            if (!event.target.value && !savedLabel) {
               onChange('', null);
             }
           }}
           placeholder={placeholderKey ? t(placeholderKey) : ''}
           className="h-10 w-full rounded-lg border border-slate-200 bg-white px-9 text-sm font-semibold text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
         />
-        {value && !disabled && (
+        {(value || savedLabel) && !disabled && (
           <button
             type="button"
             onMouseDown={(event) => event.preventDefault()}
@@ -1000,7 +1071,7 @@ export const TravelCompactAutocomplete = ({
 
           {cleanQuery && filteredRecords.length === 0 && (
             <div className="px-3 py-3 text-center text-sm font-semibold text-slate-500">
-              {t(emptyKey)}
+              {t(remote.pending ? 'travel.common.loading' : remote.failed ? 'travel.ops.masterSearchUnavailable' : emptyKey)}
             </div>
           )}
 
@@ -1027,7 +1098,7 @@ export const TravelCompactAutocomplete = ({
                     setOpen(false);
                   }}
                 >
-                  {t('travel.common.addWithDetails')}
+                  {t(addDetailsLabelKey)}
                 </TravelActionButton>
               )}
             </div>

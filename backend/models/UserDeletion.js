@@ -10,8 +10,13 @@ const schema = new mongoose.Schema({
   storage: Object,
   failure: String,
   completedAt: Date,
+  lastProgressAt: Date,
+  authorization: { type: Object, select: false },
+  recoveryAttempts: { type: Number, default: 0 },
+  recoveryBlocked: Boolean,
   lease: String,
   leaseUntil: Date,
 }, { timestamps: true });
+schema.index({ "authorization.environment": 1, "storage.status": 1, status: 1, leaseUntil: 1 });
 
 module.exports = mongoose.model("UserDeletion", schema);

@@ -95,6 +95,47 @@ const calculateInvoiceTotals = ({ quantity, rate, discountAmount = 0, taxAmount 
   return { subtotal, discountAmount: discount, taxAmount: tax, grandTotal: round(subtotal - discount + tax) };
 };
 
+const resolveOtherQuickCalculation = (payload = {}, existing = null) => {
+  const explicitMethod = clean(payload.calculationMethod);
+  if (
+    !explicitMethod &&
+    (payload.amount === undefined || payload.amount === "") &&
+    Number(payload.quantity || 0) > 0 &&
+    Number(payload.finalRate || 0) > 0
+  ) {
+    return {
+      calculationMethod: "legacy",
+      quantity: qty(payload.quantity),
+      finalRate: round(payload.finalRate),
+      weightKg: qty(payload.weightKg),
+      uom: ["Meter", "KG", "Piece", "Nos", "Job", "Other"].includes(payload.uom)
+        ? payload.uom
+        : "Job",
+    };
+  }
+
+  const inferredMethod = explicitMethod ||
+    ((payload.uom || existing?.uom) === "KG" ? "kg" : "direct");
+
+  if (inferredMethod === "kg") {
+    if (payload.amount !== undefined && payload.amount !== "" && round(payload.amount) > 0) {
+      throw fail("Choose either Direct Amount or KG-Based Amount, not both.");
+    }
+    const quantity = qty(payload.weightKg ?? payload.quantity ?? existing?.weightKg ?? existing?.quantity);
+    const finalRate = round(payload.finalRate ?? existing?.finalRate);
+    if (quantity <= 0 || finalRate <= 0) throw fail("Valid KG and Rate / KG are required.");
+    return { calculationMethod: "kg", quantity, finalRate, weightKg: quantity, uom: "KG" };
+  }
+
+  if (inferredMethod !== "direct") throw fail("Select a valid calculation method.");
+  if (Number(payload.weightKg || 0) > 0) {
+    throw fail("KG and Rate cannot be combined with Direct Amount.");
+  }
+  const amount = round(payload.amount ?? (existing?.uom === "Job" ? existing.subtotal : 0));
+  if (amount <= 0) throw fail("Valid Total Amount is required.");
+  return { calculationMethod: "direct", quantity: 1, finalRate: amount, weightKg: 0, uom: "Job" };
+};
+
 const validateReceiptClassification = (source = {}) => {
   const receivedMeter = qty(source.receivedMeter);
   const meters = { normalMeter: qty(source.normalMeter), rejectedMeter: qty(source.rejectedMeter), cutPieceMeter: qty(source.cutPieceMeter), wasteMeter: qty(source.wasteMeter) };
@@ -474,6 +515,12 @@ const createDirectDraft = async (userId, payload, actorId, session = null) => {
   let quantity = qty(payload.quantity || (accountingOnly || otherSubtype === "other" ? 1 : 0));
   let finalRate = round(payload.finalRate || (accountingOnly || otherSubtype === "other" ? payload.amount : 0));
   if (lines.length) { quantity = 1; finalRate = round(lines.reduce((sum, row) => sum + row.amount, 0)); }
+  if (accountingOnly && !lines.length) {
+    const calculation = resolveOtherQuickCalculation(payload);
+    quantity = calculation.quantity;
+    finalRate = calculation.finalRate;
+    payload = { ...payload, weightKg: calculation.weightKg, uom: calculation.uom };
+  }
   if (entryMode === "than") { const exact = await exactSaleThans(userId, payload, session); quantity = exact.totals.meter; payload = { ...payload, weightKg: exact.totals.weightKg, thanCount: exact.totals.thanCount }; }
   if (quantity <= 0 || finalRate <= 0) throw fail("Valid quantity and rate are required");
   let quality = null; let yarn = null; let yarnPacking = null; let godown = null; let description = clean(payload.description); let uom = clean(payload.uom);
@@ -745,6 +792,7 @@ const updatePostedInvoice = async (userId, invoiceId, payload, actorId, outerSes
   if (!party) throw fail("Customer / Party is required");
   const invoiceDate = clean(payload.invoiceDate) || seed.invoiceDate;
   let quantity = qty(payload.quantity ?? seed.quantity);
+  let accountingQuick = null;
   const targetYarnId = payload.yarnId || seed.yarnId;
   let yarnPacking = null;
   if (seed.saleNature === "yarn" && (payload.sourceEntryUnit === "LBS" || payload.uom === "LBS" || seed.uom === "LBS")) {
@@ -760,7 +808,12 @@ const updatePostedInvoice = async (userId, invoiceId, payload, actorId, outerSes
     } catch (error) { throw fail(error.message); }
     quantity = yarnPacking.quantityLbs;
   }
-  const finalRate = round(payload.finalRate ?? seed.finalRate);
+  let finalRate = round(payload.finalRate ?? seed.finalRate);
+  if (seed.accountingOnly && !detailedLines.length) {
+    accountingQuick = resolveOtherQuickCalculation(payload, seed);
+    quantity = accountingQuick.quantity;
+    finalRate = accountingQuick.finalRate;
+  }
   if (!seed.accountingOnly && finalRate !== seed.originalRate && !clean(payload.rateOverrideReason || seed.rateOverrideReason)) throw fail("Rate override reason is required.");
   if (quantity <= 0 || finalRate <= 0) throw fail("Valid quantity and rate are required");
   const totals = calculateInvoiceTotals({ quantity, rate: finalRate, discountAmount: payload.discountAmount ?? seed.discountAmount, taxAmount: payload.taxAmount ?? seed.taxAmount });
@@ -857,7 +910,7 @@ const updatePostedInvoice = async (userId, invoiceId, payload, actorId, outerSes
         touched.push(...receiptJournal.lines.map((line) => line.account)); paidAmount = Math.min(totals.grandTotal, terms.receivedNowRequested);
       }
       const creditDays = Math.max(0, Math.trunc(Number(payload.creditDays ?? invoice.creditDays) || 0));
-      Object.assign(invoice, totals, terms, { partyId: party._id, partyName: party.name, invoiceDate, quantity, finalRate, ...(yarnPacking ? { ...yarnPacking, weightKg: yarnPacking.quantityKg, sourceEntryUnit: "LBS", uom: "LBS" } : {}), fabricCategory: invoice.saleNature === "fabric" ? targetCategory : invoice.fabricCategory, otherSubtype: invoice.saleNature === "other" ? targetCategory : invoice.otherSubtype, yarnId: targetYarnId || null, fabricQualityId: targetQualityId || null, godownId: targetGodownId || null, description: clean(payload.description) || invoice.description, paymentAccountId, paymentMethod: terms.receivedNowRequested > 0 ? (payload.paymentMethod || invoice.paymentMethod || paymentAccount.category) : "", receiptRequestKey, paidAmount, balanceDue: round(totals.grandTotal - paidAmount), paymentStatus: paidAmount >= totals.grandTotal ? "paid" : paidAmount > 0 ? "partial" : "unpaid", journalEntryId: journal._id, creditDays, dueDate: clean(payload.dueDate) || dueDateFromCreditDays(invoiceDate, creditDays), notes: clean(payload.notes), rateOverrideReason: clean(payload.rateOverrideReason || invoice.rateOverrideReason), rateChangedBy: finalRate !== invoice.originalRate ? actorId : null, rateChangedAt: finalRate !== invoice.originalRate ? new Date() : null });
+      Object.assign(invoice, totals, terms, { partyId: party._id, partyName: party.name, invoiceDate, quantity, finalRate, ...(yarnPacking ? { ...yarnPacking, weightKg: yarnPacking.quantityKg, sourceEntryUnit: "LBS", uom: "LBS" } : {}), ...(accountingQuick ? { weightKg: accountingQuick.weightKg, uom: accountingQuick.uom } : {}), fabricCategory: invoice.saleNature === "fabric" ? targetCategory : invoice.fabricCategory, otherSubtype: invoice.saleNature === "other" ? targetCategory : invoice.otherSubtype, yarnId: targetYarnId || null, fabricQualityId: targetQualityId || null, godownId: targetGodownId || null, description: clean(payload.description) || invoice.description, paymentAccountId, paymentMethod: terms.receivedNowRequested > 0 ? (payload.paymentMethod || invoice.paymentMethod || paymentAccount.category) : "", receiptRequestKey, paidAmount, balanceDue: round(totals.grandTotal - paidAmount), paymentStatus: paidAmount >= totals.grandTotal ? "paid" : paidAmount > 0 ? "partial" : "unpaid", journalEntryId: journal._id, creditDays, dueDate: clean(payload.dueDate) || dueDateFromCreditDays(invoiceDate, creditDays), notes: clean(payload.notes), rateOverrideReason: clean(payload.rateOverrideReason || invoice.rateOverrideReason), rateChangedBy: finalRate !== invoice.originalRate ? actorId : null, rateChangedAt: finalRate !== invoice.originalRate ? new Date() : null });
       invoice.markModified("editHistory");
       await invoice.save(sessionOptions(session));
       await recalculateAccountBalances([...new Set(touched.map(String))], session);
@@ -906,10 +959,14 @@ const updateDraft = async (userId, invoiceId, payload, actorId) => {
   const posted = await WeavingSalesInvoice.exists({ _id: invoiceId, userId, status: "posted" });
   if (posted) return updatePostedInvoice(userId, invoiceId, payload, actorId);
   const invoice = await WeavingSalesInvoice.findOne({ _id: invoiceId, userId, status: "draft" }); if (!invoice) throw fail("Only a Draft Invoice can be edited", 409);
-  const finalRate = round(payload.finalRate ?? invoice.finalRate); if (finalRate !== invoice.originalRate && !clean(payload.rateOverrideReason || invoice.rateOverrideReason)) throw fail("Rate override reason is required"); if (finalRate <= 0) throw fail("Rate must be greater than zero");
-  const totals = calculateInvoiceTotals({ quantity: invoice.quantity, rate: finalRate, discountAmount: payload.discountAmount ?? invoice.discountAmount, taxAmount: payload.taxAmount ?? invoice.taxAmount });
+  const accountingQuick = invoice.accountingOnly && !invoice.lines?.length
+    ? resolveOtherQuickCalculation(payload, invoice)
+    : null;
+  const quantity = accountingQuick?.quantity ?? invoice.quantity;
+  const finalRate = accountingQuick?.finalRate ?? round(payload.finalRate ?? invoice.finalRate); if (finalRate !== invoice.originalRate && !invoice.accountingOnly && !clean(payload.rateOverrideReason || invoice.rateOverrideReason)) throw fail("Rate override reason is required"); if (finalRate <= 0) throw fail("Rate must be greater than zero");
+  const totals = calculateInvoiceTotals({ quantity, rate: finalRate, discountAmount: payload.discountAmount ?? invoice.discountAmount, taxAmount: payload.taxAmount ?? invoice.taxAmount });
   const terms = normalizeSaleTerms({ receivedNow: invoice.receivedNowRequested, paymentAccountId: invoice.paymentAccountId, paymentMethod: invoice.paymentMethod, ...payload }, totals.grandTotal);
-  Object.assign(invoice, totals, terms, { finalRate, paymentAccountId: terms.receivedNowRequested > 0 ? (payload.paymentAccountId || invoice.paymentAccountId) : null, paymentMethod: terms.receivedNowRequested > 0 ? (payload.paymentMethod || invoice.paymentMethod || "cash") : "", receiptRequestKey: terms.receivedNowRequested > 0 ? (invoice.receiptRequestKey || clean(payload.receiptRequestKey) || `sale:${invoice._id}`) : "", rateOverrideReason: clean(payload.rateOverrideReason), rateChangedBy: finalRate !== invoice.originalRate ? actorId : null, rateChangedAt: finalRate !== invoice.originalRate ? new Date() : null, invoiceDate: clean(payload.invoiceDate) || invoice.invoiceDate, creditDays: Math.max(0, Math.trunc(Number(payload.creditDays ?? invoice.creditDays) || 0)), notes: clean(payload.notes) });
+  Object.assign(invoice, totals, terms, { quantity, finalRate, ...(accountingQuick ? { weightKg: accountingQuick.weightKg, uom: accountingQuick.uom, description: clean(payload.description) || invoice.description } : {}), paymentAccountId: terms.receivedNowRequested > 0 ? (payload.paymentAccountId || invoice.paymentAccountId) : null, paymentMethod: terms.receivedNowRequested > 0 ? (payload.paymentMethod || invoice.paymentMethod || "cash") : "", receiptRequestKey: terms.receivedNowRequested > 0 ? (invoice.receiptRequestKey || clean(payload.receiptRequestKey) || `sale:${invoice._id}`) : "", rateOverrideReason: clean(payload.rateOverrideReason), rateChangedBy: finalRate !== invoice.originalRate ? actorId : null, rateChangedAt: finalRate !== invoice.originalRate ? new Date() : null, invoiceDate: clean(payload.invoiceDate) || invoice.invoiceDate, creditDays: Math.max(0, Math.trunc(Number(payload.creditDays ?? invoice.creditDays) || 0)), notes: clean(payload.notes) });
   invoice.dueDate = clean(payload.dueDate) || dueDateFromCreditDays(invoice.invoiceDate, invoice.creditDays); invoice.balanceDue = invoice.grandTotal; return invoice.save();
 };
 
@@ -971,5 +1028,5 @@ module.exports = {
   voidInvoice: costing.withCostingInvalidation(voidInvoice, "sale"),
   getFabricBalance,
   getFabricBalances,
-  _test: { paymentAmounts, normalizeOtherLines, chequeDetails, buildManagementMetrics, calculateSettlement, calculateInvoiceTotals, dueDateFromCreditDays, validateReceiptClassification, stockCategory, normalizeSaleTerms },
+  _test: { paymentAmounts, normalizeOtherLines, resolveOtherQuickCalculation, chequeDetails, buildManagementMetrics, calculateSettlement, calculateInvoiceTotals, dueDateFromCreditDays, validateReceiptClassification, stockCategory, normalizeSaleTerms },
 };

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FaMapMarkerAlt, FaPlus, FaSearch, FaTimes } from 'react-icons/fa';
 
 import { t } from '../../../i18n/i18n';
-import { useTravelModal } from '../master/TravelMasterUI';
+import { useTravelMasterSearch, useTravelModal } from '../master/TravelMasterUI';
 import { buildCitySuggestions, getNormalizedCityKey, normalizeCityName } from './travelCityUtils';
 
 const TravelCityAutocomplete = ({
@@ -11,6 +11,7 @@ const TravelCityAutocomplete = ({
   cities = [],
   hotels = [],
   onCreate = null,
+  onSearch = null,
   disabled = false,
   labelKey = 'travel.fields.city',
   placeholderKey = 'travel.placeholders.city',
@@ -22,17 +23,19 @@ const TravelCityAutocomplete = ({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [creating, setCreating] = useState(false);
   const createLockRef = useRef(false);
-  const options = useMemo(() => buildCitySuggestions(cities, hotels), [cities, hotels]);
   const cleanQuery = normalizeCityName(query);
   const queryKey = getNormalizedCityKey(cleanQuery);
+  const remote = useTravelMasterSearch(onSearch, queryKey, open && !disabled);
+  const options = useMemo(() => buildCitySuggestions([...cities, ...remote.records], hotels), [cities, hotels, remote.records]);
   const filtered = useMemo(() => {
     if (!queryKey) return options.slice(0, 12);
     return options
-      .filter((city) => getNormalizedCityKey(city.name).includes(queryKey))
+      .filter((city) => [city.name, city.country].some((value) => getNormalizedCityKey(value).includes(queryKey)))
       .slice(0, 12);
   }, [options, queryKey]);
   const exact = options.find((city) => getNormalizedCityKey(city.name) === queryKey);
-  const canAdd = Boolean(cleanQuery && !exact && onCreate);
+  const canAdd = Boolean(cleanQuery && !exact && onCreate && !remote.pending && !remote.failed &&
+    (!onSearch || !filtered.length));
 
   useEffect(() => {
     if (!open) setQuery(value || '');
@@ -126,7 +129,7 @@ const TravelCityAutocomplete = ({
               {creating ? t('travel.common.saving') : `${t('travel.cities.addQuoted')} “${cleanQuery}”`}
             </button>
           )}
-          {!filtered.length && !canAdd && (
+          {!filtered.length && !canAdd && !remote.pending && !remote.failed && (
             <span className="block px-3 py-3 text-center text-sm font-semibold text-slate-500"><FaSearch className="mr-2 inline" />{t('travel.cities.empty')}</span>
           )}
         </span>

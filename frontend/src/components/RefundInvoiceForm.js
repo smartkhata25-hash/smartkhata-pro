@@ -582,6 +582,10 @@ const RefundInvoiceForm = ({
       cancelled = true;
     };
   }, [id, customerId, selectedCustomerType, customers, linked]);
+  // Keep linked padding out of draft data, quantity checks and refund totals.
+  const displayItems = linked && items.length < 20
+    ? [...items, ...Array.from({ length: 20 - items.length }, blankRow)]
+    : items;
   const completeSource = linked && items.length === linked.count &&
     items.every(item => Number(item.quantity) === item.maxQuantity);
   const totalAmount = isOpeningRefund
@@ -1410,13 +1414,19 @@ const RefundInvoiceForm = ({
                 </tr>
               </thead>
               <tbody>
-                {items.map((item, idx) => (
+                {displayItems.map((item, idx) => (
                   <tr key={idx} className="even:bg-gray-50">
                     <td className="border p-1">
                       {linked ? (
-                        <div>
-                          <bdi>{item.name}</bdi>
-                          <small className="block">{[item.description, item.unit].filter(Boolean).join(' · ')}</small>
+                        <div className="relative w-full">
+                          <input
+                            type="text"
+                            readOnly
+                            value={item.name || ''}
+                            title={[item.name, item.description, item.unit].filter(Boolean).join(' - ')}
+                            className="w-full border p-1 text-sm"
+                            autoComplete="off"
+                          />
                         </div>
                       ) : <ProductDropdown
                         productList={productList}
@@ -1449,6 +1459,8 @@ const RefundInvoiceForm = ({
                     <td className="border p-1">
                       <input
                         type="number"
+                        readOnly={Boolean(linked && !item.productId)}
+                        title={linked && item.productId ? t('saleRefund.remaining') + ': ' + item.maxQuantity : undefined}
                         min={linked ? 0 : undefined}
                         max={linked ? item.maxQuantity : undefined}
                         step={linked ? "any" : undefined}
@@ -1457,7 +1469,6 @@ const RefundInvoiceForm = ({
                         onWheel={(e) => e.target.blur()}
                         className="w-full text-center no-spinner"
                       />
-                      {linked && <small>{t('saleRefund.remaining')}: {item.maxQuantity}</small>}
                     </td>
                     <td className="border p-1">
                       <input
@@ -1481,12 +1492,6 @@ const RefundInvoiceForm = ({
                     </td>
                     <td className="border p-1 text-center">
                       {item.total || '0.00'}
-                      {linked && (
-                        <button type="button" className="mx-2 text-red-600" title={t('saleRefund.remove')}
-                          aria-label={t('saleRefund.remove')} onClick={() => setItems(rows => rows.filter((_, i) => i !== idx))}>
-                          ×
-                        </button>
-                      )}
                     </td>
                   </tr>
                 ))}

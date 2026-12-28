@@ -8,7 +8,7 @@ import {
   getLocalDateInputValue,
   getLocalTimeInputValue,
 } from '../../../utils/localDateTime';
-import { getUmrahNightsInputValue } from '../umrah/umrahStayNights';
+import { getUmrahNightsInputValue, readUmrahHotelStays, stayCalendarDate } from '../umrah/umrahStayNights';
 import {
   createEmptyCustomerPayment,
   createTravelPaymentComponentId,
@@ -392,6 +392,8 @@ export const defaultTicketDetails = {
   destination: '',
   destinationAirportId: '',
   departureDateTime: '',
+  returnAirline: '',
+  returnAirlineId: '',
   returnOrigin: '',
   returnOriginAirportId: '',
   returnDestination: '',
@@ -401,10 +403,16 @@ export const defaultTicketDetails = {
   ticketNumber: '',
   travelClass: '',
   baggage: '',
+  outboundBaggage: '',
+  returnBaggage: '',
+  outboundPnr: '',
+  returnPnr: '',
   taxes: '',
   passengerTickets: [],
   sectors: [],
 };
+
+export const newUmrahVisaDefaults = { country: 'Saudi Arabia', visaType: 'Umrah Visa' };
 
 export const defaultVisaDetails = {
   travelerId: '',
@@ -486,6 +494,8 @@ export const getRecordId = (value) => {
   return value;
 };
 
+const savedVendorName = (value = {}) => value.vendorPartyId?.name || value.vendorId?.name || value.vendorDisplayName || value.vendorName || '';
+
 const usesPaxPricing = (itemType) =>
   ['air_ticket', 'visit_visa', 'umrah_package'].includes(itemType);
 
@@ -501,6 +511,8 @@ export const createEmptyUmrahComponent = (componentType = 'other') => {
 
   return {
     componentType,
+    uiKey: createSectorKey(),
+    ...(componentType === 'visit_visa' && { operations: { ...newUmrahVisaDefaults } }),
 
     label: '',
 
@@ -545,6 +557,7 @@ export const createEmptyBookingItem = (itemType = 'air_ticket') => {
 
   return {
     itemType,
+    ...(useHotel && { uiKey: createSectorKey() }),
 
     serviceId: '',
 
@@ -583,6 +596,7 @@ export const createEmptyBookingItem = (itemType = 'air_ticket') => {
 
     visaDetails: {
       ...defaultVisaDetails,
+      ...(itemType === 'umrah_package' ? newUmrahVisaDefaults : {}),
       travelerVisas: [],
     },
 
@@ -595,6 +609,7 @@ export const createEmptyBookingItem = (itemType = 'air_ticket') => {
     umrahDetails: {
       ...defaultUmrahDetails,
       packageName: itemType === 'umrah_package' ? t('travel.ops.packageDefault') : '',
+      ...(itemType === 'umrah_package' && { hotelStays: readUmrahHotelStays({}, true) }),
       components: [],
     },
 
@@ -712,6 +727,7 @@ const preparePaxPricingForForm = (rows = []) => {
     vendorType: row?.vendorType === 'party' || row?.vendorPartyId ? 'party' : 'vendor',
 
     vendorId: getRecordId(row?.vendorId),
+    vendorDisplayName: savedVendorName(row || {}),
 
     vendorPartyId: getRecordId(row?.vendorPartyId),
 
@@ -773,6 +789,7 @@ const prepareTicketPassengerForForm = (passenger = {}) => ({
   travelerId: getRecordId(passenger.travelerId),
 
   airlineId: getRecordId(passenger.airlineId),
+  returnAirlineId: getRecordId(passenger.returnAirlineId),
 
   originAirportId: getRecordId(passenger.originAirportId),
 
@@ -802,6 +819,7 @@ const prepareMultiCitySectorForForm = (sector = {}) => ({
   destinationAirportId: getRecordId(sector.destinationAirportId),
   vendorType: sector.vendorType === 'party' || sector.vendorPartyId ? 'party' : 'vendor',
   vendorId: getRecordId(sector.vendorId),
+  vendorDisplayName: savedVendorName(sector),
   vendorPartyId: getRecordId(sector.vendorPartyId),
   ...flightInputs(sector),
   departureDateTime: normalizeDateForInput(sector.departureDateTime, true),
@@ -834,10 +852,11 @@ const prepareUmrahHotelPricingForForm = (pricing) => {
 
   return {
     city: pricing.city || '',
+    ...(pricing.presetCity && { presetCity: pricing.presetCity }),
 
-    checkIn: normalizeDateForInput(pricing.checkIn),
+    checkIn: stayCalendarDate(pricing.checkIn),
 
-    checkOut: normalizeDateForInput(pricing.checkOut),
+    checkOut: stayCalendarDate(pricing.checkOut),
 
     nights: pricing.nights ?? '',
 
@@ -872,21 +891,32 @@ const prepareUmrahComponentForForm = (component = {}) => ({
   ...createEmptyUmrahComponent(component.componentType || 'other'),
 
   ...component,
-  ...(component.operations ? { operations: {
+  uiKey: getRecordId(component) || component.uiKey || createSectorKey(),
+  operations: component.operations ? {
     ...component.operations,
     ...flightInputs(component.operations),
     ...visaInputs(component.operations),
+    airlineId: getRecordId(component.operations.airlineId),
+    originAirportId: getRecordId(component.operations.originAirportId),
+    destinationAirportId: getRecordId(component.operations.destinationAirportId),
+    returnAirlineId: getRecordId(component.operations.returnAirlineId),
+    returnOriginAirportId: getRecordId(component.operations.returnOriginAirportId),
+    returnDestinationAirportId: getRecordId(component.operations.returnDestinationAirportId),
     departureDateTime: normalizeDateForInput(component.operations.departureDateTime, true),
+    returnDateTime: normalizeDateForInput(component.operations.returnDateTime, true),
+    returnArrivalDateTime: normalizeDateForInput(component.operations.returnArrivalDateTime, true),
     dateTime: normalizeDateForInput(component.operations.dateTime, true),
-  } } : {}),
+  } : {},
 
   vendorId: getRecordId(component.vendorId),
+  vendorDisplayName: savedVendorName(component),
 
   vendorType: component.vendorType === 'party' || component.vendorPartyId ? 'party' : 'vendor',
 
   vendorPartyId: getRecordId(component.vendorPartyId),
 
   hotelId: getRecordId(component.hotelId),
+  hotelName: component.hotelId?.name || component.hotelName || '',
 
   serviceId: getRecordId(component.serviceId),
 
@@ -970,6 +1000,7 @@ const prepareBookingItemForForm = (item = {}) => {
     serviceId: getRecordId(item.serviceId),
 
     vendorId: getRecordId(item.vendorId),
+    vendorDisplayName: savedVendorName(item),
 
     vendorType: item.vendorType === 'party' || item.vendorPartyId ? 'party' : 'vendor',
 
@@ -1001,6 +1032,7 @@ const prepareBookingItemForForm = (item = {}) => {
       sameFlightForAll: item.ticketDetails?.sameFlightForAll !== false,
 
       airlineId: getRecordId(item.ticketDetails?.airlineId),
+      returnAirlineId: getRecordId(item.ticketDetails?.returnAirlineId),
 
       originAirportId: getRecordId(item.ticketDetails?.originAirportId),
 
@@ -1040,10 +1072,11 @@ const prepareBookingItemForForm = (item = {}) => {
       city: item.hotelDetails?.city || item.hotelDetails?.hotelId?.city || '',
 
       hotelId: getRecordId(item.hotelDetails?.hotelId),
+      hotelDisplayName: item.hotelDetails?.hotelId?.name || item.hotelDetails?.hotelDisplayName || '',
 
-      checkIn: normalizeDateForInput(item.hotelDetails?.checkIn),
+      checkIn: stayCalendarDate(item.hotelDetails?.checkIn),
 
-      checkOut: normalizeDateForInput(item.hotelDetails?.checkOut),
+      checkOut: stayCalendarDate(item.hotelDetails?.checkOut),
 
       chargePerRoom: Boolean(item.hotelDetails?.chargePerRoom),
 
@@ -1054,14 +1087,26 @@ const prepareBookingItemForForm = (item = {}) => {
       ...defaultUmrahDetails,
 
       ...(item.umrahDetails || {}),
+      groupLeaderId: getRecordId(item.umrahDetails?.groupLeaderId),
+
+      ...(itemType === 'umrah_package' && item.umrahDetails?.packageMode !== 'custom_component_package' && {
+        hotelStays: readUmrahHotelStays(item.umrahDetails, true).map((stay, index) => ({
+          ...stay,
+          stayId: stay.stayId || getRecordId(stay) || `restored-stay-${index}`,
+          hotelId: getRecordId(stay.hotelId),
+          hotelName: stay.hotelName || stay.hotelId?.name || '',
+          checkIn: stayCalendarDate(stay.checkIn),
+          checkOut: stayCalendarDate(stay.checkOut),
+        })),
+      }),
 
       makkahCheckIn: normalizeDateForInput(item.umrahDetails?.makkahCheckIn),
       makkahCheckOut: normalizeDateForInput(item.umrahDetails?.makkahCheckOut),
       madinahCheckIn: normalizeDateForInput(item.umrahDetails?.madinahCheckIn),
       madinahCheckOut: normalizeDateForInput(item.umrahDetails?.madinahCheckOut),
-      departureDate: normalizeDateForInput(item.umrahDetails?.departureDate),
+      departureDate: stayCalendarDate(item.umrahDetails?.departureDate),
 
-      returnDate: normalizeDateForInput(item.umrahDetails?.returnDate),
+      returnDate: stayCalendarDate(item.umrahDetails?.returnDate),
 
       makkahHotelId: getRecordId(item.umrahDetails?.makkahHotelId),
 
@@ -1086,6 +1131,15 @@ const prepareBookingItemForForm = (item = {}) => {
       ...(item.appointmentDetails || {}),
       dateTime: normalizeDateForInput(item.appointmentDetails?.dateTime, true),
     },
+    tokenDetails: {
+      ...(item.tokenDetails || {}),
+      tokenDate: stayCalendarDate(item.tokenDetails?.tokenDate),
+    },
+    insuranceDetails: {
+      ...(item.insuranceDetails || {}),
+      coverageStartDate: stayCalendarDate(item.insuranceDetails?.coverageStartDate),
+      coverageExpiryDate: stayCalendarDate(item.insuranceDetails?.coverageExpiryDate),
+    },
     transportDetails: {
       ...defaultTransportDetails,
 
@@ -1103,6 +1157,7 @@ const prepareVendorPaymentsForForm = (booking = {}, bookingItems = []) => {
       vendorType:
         payment?.vendorType === 'party' || payment?.vendorPartyId ? 'party' : 'vendor',
       vendorId: getRecordId(payment?.vendorId),
+      vendorDisplayName: savedVendorName(payment || {}),
       vendorPartyId: getRecordId(payment?.vendorPartyId),
       paidAmount: payment?.paidAmount ?? '',
       paymentType: payment?.paymentType === 'credit' ? 'cash' : payment?.paymentType || 'cash',

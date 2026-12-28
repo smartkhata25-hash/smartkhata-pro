@@ -92,8 +92,11 @@ test("saved print template shows separate translated numbers without changing do
   const settings = { sales: { settings: {billNumberMode:"both"}, header:{},layout:{} } };
   const invoice = { billNo:"109", billBookNo:"00125", invoiceDate:new Date(),items:[],totalAmount:0 };
   const built = buildSaleInvoicePrint(invoice,settings,true);
-  assert.match(html({...built, lang:"en"}),/System Bill No/);
-  assert.match(html({...built, lang:"ur"}),/بل بک نمبر/);
+  const english = html({...built, lang:"en"});
+  const urdu = html({...built, lang:"ur"});
+  assert.match(english, /Bill No:<\/strong> <bdi dir="ltr">00125/);
+  assert.match(english, /Ref No:<\/strong> <bdi dir="ltr">109/);
+  assert.match(urdu, /حوالہ نمبر:<\/strong> <bdi dir="ltr">109/);
   assert.equal(built.documentInfo.billNo,"109");
 });
 

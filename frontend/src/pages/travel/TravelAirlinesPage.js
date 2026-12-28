@@ -27,6 +27,7 @@ import {
   TravelFilterSelect,
   TravelFormModal,
   TravelMasterList,
+  TravelRowAction as IconActionButton,
   TravelMasterPageFrame,
   TravelMasterToolbar,
   TravelSearchInput,
@@ -50,7 +51,7 @@ const STATUS_OPTIONS = [
   { value: 'all', labelKey: 'travel.common.all' },
 ];
 
-const emptyAirlineForm = {
+export const emptyAirlineForm = {
   name: '',
   iataCode: '',
   icaoCode: '',
@@ -60,7 +61,7 @@ const emptyAirlineForm = {
   isActive: true,
 };
 
-const airlineFields = [
+export const airlineFields = [
   {
     name: 'name',
     labelKey: 'travel.fields.airlineName',
@@ -136,29 +137,11 @@ const textToAliases = (value) =>
 
 const formatCode = (...parts) => parts.filter(Boolean).join(' / ') || '-';
 
-const IconActionButton = ({ icon: Icon, title, variant = 'edit', disabled = false, onClick }) => {
-  const variants = {
-    edit: 'from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700',
-    activate: 'from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700',
-    deactivate: 'from-amber-400 to-orange-500 hover:from-amber-500 hover:to-orange-600',
-    delete: 'from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700',
-  };
+export const buildAirlinePayload = (values) => ({
+  ...values,
+  aliases: textToAliases(values.aliases),
+});
 
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      disabled={disabled}
-      onClick={onClick}
-      className={`inline-flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 ${
-        variants[variant] || variants.edit
-      }`}
-    >
-      <Icon aria-hidden="true" className="text-[11px]" />
-    </button>
-  );
-};
 
 const AirlineActionGroup = ({
   airline,
@@ -354,10 +337,7 @@ setPageError(t('travel.alerts.permissionDenied'));
       setSubmitting(true);
       setFormError('');
 
-      const payload = {
-        ...values,
-        aliases: textToAliases(values.aliases),
-      };
+      const payload = buildAirlinePayload(values);
 
       const saved = editingAirline
         ? await updateTravelAirline(editingAirline._id, payload)
@@ -432,13 +412,13 @@ setPageError(error?.response?.data?.message || t('travel.airlines.deleteFailed')
     {
       key: 'name',
       labelKey: 'travel.fields.airline',
-      className: 'w-[28%]',
       render: (airline) => (
         <div className="min-w-0">
-          <p className="truncate font-extrabold text-slate-950">{airline?.name || '-'}</p>
+          <p className="truncate font-extrabold text-slate-950 dark:text-slate-100" title={airline?.name}>{airline?.name || '-'}</p>
           <p className="mt-0.5 truncate text-xs font-semibold text-slate-500">
             {formatCode(airline?.iataCode, airline?.icaoCode)}
           </p>
+          {pageMemory.status === 'all' && <TravelStatusBadge active={airline?.isActive !== false} />}
         </div>
       ),
     },
@@ -446,28 +426,22 @@ setPageError(error?.response?.data?.message || t('travel.airlines.deleteFailed')
       key: 'country',
       labelKey: 'travel.fields.country',
       className: 'w-[18%]',
-      render: (airline) => <span className="font-semibold text-slate-700">{airline?.country || '-'}</span>,
+      render: (airline) => <span className="font-semibold text-slate-700 dark:text-slate-200">{airline?.country || '-'}</span>,
     },
     {
       key: 'aliases',
       labelKey: 'travel.fields.aliases',
       className: 'w-[26%]',
       render: (airline) => (
-        <span className="line-clamp-2 text-sm font-semibold text-slate-600">
+        <span className="line-clamp-2 text-sm font-semibold text-slate-600 dark:text-slate-300">
           {aliasesToText(airline?.aliases) || '-'}
         </span>
       ),
     },
     {
-      key: 'status',
-      labelKey: 'travel.fields.status',
-      className: 'w-[10%]',
-      render: (airline) => <TravelStatusBadge active={airline?.isActive !== false} />,
-    },
-    {
       key: 'actions',
       labelKey: 'travel.fields.actions',
-      className: 'w-[18%]',
+      className: canManage ? 'w-28 text-right' : 'w-20 text-right',
       cellClassName: '!px-2 !py-2',
       render: (airline) => (
         <AirlineActionGroup
@@ -501,7 +475,7 @@ setPageError(error?.response?.data?.message || t('travel.airlines.deleteFailed')
               {formatCode(airline?.iataCode, airline?.icaoCode)}
             </p>
           </div>
-          <TravelStatusBadge active={airline?.isActive !== false} />
+          {pageMemory.status === 'all' && <TravelStatusBadge active={airline?.isActive !== false} />}
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-3 rounded-lg bg-slate-50/80 p-3">
@@ -574,6 +548,7 @@ setPageError(error?.response?.data?.message || t('travel.airlines.deleteFailed')
       />
 
       <TravelMasterList
+        compact
         columns={columns}
         records={visibleAirlines}
         selectedId={pageMemory.selectedId}

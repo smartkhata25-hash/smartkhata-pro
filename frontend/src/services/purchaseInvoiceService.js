@@ -121,6 +121,14 @@ export const invalidatePurchaseInvoiceFormOptionsSections = (sections = []) => {
   });
 };
 
+export const invalidatePurchaseItemCodeOptions = (enabled) => {
+  const cache = getFormOptionsCache();
+  if (!cache) return;
+  if (!enabled) cache.data.products = cache.data.products.map(({ itemCode, ...product }) => product);
+  cache.versions.products = '';
+  saveFormOptionsCache(cache);
+};
+
 const requestPurchaseInvoiceFormOptions = async ({ forceRefresh = false } = {}) => {
   const token = getToken();
 

@@ -18,6 +18,12 @@ const FOLDING_THAN_COUNTER_KEY = "weaving_folding_than";
 const round = (value) => Math.round((Number(value) || 0) * 1000000) / 1000000;
 const clean = (value = "") => String(value || "").trim();
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+const optionalWeightKg = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) throw fail("Weight KG cannot be negative");
+  return round(number);
+};
 const formatThanNo = (sequence) => `TH-${String(Number(sequence) || 0).padStart(6, "0")}`;
 const sequenceFromThanNo = (thanNo = "") => Number(String(thanNo).match(/(\d+)$/)?.[1]) || 0;
 
@@ -41,8 +47,9 @@ const splitStockRows = (entry) => [
 ].filter((row) => row.meter > 0).map((row) => ({
   ...row,
   than: round(row.meter / entry.meter),
-  weightKg: round(entry.weightKg * row.meter / entry.meter),
-  weightLbs: round(entry.weightLbs * row.meter / entry.meter),
+  weightKg: entry.weightKg === null || entry.weightKg === undefined ? null : round(entry.weightKg * row.meter / entry.meter),
+  weightLbs: entry.weightLbs === null || entry.weightLbs === undefined ? null : round(entry.weightLbs * row.meter / entry.meter),
+  weightRecorded: entry.weightKg !== null && entry.weightKg !== undefined,
 }));
 
 const resolveLoom = async (userId, loomId, historicalBeamId = null, includePrevious = true) => {
@@ -153,8 +160,7 @@ const buildPayload = async (userId, body, existing = null) => {
   const quality = resolved.quality || await WeavingFabricQuality.findOne({ _id: selectedQualityId, userId, isActive: true }).lean();
   if (!quality) throw fail("Active Fabric Quality not found", 404);
   const meter = round(body.meter);
-  const weightKg = round(body.weightKg);
-  if (weightKg <= 0) throw fail("Weight KG must be greater than zero");
+  const weightKg = optionalWeightKg(body.weightKg);
   const split = gradeSplit({ ...body, meter });
   let checker = null;
   let godown = null;
@@ -176,7 +182,7 @@ const buildPayload = async (userId, body, existing = null) => {
     qualitySnapshot: { name: quality.name, code: quality.code, warpCount: quality.warpCount, weftCount: quality.weftCount, construction: quality.construction, width: quality.width, brand: quality.brand, cadReference: quality.cadReference },
     loomNumberSnapshot: loom.loomNumber, beamNoSnapshot: beam?.beamNo || "",
     setNoSnapshot: beamSet?.setNo || "", contractNoSnapshot: contract?.contractNo || "",
-    meter, weightKg, weightLbs: lbsFromKg(weightKg), ...split,
+    meter, weightKg, weightLbs: weightKg === null ? null : lbsFromKg(weightKg), ...split,
     defectReason: clean(body.defectReason), notes: clean(body.notes),
   };
 };
@@ -259,14 +265,14 @@ const stockSummary = async (userId, query = {}) => {
   ["fabricQualityId", "godownId"].forEach((field) => { if (query[field]) movementMatch[field] = query[field]; });
   const movements = await WeavingFabricMovement.find(movementMatch).lean();
   let rows = entries.flatMap((entry) => splitStockRows(entry).map((split) => ({ entry, ...split })));
-  rows.push(...movements.map((movement) => { const sign = movement.direction === "in" ? 1 : -1; return { entry: { fabricQualityId: movement.fabricQualityId, godownId: movement.godownId, qualitySnapshot: {}, ownershipType: movement.ownershipType, ownerPartyId: movement.ownerPartyId }, grade: movement.category === "normal" ? "a" : movement.category, meter: sign * movement.meter, than: sign * Number(movement.thanCount || 0), pieceCount: sign * Number(movement.pieceCount || 0), weightKg: sign * Number(movement.weightKg || 0), weightLbs: sign * Number(movement.weightKg || 0) * 2.2046226218 }; }));
+  rows.push(...movements.map((movement) => { const sign = movement.direction === "in" ? 1 : -1; return { entry: { fabricQualityId: movement.fabricQualityId, godownId: movement.godownId, qualitySnapshot: {}, ownershipType: movement.ownershipType, ownerPartyId: movement.ownerPartyId }, grade: movement.category === "normal" ? "a" : movement.category, meter: sign * movement.meter, than: sign * Number(movement.thanCount || 0), pieceCount: sign * Number(movement.pieceCount || 0), weightKg: sign * Number(movement.weightKg || 0), weightLbs: sign * Number(movement.weightKg || 0) * 2.2046226218, weightRecorded: movement.weightRecorded !== false }; }));
   if (query.grade) rows = rows.filter((row) => row.grade === query.grade);
   const groups = new Map();
   rows.forEach((row) => {
     const entry = row.entry;
     const key = [entry.fabricQualityId, entry.godownId || "unassigned", row.grade, entry.ownershipType || "unknown", entry.ownerPartyId || ""].map(String).join("|");
-    const current = groups.get(key) || { fabricQualityId: entry.fabricQualityId, quality: entry.qualitySnapshot, godownId: entry.godownId, grade: row.grade, category: row.grade === "a" ? "normal" : row.grade, ownershipType: entry.ownershipType || "unknown", ownerPartyId: entry.ownerPartyId || null, than: 0, pieceCount: 0, meter: 0, kg: 0, lbs: 0 };
-    current.than += row.than; current.pieceCount += Number(row.pieceCount || 0); current.meter = round(current.meter + row.meter); current.kg = round(current.kg + row.weightKg); current.lbs = round(current.lbs + row.weightLbs); groups.set(key, current);
+    const current = groups.get(key) || { fabricQualityId: entry.fabricQualityId, quality: entry.qualitySnapshot, godownId: entry.godownId, grade: row.grade, category: row.grade === "a" ? "normal" : row.grade, ownershipType: entry.ownershipType || "unknown", ownerPartyId: entry.ownerPartyId || null, than: 0, pieceCount: 0, meter: 0, kg: 0, lbs: 0, recordedKgRows: 0 };
+    current.than += row.than; current.pieceCount += Number(row.pieceCount || 0); current.meter = round(current.meter + row.meter); current.kg = round(current.kg + Number(row.weightKg || 0)); current.lbs = round(current.lbs + Number(row.weightLbs || 0)); current.recordedKgRows += row.weightRecorded ? 1 : 0; groups.set(key, current);
   });
   const result = [...groups.values()];
   const qualityIds = [...new Set(result.map((row) => String(row.fabricQualityId)))];
@@ -280,15 +286,15 @@ const stockSummary = async (userId, query = {}) => {
   const qualityMap = new Map(qualities.map((row) => [String(row._id), row]));
   const godownMap = new Map(godowns.map((row) => [String(row._id), row.name]));
   const ownerPartyMap = new Map(ownerParties.map((row) => [String(row._id), row.name]));
-  result.forEach((row) => { row.quality = qualityMap.get(String(row.fabricQualityId)) || row.quality; row.godownName = godownMap.get(String(row.godownId)) || "Folding / Unassigned"; row.ownerName = row.ownershipType === "party" ? ownerPartyMap.get(String(row.ownerPartyId)) || "Party" : row.ownershipType === "own" ? "Own" : "Unknown"; });
+  result.forEach((row) => { row.quality = qualityMap.get(String(row.fabricQualityId)) || row.quality; row.godownName = godownMap.get(String(row.godownId)) || "Folding / Unassigned"; row.ownerName = row.ownershipType === "party" ? ownerPartyMap.get(String(row.ownerPartyId)) || "Party" : row.ownershipType === "own" ? "Own" : "Unknown"; row.hasRecordedKg = row.recordedKgRows > 0; });
   return { rows: result, totals: {
     than: round(result.reduce((sum, row) => sum + row.than, 0)), pieceCount: round(result.reduce((sum, row) => sum + row.pieceCount, 0)), meter: round(result.reduce((sum, row) => sum + row.meter, 0)),
-    kg: round(result.reduce((sum, row) => sum + row.kg, 0)), lbs: round(result.reduce((sum, row) => sum + row.lbs, 0)),
+    kg: round(result.reduce((sum, row) => sum + row.kg, 0)), lbs: round(result.reduce((sum, row) => sum + row.lbs, 0)), hasRecordedKg: result.some((row) => row.hasRecordedKg),
     goodMeter: round(result.filter((row) => row.grade === "a").reduce((sum, row) => sum + row.meter, 0)), bGradeMeter: round(result.filter((row) => row.grade === "b").reduce((sum, row) => sum + row.meter, 0)),
     rejectedMeter: round(result.filter((row) => row.grade === "rejected").reduce((sum, row) => sum + row.meter, 0)),
   } };
 };
 
 module.exports = { create: costing.withCostingInvalidation(create, "folding"), gradeSplit, list, meta, nextThanNo, previewNextThanNo, resolveLoom, splitStockRows, stockSummary, update: costing.withCostingInvalidation(update, "folding"), voidEntry: costing.withCostingInvalidation(voidEntry, "folding"),
-  _test: { buildPayload, FOLDING_THAN_COUNTER_KEY, assertQualitySelection, formatThanNo, gradeSplit, sequenceFromThanNo, splitStockRows },
+  _test: { buildPayload, FOLDING_THAN_COUNTER_KEY, assertQualitySelection, formatThanNo, gradeSplit, optionalWeightKg, sequenceFromThanNo, splitStockRows },
 };

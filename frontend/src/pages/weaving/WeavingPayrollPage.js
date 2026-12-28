@@ -48,6 +48,7 @@ import {
 } from '../../utils/localDateTime';
 import { hasPermission } from '../../utils/permissionHelper';
 import { getPayrollActionState, getSimplePayrollStatus, invalidatePayrollReview } from '../../utils/weavingPayrollUi';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 
 const CYCLE_KEY_PATTERN = /^(\d{4})-(\d{2})-H([12])$/;
 
@@ -61,10 +62,7 @@ const classNames = (...values) => values.filter(Boolean).join(' ');
 
 const money = formatMoneyDisplay;
 
-const numberLabel = (value) =>
-  Number(value || 0).toLocaleString('en-GB', {
-    maximumFractionDigits: 2,
-  });
+const numberLabel = formatWeavingNumber;
 
 const getDateParts = (dateKey = '') => {
   const [year, month, day] = String(dateKey || '')
@@ -1939,7 +1937,7 @@ const WeavingPayrollPage = () => {
         </div>
 
         <div className="w-full overflow-x-auto border-t border-slate-200">
-          <table className="w-full min-w-[1180px] table-fixed border-collapse text-center text-[13px] font-semibold xl:min-w-full">
+          <table data-wv-grid="payroll" data-wv-actions="" className="w-full min-w-[1180px] table-fixed border-collapse text-center text-[13px] font-semibold xl:min-w-full">
             <colgroup>
               <col className="w-[38px]" />
               <col className="w-[170px]" />

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FaEdit, FaMapMarkerAlt, FaSyncAlt, FaTrash } from 'react-icons/fa';
+import { FaCheck, FaEdit, FaEyeSlash, FaMapMarkerAlt, FaSyncAlt, FaTrash } from 'react-icons/fa';
 
 import {
   createTravelCity,
@@ -20,6 +20,8 @@ import {
   TravelMasterPageFrame,
   TravelMasterToolbar,
   TravelSearchInput,
+  TravelRowAction,
+  TravelStatusBadge,
   getAddAction,
   normalizeSearch,
   useTravelModal,
@@ -123,11 +125,28 @@ const TravelCitiesPage = () => {
     }
   };
 
+  const renderCityActions = (city) => {
+    if (!canManage) return null;
+    const inactive = city.isActive === false;
+    return (
+      <div className="flex flex-nowrap items-center justify-end gap-1">
+        <TravelRowAction icon={FaEdit} title={t('travel.common.edit')} onClick={() => openModal(city)} />
+        <TravelRowAction icon={inactive ? FaCheck : FaEyeSlash} variant={inactive ? 'activate' : 'deactivate'}
+          title={t(inactive ? 'travel.common.activate' : 'travel.common.deactivate')} onClick={() => toggleStatus(city)} />
+        <TravelRowAction icon={FaTrash} variant="delete" title={t('travel.common.archive')} onClick={() => archive(city)} />
+      </div>
+    );
+  };
+
   const columns = [
-    { key: 'name', labelKey: 'travel.fields.city', render: (city) => <span className="font-extrabold text-slate-900">{city.name}</span> },
+    { key: 'name', labelKey: 'travel.fields.city', render: (city) => (
+      <div className="space-y-1">
+        <div className="font-bold text-slate-900 dark:text-slate-100">{city.name}</div>
+        {status === 'all' && <TravelStatusBadge active={city.isActive !== false} />}
+      </div>
+    ) },
     { key: 'country', labelKey: 'travel.fields.country', render: (city) => city.country || '-' },
-    { key: 'status', labelKey: 'travel.fields.status', render: (city) => <button type="button" disabled={!canManage} onClick={() => toggleStatus(city)} className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${city.isActive === false ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700'}`}>{city.isActive === false ? t('travel.common.inactive') : t('travel.common.active')}</button> },
-    { key: 'actions', labelKey: 'travel.common.actions', render: (city) => canManage ? <span className="flex gap-2"><TravelActionButton icon={FaEdit} variant="secondary" onClick={() => openModal(city)}>{t('travel.common.edit')}</TravelActionButton><TravelActionButton icon={FaTrash} variant="danger" onClick={() => archive(city)}>{t('travel.common.archive')}</TravelActionButton></span> : null },
+    { key: 'actions', labelKey: 'travel.common.actions', className: 'w-32 text-right', render: renderCityActions },
   ];
 
   return (
@@ -139,10 +158,22 @@ const TravelCitiesPage = () => {
     >
       <TravelErrorModal open={Boolean(error)} message={error} onClose={() => setError('')} />
       <TravelMasterList
+        compact
+        tableWidthClass="min-w-[440px]"
         columns={columns}
         records={visibleCities}
         emptyKey="travel.cities.empty"
-        renderMobileCard={(city) => <div className="rounded-lg border border-slate-200 p-3"><div className="flex items-center gap-2"><FaMapMarkerAlt className="text-cyan-600" /><span className="font-extrabold">{city.name}</span></div><p className="mt-1 text-xs text-slate-500">{city.country || '-'}</p>{canManage && <div className="mt-3 flex flex-wrap gap-2"><TravelActionButton variant="soft" onClick={() => toggleStatus(city)}>{city.isActive === false ? t('travel.common.activate') : t('travel.common.deactivate')}</TravelActionButton><TravelActionButton icon={FaEdit} variant="secondary" onClick={() => openModal(city)}>{t('travel.common.edit')}</TravelActionButton><TravelActionButton icon={FaTrash} variant="danger" onClick={() => archive(city)}>{t('travel.common.archive')}</TravelActionButton></div>}</div>}
+        renderMobileCard={(city) => (
+          <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+            <div className="flex items-center gap-2">
+              <FaMapMarkerAlt aria-hidden="true" className="text-cyan-600" />
+              <span className="font-bold">{city.name}</span>
+              {status === 'all' && <TravelStatusBadge active={city.isActive !== false} />}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{city.country || '-'}</p>
+            {canManage && <div className="mt-3">{renderCityActions(city)}</div>}
+          </div>
+        )}
       />
       <TravelFormModal
         open={modalOpen}

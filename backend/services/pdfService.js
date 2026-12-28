@@ -42,20 +42,21 @@ const getBrowser = async () => {
     });
 
     browserInstance = null;
-    throw error;
+    throw new Error("The PDF browser could not start. Please try again.", { cause: error });
   }
 };
 
 const generatePdfFromHtml = async (html, options = {}) => {
   const browser = await getBrowser();
-  const page = await browser.newPage();
+  let page;
 
   try {
-    await page.setContent(formatReferenceText(html), {
+    page = await browser.newPage();
+    await page.setContent(options.formatReferences === false ? html : formatReferenceText(html), {
       waitUntil: "domcontentloaded",
     });
 
-    await page.emulateMediaType("screen");
+    await page.emulateMediaType(options.mediaType || "screen");
 
     if (page.evaluate) {
       await page.evaluate(async () => {
@@ -65,26 +66,33 @@ const generatePdfFromHtml = async (html, options = {}) => {
       });
 
       if (options.waitForImages) {
-        await page.evaluate(async (requireImages) => {
+        await page.evaluate(async ({ requireImages, allowBrokenImages }) => {
           const images = Array.from(document.images || []);
 
           await Promise.all(
             images.map(async (image) => {
-              if (!image.complete) {
-                await new Promise((resolve, reject) => {
-                  image.addEventListener("load", resolve, { once: true });
-                  image.addEventListener("error", reject, { once: true });
-                });
-              }
-
-              if (typeof image.decode === "function") await image.decode();
-
-              if (requireImages && image.naturalWidth < 1) {
-                throw new Error("A required document image could not be rendered");
+              try {
+                if (!image.complete) {
+                  await new Promise((resolve, reject) => {
+                    image.addEventListener("load", resolve, { once: true });
+                    image.addEventListener("error", reject, { once: true });
+                  });
+                }
+                if (typeof image.decode === "function") await image.decode();
+                if ((requireImages || allowBrokenImages) && image.naturalWidth < 1) {
+                  throw new Error("A document image could not be rendered");
+                }
+              } catch (error) {
+                if (!allowBrokenImages || requireImages) throw error;
+                const optionalBlock = image.closest("[data-optional-artwork]");
+                (optionalBlock || image).remove();
               }
             }),
           );
-        }, options.requireImages === true);
+        }, {
+          requireImages: options.requireImages === true,
+          allowBrokenImages: options.allowBrokenImages === true,
+        });
       }
     }
 
@@ -101,10 +109,10 @@ const generatePdfFromHtml = async (html, options = {}) => {
       stack: error.stack,
     });
 
-    throw error;
+    throw new Error("The PDF could not be generated. Please try again.", { cause: error });
   } finally {
     try {
-      await page.close();
+      await page?.close();
     } catch (_) {}
   }
 };

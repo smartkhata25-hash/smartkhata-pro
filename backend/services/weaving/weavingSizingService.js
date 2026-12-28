@@ -18,20 +18,175 @@ const { normalizePacking, calculateYarnPacking } = require("./weavingPacking");
 const { syncReceiptBeams } = require("./weavingBeamService");
 const { getGodownBalance } = require("./weavingYarnStockService");
 const { lbsFromKg } = require("./weavingOperationsUtils");
+const { touchCloudAuthority, withConnectedFinancialExclusion } = require("../financialFence");
 
 const { round } = commercial;
 const fail = (message, statusCode = 400) =>
   Object.assign(new Error(message), { statusCode });
 const clean = (value = "") => String(value || "").trim();
 
-const atomicSave = (mutation) => async (userId, ...args) => {
+const sizingMovementScope = {
+  $or: [
+    {
+      movementType: { $in: ["purchase_in", "party_inward"] },
+      destinationType: "direct_sizing",
+    },
+    {
+      movementType: { $in: ["sizing_issue", "sizing_receipt", "sizing_return"] },
+    },
+  ],
+};
+
+const sizingIdentityKey = (row) =>
+  `${row.sizingPartyId?._id || row.sizingPartyId}:${row.yarnId?._id || row.yarnId}:${row.ownershipType}:${row.ownerPartyId?._id || row.ownerPartyId || "own"}`;
+
+const isSizingInbound = (row) =>
+  !["sizing_receipt", "sizing_return"].includes(row.movementType);
+
+const emptySizingBalance = () => ({ kg: 0, packages: 0, small: 0, large: 0 });
+
+const addSizingMovement = (balance, row) => {
+  const sign = isSizingInbound(row) ? 1 : -1;
+  return {
+    kg: round(balance.kg + sign * Number(row.quantityKg || 0)),
+    packages: round(balance.packages + sign * Number(row.packageQty || 0)),
+    small: round(balance.small + sign * Number(row.smallCones || 0)),
+    large: round(balance.large + sign * Number(row.largeCones || 0)),
+  };
+};
+
+const buildMaterialLedgerRows = (movements = [], query = {}) => {
+  const balances = new Map();
+  const from = clean(query.from);
+  const to = clean(query.to);
+
+  return movements.reduce((rows, row) => {
+    const key = sizingIdentityKey(row);
+    const current = addSizingMovement(
+      balances.get(key) || emptySizingBalance(),
+      row,
+    );
+    balances.set(key, current);
+
+    if ((from && row.date < from) || (to && row.date > to)) return rows;
+
+    const inbound = isSizingInbound(row);
+    const quantityLbs = lbsFromKg(row.quantityKg);
+    const label =
+      row.movementType === "purchase_in" || row.movementType === "party_inward"
+        ? "Direct Purchase Inward"
+        : row.movementType === "sizing_issue"
+          ? "Yarn Issue"
+          : row.movementType === "sizing_return"
+            ? "Yarn Return"
+            : "Beam Receiving Adjustment";
+
+    rows.push({
+      ...row,
+      movementLabel: label,
+      inKg: inbound ? row.quantityKg : 0,
+      outKg: inbound ? 0 : row.quantityKg,
+      inLbs: inbound ? quantityLbs : 0,
+      outLbs: inbound ? 0 : quantityLbs,
+      packageIn: inbound ? row.packageQty : 0,
+      packageOut: inbound ? 0 : row.packageQty,
+      smallConesIn: inbound ? row.smallCones : 0,
+      smallConesOut: inbound ? 0 : row.smallCones,
+      largeConesIn: inbound ? row.largeCones : 0,
+      largeConesOut: inbound ? 0 : row.largeCones,
+      balanceKg: current.kg,
+      balanceLbs: lbsFromKg(current.kg),
+      balancePackages: current.packages,
+      balanceSmallCones: current.small,
+      balanceLargeCones: current.large,
+      stockIdentity: key,
+    });
+    return rows;
+  }, []);
+};
+
+const getSizingIdentityBalance = async ({
+  userId,
+  sizingPartyId,
+  yarnId,
+  ownershipType,
+  ownerPartyId,
+  session = null,
+}) => {
+  const query = WeavingYarnMovement.find({
+    userId,
+    sizingPartyId,
+    yarnId,
+    ownershipType,
+    ownerPartyId: ownershipType === "party" ? ownerPartyId : null,
+    isVoided: { $ne: true },
+    ...sizingMovementScope,
+  }).select("movementType quantityKg packageQty smallCones largeCones");
+  if (session) query.session(session);
+  const movements = await query.lean();
+  return movements.reduce(addSizingMovement, emptySizingBalance());
+};
+
+const validateSizingOutgoingAvailability = (available, requested, allowance = {}) => {
+  const checks = [
+    ["kg", "KG"],
+    ["packages", "packages"],
+    ["small", "small cones"],
+    ["large", "large cones"],
+  ];
+  checks.forEach(([field, label]) => {
+    const requestedAmount = Number(requested[field] || 0);
+    if (!(requestedAmount > 0)) return;
+    const permitted = round(Number(available[field] || 0) + Number(allowance[field] || 0));
+    if (requestedAmount > permitted + 0.000001) {
+      throw fail(`Insufficient matching Sizing stock. Available ${permitted} ${label}`);
+    }
+  });
+};
+
+const assertSizingOutgoingAvailable = async ({ requested, allowance = {}, ...identity }) => {
+  const available = await getSizingIdentityBalance(identity);
+  validateSizingOutgoingAvailability(available, requested, allowance);
+};
+
+const assertReceiptStockNonNegative = async ({ userId, sizingPartyId, lines, session }) => {
+  const checked = new Set();
+  for (const line of lines || []) {
+    const identity = {
+      userId,
+      sizingPartyId,
+      yarnId: line.yarnId,
+      ownershipType: line.ownershipType,
+      ownerPartyId: line.ownerPartyId,
+      session,
+    };
+    const key = sizingIdentityKey(identity);
+    if (checked.has(key)) continue;
+    checked.add(key);
+    const balance = await getSizingIdentityBalance(identity);
+    if (balance.kg < -0.000001) {
+      throw fail(
+        `Beam Receiving Adjustment exceeds matching Sizing stock by ${round(Math.abs(balance.kg))} KG`,
+      );
+    }
+  }
+};
+
+const atomicSave = (mutation) => (userId, ...args) => withConnectedFinancialExclusion(userId, async () => {
   const session = await mongoose.startSession();
   try {
-    // Never fall back to separate writes if transactions are unavailable.
-    return await session.withTransaction(() => mutation(userId, ...args, session));
+    return await session.withTransaction(async () => {
+      await touchCloudAuthority(userId, session);
+      return mutation(userId, ...args, session);
+    }, { writeConcern: { w: "majority" } });
   } finally {
     await session.endSession();
   }
+});
+
+const atomicVoid = (mutation) => {
+  const save = atomicSave(mutation);
+  return (userId, id, reason = "") => save(userId, id, reason);
 };
 
 const createReceiptBundle = async (userId, payload, session) => {
@@ -135,7 +290,7 @@ const createIssue = async (userId, payload, session = null) => {
       ownerPartyId,
     });
   }
-  const issueNo = await commercial.nextNo(
+  const issueNo = await commercial.reserveNextNo(
     WeavingSizingIssue,
     userId,
     "issueNo",
@@ -202,7 +357,7 @@ const createReceipt = async (userId, payload, session = null) => {
   );
   if (deductions > gross) throw fail("Weight deductions cannot exceed Gross KG");
   const netWeightKg = round(Math.max(0, gross - deductions));
-  const receiptNo = await commercial.nextNo(
+  const receiptNo = await commercial.reserveNextNo(
     WeavingSizingReceipt,
     userId,
     "receiptNo",
@@ -262,6 +417,12 @@ const createReceipt = async (userId, payload, session = null) => {
         })), { session },
       )
     : [];
+  await assertReceiptStockNonNegative({
+    userId,
+    sizingPartyId: receipt.sizingPartyId,
+    lines: issue?.lines || [],
+    session,
+  });
   receipt.movementIds = movements.map((row) => row._id);
   await receipt.save({ session });
   await syncReceiptBeams({ session, userId, receiptId: receipt._id });
@@ -280,7 +441,7 @@ const createBill = async (userId, payload, session = null) => {
   const gstPercent = round(payload.gstPercent);
   const gstAmount = round((grossAmount * gstPercent) / 100);
   const billAmount = round(grossAmount + gstAmount);
-  const billNo = await commercial.nextNo(
+  const billNo = await commercial.reserveNextNo(
     WeavingSizingBill,
     userId,
     "billNo",
@@ -311,7 +472,7 @@ const createBill = async (userId, payload, session = null) => {
     balanceDue: billAmount,
     notes: clean(payload.notes),
   }).save({ session });
-  const journal = await commercial._test.createJournal({ session,
+  const journal = await commercial.createJournal({ session,
     userId,
     date: payload.billDate,
     description: `Sizing Bill ${billNo} - ${party.name}`,
@@ -382,15 +543,31 @@ const createReturn = async (userId, payload, session = null) => {
     }, yarn); } catch (error) { throw fail(error.message); }
   if (!clean(payload.partyReturnNo))
     throw fail("Party Return / Challan No. is required");
+  const ownershipType =
+    sourceLine?.ownershipType ||
+    (payload.ownershipType === "party" ? "party" : "own");
+  const ownerPartyId = sourceLine?.ownerPartyId || payload.ownerPartyId || null;
+  await assertSizingOutgoingAvailable({
+    userId,
+    sizingPartyId: payload.sizingPartyId,
+    yarnId: yarn._id,
+    ownershipType,
+    ownerPartyId,
+    session,
+    requested: {
+      kg: packing.quantityKg,
+      packages: packing.packageQty,
+      small: packing.smallCones,
+      large: packing.largeCones,
+    },
+  });
   return new WeavingYarnMovement({
     userId,
     yarnId: yarn._id,
     date: payload.date,
     movementType: "sizing_return",
-    ownershipType:
-      sourceLine?.ownershipType ||
-      (payload.ownershipType === "party" ? "party" : "own"),
-    ownerPartyId: sourceLine?.ownerPartyId || payload.ownerPartyId || null,
+    ownershipType,
+    ownerPartyId,
     sizingIssueId: source?._id || null,
     sizingReceiptId: payload.receiptId || null,
     contractId: payload.contractId || source?.contractId || null,
@@ -400,7 +577,7 @@ const createReturn = async (userId, payload, session = null) => {
     destinationType: "godown",
     godownId: godown._id,
     sizingPartyId: payload.sizingPartyId,
-    returnNo: await commercial.nextNo(
+    returnNo: await commercial.reserveNextNo(
       WeavingYarnMovement,
       userId,
       "returnNo",
@@ -439,60 +616,57 @@ const assertReceiptUnused = async (userId, receiptId, session = null) => {
       "the receipt's beams have been used by Knotting, Loom, or Production",
     );
 };
-const voidReturn = async (userId, id, reason = "") => {
+const voidReturn = async (userId, id, reason, session) => {
   const row = await WeavingYarnMovement.findOne({
     _id: id,
     userId,
     movementType: "sizing_return",
     isVoided: { $ne: true },
-  });
+  }).session(session);
   if (!row) throw fail("Posted Sizing return not found", 404);
   row.isVoided = true;
   row.notes = `${row.notes || ""}${row.notes ? " | " : ""}VOID: ${clean(reason)}`;
-  await row.save();
+  await row.save({ session });
   return row;
 };
-const voidBill = async (userId, id, reason = "") => {
+const voidBill = async (userId, id, reason, session) => {
   const bill = await WeavingSizingBill.findOne({
     _id: id,
     userId,
     status: "posted",
-  });
+  }).session(session);
   if (!bill) throw fail("Posted Sizing bill not found", 404);
-  const payments = await Promise.all(
-    bill.paymentTransactionIds.map((paymentId) =>
-      commercial.voidMoneyTransaction(
-        userId,
-        paymentId,
-        `Sizing Bill ${bill.billNo} voided: ${clean(reason)}`,
-      ),
-    ),
-  );
+  const payments = [];
+  for (const paymentId of bill.paymentTransactionIds) {
+    payments.push(await commercial.voidMoneyTransaction(userId, paymentId,
+      `Sizing Bill ${bill.billNo} voided: ${clean(reason)}`, session));
+  }
   await commercial.reverseJournal(
     userId,
     bill.journalEntryId,
     new Date().toISOString().slice(0, 10),
     `Void Sizing Bill ${bill.billNo}: ${clean(reason)}`,
+    session,
   );
   bill.status = "void";
   bill.voidedAt = new Date();
   bill.notes = `${bill.notes || ""}${bill.notes ? " | " : ""}VOID: ${clean(reason)}`;
-  await bill.save();
+  await bill.save({ session });
   return { bill, payments };
 };
-const voidIssue = async (userId, id, reason = "") => {
+const voidIssue = async (userId, id, _reason, session) => {
   const issue = await WeavingSizingIssue.findOne({
     _id: id,
     userId,
     status: "posted",
-  });
+  }).session(session);
   if (!issue) throw fail("Posted Sizing issue not found", 404);
   if (
     await WeavingSizingReceipt.exists({
       userId,
       issueId: issue._id,
       status: "posted",
-    })
+    }).session(session)
   )
     throw dependencyError("it is linked to a Sizing Receiving");
   if (
@@ -501,48 +675,51 @@ const voidIssue = async (userId, id, reason = "") => {
       sizingIssueId: issue._id,
       movementType: "sizing_return",
       isVoided: { $ne: true },
-    })
+    }).session(session)
   )
     throw dependencyError("it is linked to a Yarn Return");
   await WeavingYarnMovement.updateMany(
     { userId, sizingIssueId: issue._id, isVoided: { $ne: true } },
     { $set: { isVoided: true } },
+    { session },
   );
   issue.status = "void";
   issue.voidedAt = new Date();
-  await issue.save();
+  await issue.save({ session });
   return issue;
 };
-const voidReceiptBundle = async (userId, id, reason = "") => {
+const voidReceiptBundle = async (userId, id, reason, session) => {
   const receipt = await WeavingSizingReceipt.findOne({
     _id: id,
     userId,
     status: "posted",
-  });
+  }).session(session);
   if (!receipt) throw fail("Posted Sizing receiving not found", 404);
-  await assertReceiptUnused(userId, receipt._id);
+  await assertReceiptUnused(userId, receipt._id, session);
   const bills = await WeavingSizingBill.find({
     userId,
     receiptId: receipt._id,
     status: "posted",
-  });
+  }).session(session);
   for (const bill of bills)
     await voidBill(
       userId,
       bill._id,
       `Receiving ${receipt.receiptNo} voided: ${clean(reason)}`,
+      session,
     );
   const returns = await WeavingYarnMovement.find({
     userId,
     sizingReceiptId: receipt._id,
     movementType: "sizing_return",
     isVoided: { $ne: true },
-  });
+  }).session(session);
   for (const row of returns)
     await voidReturn(
       userId,
       row._id,
       `Receiving ${receipt.receiptNo} voided: ${clean(reason)}`,
+      session,
     );
   await WeavingYarnMovement.updateMany(
     {
@@ -552,10 +729,11 @@ const voidReceiptBundle = async (userId, id, reason = "") => {
       isVoided: { $ne: true },
     },
     { $set: { isVoided: true } },
+    { session },
   );
   receipt.status = "void";
   receipt.voidedAt = new Date();
-  await receipt.save();
+  await receipt.save({ session });
   return receipt;
 };
 
@@ -732,6 +910,35 @@ const updateReturn = async (userId, id, payload, session = null) => {
   const legacyWeightOnly = !Number(payload.packageQty || 0) && !Number(payload.returnedSmallCones || 0) && !Number(payload.returnedLargeCones || 0) && Number(old.quantityKg || 0) > 0;
   if (legacyWeightOnly) packing = { ...normalizePacking(payload, yarn), quantityKg: round(old.quantityKg), quantityLbs: Number(old.quantityLbs || lbsFromKg(old.quantityKg)) };
   else try { packing = calculateYarnPacking({ ...payload, smallCones: payload.returnedSmallCones, largeCones: payload.returnedLargeCones }, yarn); } catch (error) { throw fail(error.message); }
+  const ownershipType = sourceLine?.ownershipType || old.ownershipType;
+  const ownerPartyId = sourceLine?.ownerPartyId || old.ownerPartyId;
+  const sameIdentity =
+    String(old.sizingPartyId) === String(payload.sizingPartyId) &&
+    String(old.yarnId) === String(yarn._id) &&
+    old.ownershipType === ownershipType &&
+    String(old.ownerPartyId || "") === String(ownerPartyId || "");
+  await assertSizingOutgoingAvailable({
+    userId,
+    sizingPartyId: payload.sizingPartyId,
+    yarnId: yarn._id,
+    ownershipType,
+    ownerPartyId,
+    session,
+    requested: {
+      kg: packing.quantityKg,
+      packages: packing.packageQty,
+      small: packing.smallCones,
+      large: packing.largeCones,
+    },
+    allowance: sameIdentity
+      ? {
+          kg: old.quantityKg,
+          packages: old.packageQty,
+          small: old.smallCones,
+          large: old.largeCones,
+        }
+      : {},
+  });
   old.isVoided = true;
   old.notes = `${old.notes || ""}${old.notes ? " | " : ""}VOID: edited and replaced`;
   await old.save({ session });
@@ -740,8 +947,8 @@ const updateReturn = async (userId, id, payload, session = null) => {
     yarnId: yarn._id,
     date: payload.date,
     movementType: "sizing_return",
-    ownershipType: sourceLine?.ownershipType || old.ownershipType,
-    ownerPartyId: sourceLine?.ownerPartyId || old.ownerPartyId,
+    ownershipType,
+    ownerPartyId,
     sizingIssueId: source?._id || old.sizingIssueId,
     sizingReceiptId: payload.receiptId || old.sizingReceiptId,
     contractId: payload.contractId || source?.contractId || old.contractId,
@@ -994,6 +1201,12 @@ const updateReceiptBundle = async (userId, id, payload, session = null) => {
         })), { session },
       )
     : [];
+  await assertReceiptStockNonNegative({
+    userId,
+    sizingPartyId: receipt.sizingPartyId,
+    lines: issue?.lines || [],
+    session,
+  });
   receipt.movementIds.push(...movements.map((row) => row._id));
   await receipt.save({ session });
   await WeavingBeam.deleteMany({
@@ -1010,77 +1223,19 @@ const materialLedger = async (userId, query = {}) => {
   const filter = {
     userId,
     isVoided: { $ne: true },
-    $or: [
-      {
-        movementType: { $in: ["purchase_in", "party_inward"] },
-        destinationType: "direct_sizing",
-      },
-      {
-        movementType: {
-          $in: ["sizing_issue", "sizing_receipt", "sizing_return"],
-        },
-      },
-    ],
+    ...sizingMovementScope,
   };
   if (query.sizingPartyId) filter.sizingPartyId = query.sizingPartyId;
   if (query.yarnId) filter.yarnId = query.yarnId;
   if (query.ownershipType) filter.ownershipType = query.ownershipType;
-  if (query.from || query.to)
-    filter.date = {
-      ...(query.from ? { $gte: query.from } : {}),
-      ...(query.to ? { $lte: query.to } : {}),
-    };
+  if (query.ownerPartyId) filter.ownerPartyId = query.ownerPartyId;
   const movements = await WeavingYarnMovement.find(filter)
     .populate("yarnId", "name count")
     .populate("sizingPartyId ownerPartyId", "name")
     .populate("contractId", "contractNo")
-    .sort({ date: 1, createdAt: 1 })
+    .sort({ date: 1, createdAt: 1, _id: 1 })
     .lean();
-  const balances = new Map();
-  return movements.map((row) => {
-    const key = `${row.sizingPartyId?._id}:${row.yarnId?._id}:${row.ownershipType}:${row.ownerPartyId?._id || "own"}`;
-    const inbound = !["sizing_receipt", "sizing_return"].includes(
-      row.movementType,
-    );
-    const sign = inbound ? 1 : -1;
-    const previous = balances.get(key) || {
-      kg: 0,
-      packages: 0,
-      small: 0,
-      large: 0,
-    };
-    const current = {
-      kg: round(previous.kg + sign * row.quantityKg),
-      packages: round(previous.packages + sign * row.packageQty),
-      small: round(previous.small + sign * row.smallCones),
-      large: round(previous.large + sign * row.largeCones),
-    };
-    balances.set(key, current);
-    const label =
-      row.movementType === "purchase_in" || row.movementType === "party_inward"
-        ? "Direct Purchase Inward"
-        : row.movementType === "sizing_issue"
-          ? "Yarn Issue"
-          : row.movementType === "sizing_return"
-            ? "Yarn Return"
-            : "Beam Receiving Adjustment";
-    return {
-      ...row,
-      movementLabel: label,
-      inKg: inbound ? row.quantityKg : 0,
-      outKg: inbound ? 0 : row.quantityKg,
-      packageIn: inbound ? row.packageQty : 0,
-      packageOut: inbound ? 0 : row.packageQty,
-      smallConesIn: inbound ? row.smallCones : 0,
-      smallConesOut: inbound ? 0 : row.smallCones,
-      largeConesIn: inbound ? row.largeCones : 0,
-      largeConesOut: inbound ? 0 : row.largeCones,
-      balanceKg: current.kg,
-      balancePackages: current.packages,
-      balanceSmallCones: current.small,
-      balanceLargeCones: current.large,
-    };
-  });
+  return buildMaterialLedgerRows(movements, query);
 };
 
 module.exports = {
@@ -1090,11 +1245,11 @@ module.exports = {
   createReceiptBundle: costing.withCostingInvalidation(atomicSave(createReceiptBundle), "sizing"),
   createBill: costing.withCostingInvalidation(atomicSave(createBill), "sizing"),
   createReturn: costing.withCostingInvalidation(atomicSave(createReturn), "sizing"),
-  voidIssue: costing.withCostingInvalidation(voidIssue, "sizing"),
-  voidReturn: costing.withCostingInvalidation(voidReturn, "sizing"),
-  voidBill: costing.withCostingInvalidation(voidBill, "sizing"),
+  voidIssue: costing.withCostingInvalidation(atomicVoid(voidIssue), "sizing"),
+  voidReturn: costing.withCostingInvalidation(atomicVoid(voidReturn), "sizing"),
+  voidBill: costing.withCostingInvalidation(atomicVoid(voidBill), "sizing"),
   voidReceiptBundle: costing.withCostingInvalidation(
-    voidReceiptBundle,
+    atomicVoid(voidReceiptBundle),
     "sizing",
   ),
   updateIssue: costing.withCostingInvalidation(atomicSave(updateIssue), "sizing"),
@@ -1105,4 +1260,10 @@ module.exports = {
     "sizing",
   ),
   materialLedger,
+  _test: {
+    addSizingMovement,
+    buildMaterialLedgerRows,
+    sizingIdentityKey,
+    validateSizingOutgoingAvailability,
+  },
 };

@@ -22,6 +22,13 @@ const ownershipKey = (type, ownerPartyId) =>
   type === "party" ? `party:${id(ownerPartyId)}` : "own";
 const balanceKey = ({ yarnId, godownId, ownershipType, ownerPartyId }) =>
   [id(yarnId), id(godownId), ownershipKey(ownershipType, ownerPartyId)].join("|");
+const hasAvailableStock = (row) =>
+  row.kg > 0 || row.packages > 0 || row.smallCones > 0 || row.largeCones > 0;
+const hasNonZeroStock = (row) =>
+  Math.abs(row.kg) > 0.000001 ||
+  Math.abs(row.packages) > 0.000001 ||
+  Math.abs(row.smallCones) > 0.000001 ||
+  Math.abs(row.largeCones) > 0.000001;
 
 const movementLabel = (type) => ({
   opening: "Opening Stock",
@@ -128,9 +135,15 @@ const getSummary = async (userId, filters = {}) => {
     const ownerKey = row.ownershipType === "party" ? row.ownerPartyId : "own"; const owner = target.ownershipBreakdown.get(ownerKey) || { ownershipType: row.ownershipType, ownerPartyId: row.ownerPartyId, ownerName: row.ownershipType === "party" ? partyMap.get(row.ownerPartyId) || "Party" : "Own Yarn", kg: 0 }; owner.kg = round(owner.kg + row.kg); target.ownershipBreakdown.set(ownerKey, owner);
   });
   const search = String(filters.search || "").trim().toLowerCase();
-  const items = [...grouped.values()].map((row) => ({ ...row, godownCount: row.godowns.size, godowns: undefined, godownBreakdown: [...row.godownBreakdown.values()], ownershipBreakdown: [...row.ownershipBreakdown.values()] })).filter((row) => !search || [row.yarn.name, row.yarn.count, row.yarn.quality, row.yarn.millBrand].some((value) => String(value || "").toLowerCase().includes(search)));
+  const availableYarnIds = new Set(
+    balances
+      .filter(hasAvailableStock)
+      .map((row) => row.yarnId),
+  );
+  const items = [...grouped.values()].map((row) => ({ ...row, godownCount: row.godowns.size, godowns: undefined, godownBreakdown: [...row.godownBreakdown.values()], ownershipBreakdown: [...row.ownershipBreakdown.values()] })).filter((row) => (!search || [row.yarn.name, row.yarn.count, row.yarn.quality, row.yarn.millBrand].some((value) => String(value || "").toLowerCase().includes(search))) && (filters.availability !== "available" || availableYarnIds.has(id(row.yarn))));
   const yarnMap = new Map(yarns.map((row) => [id(row), row]));
-  const stockRows = balances.map((row) => ({ ...row, yarn: yarnMap.get(row.yarnId), godownName: godownMap.get(row.godownId) || "Godown", ownerName: row.ownershipType === "party" ? partyMap.get(row.ownerPartyId) || "Party" : "Own Yarn" })).filter((row) => row.kg > 0 || row.packages > 0 || row.smallCones > 0 || row.largeCones > 0);
+  const visibleYarnIds = new Set(items.map((row) => id(row.yarn)));
+  const stockRows = balances.map((row) => ({ ...row, yarn: yarnMap.get(row.yarnId), godownName: godownMap.get(row.godownId) || "Godown", ownerName: row.ownershipType === "party" ? partyMap.get(row.ownerPartyId) || "Party" : "Own Yarn" })).filter((row) => visibleYarnIds.has(row.yarnId) && hasNonZeroStock(row));
   return { items, stockRows, totals: items.reduce((sum, row) => ({ ownKg: round(sum.ownKg + row.ownKg), partyKg: round(sum.partyKg + row.partyKg), totalKg: round(sum.totalKg + row.totalKg) }), { ownKg: 0, partyKg: 0, totalKg: 0 }), filters: { godowns, parties } };
 };
 
@@ -317,4 +330,4 @@ const reverseWeftConsumption = async (userId, batchId, reason, actorId) => {
   }
 };
 
-module.exports = { createWeftConsumption: costing.withCostingInvalidation(createWeftConsumption, "weft_consumption"), getGodownBalance, getLedger, getSummary, getWeftConsumptionMeta, reverseWeftConsumption: costing.withCostingInvalidation(reverseWeftConsumption, "weft_consumption"), _test: { accumulateEffects, balanceKey, movementLabel, toGodownEffect } };
+module.exports = { createWeftConsumption: costing.withCostingInvalidation(createWeftConsumption, "weft_consumption"), getGodownBalance, getLedger, getSummary, getWeftConsumptionMeta, reverseWeftConsumption: costing.withCostingInvalidation(reverseWeftConsumption, "weft_consumption"), _test: { accumulateEffects, balanceKey, hasAvailableStock, hasNonZeroStock, movementLabel, toGodownEffect } };

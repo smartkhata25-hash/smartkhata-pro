@@ -17,12 +17,10 @@ const TravelSummaryCard = ({
   const isUpcomingDepartures = card.key === 'upcomingDepartures';
 
   const canOpenRegular = Boolean(
-    card.route && !card.disabled && onCardClick && !isUpcomingDepartures
+    card.route && !card.disabled && onCardClick
   );
 
-  const canOpenReminder = Boolean(isUpcomingDepartures && !card.disabled && onOpenReminderCenter);
-
-  const isClickable = canOpenRegular || canOpenReminder;
+  const isClickable = canOpenRegular;
 
   const dueCount = Number(reminderSummary?.dueCount || 0);
   const upcomingCount = Number(reminderSummary?.upcomingCount || 0);
@@ -30,11 +28,6 @@ const TravelSummaryCard = ({
   const attentionCount = Number(reminderSummary?.attentionCount || 0);
 
   const handleCardClick = () => {
-    if (canOpenReminder) {
-      onOpenReminderCenter();
-      return;
-    }
-
     if (canOpenRegular) {
       onCardClick(card);
     }

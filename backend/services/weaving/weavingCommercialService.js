@@ -23,6 +23,7 @@ const WeavingRejectionReceipt = require("../../models/WeavingRejectionReceipt");
 const WeavingFabricMovement = require("../../models/WeavingFabricMovement");
 const costing = require("./weavingCostingService");
 const { recalculateAccountBalances } = require("../../utils/accountHelper");
+const { touchCloudAuthority, withConnectedFinancialExclusion } = require("../financialFence");
 const { normalizePacking } = require("./weavingPacking");
 
 const round = (value) => Math.round((Number(value) || 0) * 100) / 100;
@@ -34,14 +35,15 @@ const createOne = async (Model, document, session) => {
   const [created] = await Model.create([document], { session });
   return created;
 };
-const runAtomic = async (work, onFallbackFailure = null) => {
+const runAtomic = async (work, onFallbackFailure = null, existingSession = null) => {
+  if (existingSession) return work(existingSession);
   const session = await mongoose.startSession();
   let result;
   try {
-    await session.withTransaction(async () => { result = await work(session); });
+    await session.withTransaction(async () => { result = await work(session); }, { writeConcern: { w: "majority" } });
     return result;
   } catch (failure) {
-    if (!/Transaction numbers are only allowed|replica set member|does not support transactions/i.test(failure.message || "")) throw failure;
+    if (failure.code !== 20 || !/Transaction numbers are only allowed on a replica set member or mongos/i.test(failure.message)) throw failure;
     try {
       return await work(null);
     } catch (fallbackFailure) {
@@ -95,11 +97,16 @@ const createJournal = async ({ userId, date, description, sourceType = "manual",
   return journal;
 };
 
-const allocateLedgerVoucherBlock = async (userId, type, prefix, count = 1) => {
+const allocateLedgerVoucherBlock = async (userId, type, prefix, count = 1, session = null) => {
+  const history = await JournalEntry.find({ createdBy: userId, moduleScope: "weaving",
+    billNo: { $regex: `^${escapeRegex(prefix)}-\\d+$` } }).select("billNo").session(session).lean();
+  const legacy = type === "weaving_opening_balance"
+    ? await Counter.findOne({ userId, type: "weaving_opening_voucher" }).select("seq").session(session).lean() : null;
+  const floor = history.reduce((max, row) => Math.max(max, referenceSequence(row.billNo, prefix)), Number(legacy?.seq || 0));
   const counter = await Counter.findOneAndUpdate(
     { userId, type },
-    { $inc: { seq: count }, $setOnInsert: { userId, type } },
-    { new: true, upsert: true, setDefaultsOnInsert: false },
+    [{ $set: { seq: { $add: [{ $max: [{ $ifNull: ["$seq", 0] }, floor] }, count] } } }],
+    { new: true, upsert: true, setDefaultsOnInsert: false, ...sessionOptions(session) },
   );
   const end = Number(counter.seq || count);
   return Array.from({ length: count }, (_, index) => `${prefix}-${String(end - count + index + 1).padStart(5, "0")}`);
@@ -119,8 +126,21 @@ const openingBalanceIsUnchanged = ({ currentAmount, currentType, currentJournalI
   && ((round(nextAmount) <= 0 && !currentJournalId) || (journalExists && currentDate === nextDate));
 
 const reconcileOpeningBalance = async (userId, party, payload) => {
+  const updated = await withConnectedFinancialExclusion(userId, () => runAtomic(async (session) => {
+    if (session) await touchCloudAuthority(userId, session);
+    const current = await WeavingParty.findOne({ _id: party._id, userId }, null, sessionOptions(session));
+    if (!current) throw error("Counterparty not found", 404);
+    return postOpeningBalance(userId, current, payload, session);
+  }));
+  party.set({ openingBalance: updated.openingBalance, balanceType: updated.balanceType,
+    openingJournalId: updated.openingJournalId, accountId: updated.accountId });
+  return party;
+};
+
+const postOpeningBalance = async (userId, party, payload, session) => {
   const existingJournal = party.openingJournalId
-    ? await JournalEntry.findOne({ _id: party.openingJournalId, createdBy: userId, moduleScope: "weaving", isDeleted: false }).select("date billNo").lean()
+    ? await JournalEntry.findOne({ _id: party.openingJournalId, createdBy: userId, moduleScope: "weaving", isDeleted: false })
+      .select("date billNo").session(session).lean()
     : null;
   const existingDate = existingJournal?.date
     ? new Date(existingJournal.date).toISOString().slice(0, 10)
@@ -138,15 +158,17 @@ const reconcileOpeningBalance = async (userId, party, payload) => {
 
   if (unchanged) return party;
 
-  if (party.openingJournalId) await reverseJournal(userId, party.openingJournalId, new Date().toISOString().slice(0, 10), `Reverse opening balance - ${party.name}`);
+  if (party.openingJournalId) await reverseJournal(userId, party.openingJournalId, new Date().toISOString().slice(0, 10), `Reverse opening balance - ${party.name}`, session);
   party.openingBalance = amount; party.balanceType = balanceType; party.openingJournalId = null;
   if (amount > 0) {
-    const [partyAccount, equity] = await Promise.all([ensurePartyAccount(userId, party), ensureAccount(userId, "WEAVING_OPENING_EQUITY")]);
-    const billNo = existingJournal?.billNo || (await allocateLedgerVoucherBlock(userId, "weaving_opening_balance", "WOB"))[0];
-    const journal = await createJournal({ userId, date: openingDate, description: `Opening Balance - ${party.name}`, sourceType: "opening_balance", originModule: "weaving.party.opening", referenceId: party._id, billNo, lines: balanceType === "receivable" ? [{ account: partyAccount._id, type: "debit", amount }, { account: equity._id, type: "credit", amount }] : [{ account: equity._id, type: "debit", amount }, { account: partyAccount._id, type: "credit", amount }] });
+    const partyAccount = await ensurePartyAccount(userId, party, session);
+    const equity = await ensureAccount(userId, "WEAVING_OPENING_EQUITY", session);
+    const billNo = existingJournal?.billNo || (await allocateLedgerVoucherBlock(userId, "weaving_opening_balance", "WOB", 1, session))[0];
+    const journal = await createJournal({ userId, session, date: openingDate, description: `Opening Balance - ${party.name}`, sourceType: "opening_balance", originModule: "weaving.party.opening", referenceId: party._id, billNo, lines: balanceType === "receivable" ? [{ account: partyAccount._id, type: "debit", amount }, { account: equity._id, type: "credit", amount }] : [{ account: equity._id, type: "debit", amount }, { account: partyAccount._id, type: "credit", amount }] });
     party.openingJournalId = journal._id;
   }
-  await party.save(); return party;
+  await party.save(sessionOptions(session));
+  return party;
 };
 
 const validIds = (values = []) => [...new Set(values.filter((value) => mongoose.isValidObjectId(value)).map(String))];
@@ -261,7 +283,7 @@ const resolveLedgerSources = async (userId, journals = []) => {
   }));
 };
 
-const ensureReadableLedgerReferences = async (userId, allJournals, effectiveJournals, sourceMap) => {
+const ensureReadableLedgerReferences = async (userId, allJournals, effectiveJournals, sourceMap, session) => {
   const historicalNumbers = new Map();
   allJournals.forEach((journal) => {
     if (!journal.billNo) return;
@@ -288,13 +310,17 @@ const ensureReadableLedgerReferences = async (userId, allJournals, effectiveJour
 
   for (const [groupKey, entries] of groups) {
     const prefix = groupKey === "opening" ? "WOB" : "WJV";
-    const numbers = await allocateLedgerVoucherBlock(userId, `weaving_${groupKey}_voucher`, prefix, entries.length);
+    const series = groupKey === "opening" ? "weaving_opening_balance" : "weaving_journal_voucher";
+    const numbers = await allocateLedgerVoucherBlock(userId, series, prefix, entries.length, session);
     entries.forEach((entry, index) => {
       entry.source.reference = numbers[index];
       updates.push({ updateOne: { filter: { _id: entry.journal._id, createdBy: userId, moduleScope: "weaving", $or: [{ billNo: "" }, { billNo: { $exists: false } }] }, update: { $set: { billNo: numbers[index] } } } });
     });
   }
-  if (updates.length) await JournalEntry.bulkWrite(updates, { ordered: false });
+  if (updates.length) {
+    const written = await JournalEntry.bulkWrite(updates, { ...sessionOptions(session), ordered: true });
+    if (written.matchedCount !== updates.length) throw error("Ledger references changed. Reload the ledger.", 409);
+  }
 };
 
 const partyBalance = async (userId, accountId) => {
@@ -304,20 +330,22 @@ const partyBalance = async (userId, accountId) => {
   return round(effectiveRows.reduce((total, journal) => total + journal.lines.filter((line) => String(line.account) === String(accountId)).reduce((sum, line) => sum + (line.type === "debit" ? line.amount : -line.amount), 0), 0));
 };
 
-const getPartyLedger = async (userId, partyId, filters = {}) => {
-  const party = await WeavingParty.findOne({ _id: partyId, userId }); if (!party) throw error("Counterparty not found", 404);
-  const account = await ensurePartyAccount(userId, party);
+const getPartyLedger = (userId, partyId, filters = {}) => withConnectedFinancialExclusion(userId, () => runAtomic(async (session) => {
+  if (session) await touchCloudAuthority(userId, session);
+  const party = await WeavingParty.findOne({ _id: partyId, userId }, null, sessionOptions(session));
+  if (!party) throw error("Counterparty not found", 404);
+  const account = await ensurePartyAccount(userId, party, session);
   const journalQuery = { createdBy: userId, moduleScope: "weaving", isDeleted: false, "lines.account": account._id };
-  const allJournals = await JournalEntry.find(journalQuery).sort({ date: 1, createdAt: 1 }).lean();
+  const allJournals = await JournalEntry.find(journalQuery, null, sessionOptions(session)).sort({ date: 1, createdAt: 1 }).lean();
   const fromDate = filters.from ? new Date(`${filters.from}T00:00:00.000Z`) : null;
   const toDate = filters.to ? new Date(`${filters.to}T23:59:59.999Z`) : null;
   const { opening, periodJournals } = calculateEffectivePartyLedger({ journals: allJournals, accountId: account._id, fromDate, toDate });
   const sourceMap = await resolveLedgerSources(userId, periodJournals.map(({ journal }) => journal));
-  await ensureReadableLedgerReferences(userId, allJournals, periodJournals.map(({ journal }) => journal), sourceMap);
+  await ensureReadableLedgerReferences(userId, allJournals, periodJournals.map(({ journal }) => journal), sourceMap, session);
   let running = opening; const rows = periodJournals.map(({ journal, debit, credit }) => { const source = sourceMap.get(String(journal._id)); running = round(running + debit - credit); return { _id: journal._id, date: journal.date, reference: source?.reference || "Journal", type: journal.originModule || journal.sourceType, origin: journal.originModule || "", description: journal.description, debit, credit, runningBalance: running, source }; });
   const debit = round(rows.reduce((s, r) => s + r.debit, 0)); const credit = round(rows.reduce((s, r) => s + r.credit, 0));
   return { party, account, rows, period: { from: filters.from || "", to: filters.to || "" }, summary: { opening, debit, credit, closing: running, status: running > 0 ? "receivable" : running < 0 ? "payable" : "settled" } };
-};
+}));
 
 const mergeRoles = (source, target) => source === target ? source : source === "both" || target === "both" ? "both" : "both";
 const consolidateJournalLines = (lines, sourceAccountId, targetAccountId) => {
@@ -445,22 +473,33 @@ const cleanupFailedPurchaseAttempt = async ({ userId, purchaseId, journalIds, pa
   await WeavingPurchaseInvoice.deleteOne({ _id: purchaseId, userId });
 };
 
-const postMoneyTransaction = async ({ userId, payload, purchaseInvoice = null, salesInvoice = null, session = null }) => {
+const postMoneyTransaction = (input) => {
+  if (input.session) return postMoneyInSession(input);
+  return withConnectedFinancialExclusion(input.userId, () => runAtomic((session) => postMoneyInSession({ ...input, session })));
+};
+
+const postMoneyInSession = async ({ userId, payload, purchaseInvoice: loadedPurchase, salesInvoice: loadedSale, session }) => {
+  if (session) await touchCloudAuthority(userId, session);
   const requestKey = text(payload.requestKey);
   if (requestKey) {
     const existing = await WeavingMoneyTransaction.findOne({ userId, requestKey }).session(session);
     if (existing) {
-      if (existing.salesInvoiceId) {
-        const invoice = salesInvoice || await WeavingSalesInvoice.findOne({ _id: existing.salesInvoiceId, userId }).session(session);
-        if (invoice) {
-          const rows = await WeavingMoneyTransaction.find({ userId, salesInvoiceId: invoice._id, type: "receive", status: "posted" }).session(session).select("amount").lean();
-          invoice.paidAmount = round(Math.min(invoice.grandTotal, rows.reduce((sum, row) => sum + row.amount, 0))); invoice.balanceDue = round(Math.max(0, invoice.grandTotal - invoice.paidAmount)); invoice.paymentStatus = invoice.balanceDue <= 0 ? "paid" : invoice.paidAmount > 0 ? "partial" : "unpaid"; await invoice.save({ session });
-        }
-      }
+      if (existing.salesInvoiceId) await recalculatePaymentLinks(userId, existing, session);
       return existing;
     }
   }
   const type = payload.type === "receive" ? "receive" : "pay"; const amount = round(payload.amount); if (amount <= 0) throw error("Amount must be greater than zero");
+  const purchaseId = loadedPurchase?._id || payload.purchaseInvoiceId;
+  const saleId = loadedSale?._id || payload.salesInvoiceId;
+  if (purchaseId && saleId) throw error("Choose one invoice for this payment");
+  const linked = (Model, id) => Model.findOne({ _id: id, userId, partyId: payload.partyId, status: "posted" }).session(session);
+  const purchaseInvoice = purchaseId && type === "pay" ? await linked(WeavingPurchaseInvoice, purchaseId) : null;
+  const salesInvoice = saleId && type === "receive" ? await linked(WeavingSalesInvoice, saleId) : null;
+  if (purchaseId && !purchaseInvoice) throw error("Valid supplier invoice is required");
+  if (saleId && !salesInvoice) throw error("Valid sales invoice is required");
+  if (payload.sizingBillId && !await WeavingSizingBill.exists({ _id: payload.sizingBillId, userId }).session(session)) {
+    throw error("Valid sizing bill is required");
+  }
   const allowedRoles = type === "receive" ? ["customer", "both"] : ["supplier", "both"];
   const party = await WeavingParty.findOne({ _id: payload.partyId, userId, isActive: true, isHidden: false, role: { $in: allowedRoles } }).session(session);
   if (!party) throw error(type === "receive" ? "Customer / Party is required" : "Supplier / Party is required");
@@ -473,7 +512,7 @@ const postMoneyTransaction = async ({ userId, payload, purchaseInvoice = null, s
   const journal = await createJournal({ session, userId, date: payload.date, description: payload.description || `${type === "receive" ? "Received from" : "Paid to"} ${party.name}`, sourceType: type === "receive" ? "receive_payment" : "pay_bill", originModule: type === "receive" ? "weaving.receive_payment" : "weaving.pay_bill", referenceId: transaction._id, billNo: transactionNo, lines: type === "receive" ? [{ account: paymentAccount._id, type: "debit", amount }, { account: partyAccount._id, type: "credit", amount }] : [{ account: partyAccount._id, type: "debit", amount }, { account: paymentAccount._id, type: "credit", amount }] });
   transaction.journalEntryId = journal._id; await transaction.save({ session });
   if (purchaseInvoice) { purchaseInvoice.paidAmount = round(purchaseInvoice.paidAmount + amount); purchaseInvoice.balanceDue = round(purchaseInvoice.grandTotal - purchaseInvoice.paidAmount); purchaseInvoice.paymentStatus = purchaseInvoice.balanceDue <= 0 ? "paid" : "partial"; purchaseInvoice.paymentTransactionIds.push(transaction._id); await purchaseInvoice.save({ session }); }
-  if (salesInvoice) { const rows = await WeavingMoneyTransaction.find({ userId, salesInvoiceId: salesInvoice._id, type: "receive", status: "posted" }).session(session).select("amount").lean(); salesInvoice.paidAmount = round(Math.min(salesInvoice.grandTotal, rows.reduce((sum, row) => sum + row.amount, 0))); salesInvoice.balanceDue = round(Math.max(0, salesInvoice.grandTotal - salesInvoice.paidAmount)); salesInvoice.paymentStatus = salesInvoice.balanceDue <= 0 ? "paid" : salesInvoice.paidAmount > 0 ? "partial" : "unpaid"; await salesInvoice.save({ session }); }
+  if (salesInvoice) await recalculatePaymentLinks(userId, transaction, session);
   return transaction;
 };
 
@@ -491,39 +530,59 @@ const recalculatePaymentLinks = async (userId, transaction, session = null) => {
     if (row) { row.paidAmount = Math.min(row.grandTotal, await totalFor("salesInvoiceId", row._id, "receive")); row.balanceDue = round(Math.max(0, row.grandTotal - row.paidAmount)); row.paymentStatus = row.balanceDue <= 0 ? "paid" : row.paidAmount > 0 ? "partial" : "unpaid"; await row.save({ session }); }
   }
 };
-const voidMoneyTransaction = async (userId, id, reason = "", session = null) => { const row = await WeavingMoneyTransaction.findOne({ _id: id, userId, status: "posted" }).session(session); if (!row) throw error("Posted payment not found", 404); const reversal = await reverseJournal(userId, row.journalEntryId, new Date().toISOString().slice(0, 10), `Void ${row.transactionNo}: ${text(reason)}`, session); row.status = "void"; row.voidedAt = new Date(); row.voidReason = text(reason); row.reversalJournalId = reversal?._id || null; await row.save({ session }); await recalculatePaymentLinks(userId, row, session); return row; };
-const updateMoneyTransaction = async (userId, id, payload) => { const current = await WeavingMoneyTransaction.findOne({ _id: id, userId, status: "posted" }); if (!current) throw error("Posted payment not found", 404); await voidMoneyTransaction(userId, id, "Edited and replaced"); const replacement = await postMoneyTransaction({ userId, payload: { ...payload, type: current.type, purchaseInvoiceId: payload.purchaseInvoiceId || current.purchaseInvoiceId, salesInvoiceId: payload.salesInvoiceId || current.salesInvoiceId, sizingBillId: payload.sizingBillId || current.sizingBillId, requestKey: "" } }); await recalculatePaymentLinks(userId, replacement); return replacement; };
+const voidMoneyInSession = async (userId, id, reason, session) => {
+  if (session) await touchCloudAuthority(userId, session);
+  const row = await WeavingMoneyTransaction.findOne({ _id: id, userId, status: "posted" }).session(session);
+  if (!row) throw error("Posted payment not found", 404);
+  const reversal = await reverseJournal(userId, row.journalEntryId, new Date().toISOString().slice(0, 10), `Void ${row.transactionNo}: ${text(reason)}`, session);
+  row.status = "void";
+  row.voidedAt = new Date();
+  row.voidReason = text(reason);
+  row.reversalJournalId = reversal?._id || null;
+  await row.save({ session });
+  await recalculatePaymentLinks(userId, row, session);
+  return row;
+};
+const voidMoneyTransaction = (userId, id, reason = "", session = null) => session
+  ? voidMoneyInSession(userId, id, reason, session)
+  : withConnectedFinancialExclusion(userId, () => runAtomic((transaction) => voidMoneyInSession(userId, id, reason, transaction)));
+const updateMoneyTransaction = (userId, id, payload) => withConnectedFinancialExclusion(userId, () => runAtomic(async (session) => {
+  const current = await voidMoneyInSession(userId, id, "Edited and replaced", session);
+  const replacement = await postMoneyInSession({ userId, session, payload: { ...payload, type: current.type,
+    purchaseInvoiceId: payload.purchaseInvoiceId || current.purchaseInvoiceId, salesInvoiceId: payload.salesInvoiceId || current.salesInvoiceId,
+    sizingBillId: payload.sizingBillId || current.sizingBillId, requestKey: "" } });
+  await recalculatePaymentLinks(userId, replacement, session);
+  return replacement;
+}));
 
-const normalizePurchaseLines = async (userId, payload, existingPurchase = null) => {
+const normalizePurchaseLines = async (userId, payload, existingPurchase = null, session = null) => {
   if (!Array.isArray(payload.lines) || !payload.lines.length) throw error("Add at least one purchase line");
   const result = [];
   for (const source of payload.lines) {
     const previous = existingPurchase?.lines.find((line) => String(line._id) === String(source._id));
-    const context = ["yarn", "fabric"].includes(payload.purchaseType) ? await purchaseLineContext(userId, payload, source, previous) : {};
+    const context = ["yarn", "fabric"].includes(payload.purchaseType) ? await purchaseLineContext(userId, payload, source, previous, session) : {};
     const quantity = round(source.quantityKg ?? source.quantity); const rate = round(source.rate); if (quantity <= 0) throw error("Line quantity must be greater than zero");
-    if (payload.purchaseType === "yarn") { const yarn = await WeavingYarn.findOne({ _id: source.yarnId, userId, isActive: true }); if (!yarn) throw error("Valid Yarn is required"); if (source.destinationType !== "direct_sizing" && !await WeavingGodown.exists({ _id: source.godownId, userId, isActive: true })) throw error("Godown is required"); if (source.destinationType === "direct_sizing" && !await WeavingParty.exists({ _id: source.sizingPartyId, userId, isActive: true, isHidden: false, serviceTypes: "sizing" })) throw error("Sizing Party is required"); const quantityLbs = round(source.quantityLbs || quantity * 2.2046226218); const rateBasis = existingPurchase ? (source.rateBasis === "kg" ? "kg" : "lbs") : "lbs"; const packing = normalizePacking(source, yarn); result.push({ itemKind: "yarn", yarnId: yarn._id, name: yarn.name, brandName: text(source.brandName) || text(yarn.millBrand), quantity, quantityLbs, ...packing, unit: "KG", rate, rateBasis, amount: round((rateBasis === "lbs" ? quantityLbs : quantity) * rate), ...context, destinationType: source.destinationType || "godown", godownId: source.godownId || null, sizingPartyId: source.sizingPartyId || null, lotReference: text(source.lotReference) }); }
-    else if (payload.purchaseType === "fabric") { const quality = await WeavingFabricQuality.findOne({ _id: source.fabricQualityId, userId, isActive: true }); if (!quality) throw error("Valid Fabric Quality is required"); if (!await WeavingGodown.exists({ _id: source.godownId, userId, isActive: true })) throw error("Godown is required"); const legacyKg = Boolean(existingPurchase && source.unit === "KG"); const sourceEntryUnit = legacyKg ? "KG" : source.unit === "Yard" ? "Yard" : "Meter"; const sourceQuantity = legacyKg ? round(source.weightKg || source.quantity) : quantity; if (sourceQuantity <= 0) throw error("Fabric quantity must be greater than zero"); const meterQuantity = legacyKg ? quantity : round(sourceQuantity * (sourceEntryUnit === "Yard" ? 0.9144 : 1)); const normalizedRate = legacyKg ? round(sourceQuantity * rate / meterQuantity) : round(rate / (sourceEntryUnit === "Yard" ? 0.9144 : 1)); result.push({ itemKind: "fabric", fabricQualityId: quality._id, name: quality.name, quantity: meterQuantity, unit: "Meter", rate: normalizedRate, sourceEntryUnit, sourceQuantity, sourceRate: rate, ...context, amount: round(sourceQuantity * rate), fabricGrade: ["normal", "b", "rejected", "cut_piece", "waste"].includes(source.fabricGrade) ? source.fabricGrade : "normal", weightKg: round(source.weightKg), thanCount: round(source.thanCount), pieceCount: round(source.pieceCount), godownId: source.godownId }); }
-    else { let item = source.itemId ? await WeavingItem.findOne({ _id: source.itemId, userId, isActive: true }) : null; if (!item && source.name) item = await WeavingItem.findOneAndUpdate({ userId, normalizedName: text(source.name).toLowerCase(), category: payload.purchaseType === "parts" ? "part" : "other" }, { $setOnInsert: { userId, name: text(source.name), normalizedName: text(source.name).toLowerCase(), category: payload.purchaseType === "parts" ? "part" : "other", unit: text(source.unit) || "Nos", description: text(source.description), isActive: true } }, { upsert: true, new: true, setDefaultsOnInsert: true }); if (!item) throw error("Product / Part is required"); result.push({ itemKind: payload.purchaseType === "parts" ? "part" : "other", itemId: item._id, name: item.name, description: text(source.description), quantity, unit: text(source.unit) || item.unit, rate, amount: round(quantity * rate), loomId: source.loomId || null, nature: payload.purchaseType === "parts" ? "expense" : source.nature === "asset" ? "asset" : "expense", debitAccountId: source.debitAccountId || null }); }
+    if (payload.purchaseType === "yarn") { const yarn = await WeavingYarn.findOne({ _id: source.yarnId, userId, isActive: true }).session(session); if (!yarn) throw error("Valid Yarn is required"); if (source.destinationType !== "direct_sizing" && !await WeavingGodown.exists({ _id: source.godownId, userId, isActive: true }).session(session)) throw error("Godown is required"); if (source.destinationType === "direct_sizing" && !await WeavingParty.exists({ _id: source.sizingPartyId, userId, isActive: true, isHidden: false, serviceTypes: "sizing" }).session(session)) throw error("Sizing Party is required"); const quantityLbs = round(source.quantityLbs || quantity * 2.2046226218); const rateBasis = existingPurchase ? (source.rateBasis === "kg" ? "kg" : "lbs") : "lbs"; const packing = normalizePacking(source, yarn); result.push({ itemKind: "yarn", yarnId: yarn._id, name: yarn.name, brandName: text(source.brandName) || text(yarn.millBrand), quantity, quantityLbs, ...packing, unit: "KG", rate, rateBasis, amount: round((rateBasis === "lbs" ? quantityLbs : quantity) * rate), ...context, destinationType: source.destinationType || "godown", godownId: source.godownId || null, sizingPartyId: source.sizingPartyId || null, lotReference: text(source.lotReference) }); }
+    else if (payload.purchaseType === "fabric") { const quality = await WeavingFabricQuality.findOne({ _id: source.fabricQualityId, userId, isActive: true }).session(session); if (!quality) throw error("Valid Fabric Quality is required"); if (!await WeavingGodown.exists({ _id: source.godownId, userId, isActive: true }).session(session)) throw error("Godown is required"); const legacyKg = Boolean(existingPurchase && source.unit === "KG"); const sourceEntryUnit = legacyKg ? "KG" : source.unit === "Yard" ? "Yard" : "Meter"; const sourceQuantity = legacyKg ? round(source.weightKg || source.quantity) : quantity; if (sourceQuantity <= 0) throw error("Fabric quantity must be greater than zero"); const meterQuantity = legacyKg ? quantity : round(sourceQuantity * (sourceEntryUnit === "Yard" ? 0.9144 : 1)); const normalizedRate = legacyKg ? round(sourceQuantity * rate / meterQuantity) : round(rate / (sourceEntryUnit === "Yard" ? 0.9144 : 1)); result.push({ itemKind: "fabric", fabricQualityId: quality._id, name: quality.name, quantity: meterQuantity, unit: "Meter", rate: normalizedRate, sourceEntryUnit, sourceQuantity, sourceRate: rate, ...context, amount: round(sourceQuantity * rate), fabricGrade: ["normal", "b", "rejected", "cut_piece", "waste"].includes(source.fabricGrade) ? source.fabricGrade : "normal", weightKg: round(source.weightKg), thanCount: round(source.thanCount), pieceCount: round(source.pieceCount), godownId: source.godownId }); }
+    else { let item = source.itemId ? await WeavingItem.findOne({ _id: source.itemId, userId, isActive: true }).session(session) : null; if (!item && source.name) item = await WeavingItem.findOneAndUpdate({ userId, normalizedName: text(source.name).toLowerCase(), category: payload.purchaseType === "parts" ? "part" : "other" }, { $setOnInsert: { userId, name: text(source.name), normalizedName: text(source.name).toLowerCase(), category: payload.purchaseType === "parts" ? "part" : "other", unit: text(source.unit) || "Nos", description: text(source.description), isActive: true } }, { upsert: true, new: true, setDefaultsOnInsert: true, ...sessionOptions(session) }); if (!item) throw error("Product / Part is required"); result.push({ itemKind: payload.purchaseType === "parts" ? "part" : "other", itemId: item._id, name: item.name, description: text(source.description), quantity, unit: text(source.unit) || item.unit, rate, amount: round(quantity * rate), loomId: source.loomId || null, nature: payload.purchaseType === "parts" ? "expense" : source.nature === "asset" ? "asset" : "expense", debitAccountId: source.debitAccountId || null }); }
   }
   return result;
 };
 
-const createFabricPurchase = async (userId, payload, existingPurchase = null) => {
+const createFabricPurchase = async (userId, payload, existingPurchase = null, existingSession = null) => {
   const requestKey = text(payload.requestKey);
   if (!requestKey) throw error("Request key is required");
-  const existing = await WeavingPurchaseInvoice.findOne({ userId, requestKey });
+  const existing = await WeavingPurchaseInvoice.findOne({ userId, requestKey }).session(existingSession);
   if (existing) return existing;
-  const party = await WeavingParty.findOne({ _id: payload.partyId, userId, isActive: true, isHidden: false, serviceTypes: { $ne: "sizing" }, role: { $in: ["supplier", "both"] } });
+  const party = await WeavingParty.findOne({ _id: payload.partyId, userId, isActive: true, isHidden: false, serviceTypes: { $ne: "sizing" }, role: { $in: ["supplier", "both"] } }).session(existingSession);
   if (!party) throw error("Supplier / Party is required");
-  const lines = await normalizePurchaseLines(userId, { ...payload, purchaseType: "fabric" }, existingPurchase);
+  const lines = await normalizePurchaseLines(userId, { ...payload, purchaseType: "fabric" }, existingPurchase, existingSession);
   const grandTotal = round(lines.reduce((sum, line) => sum + line.amount, 0));
   const paidNow = round(payload.paidNow);
   if (paidNow < 0 || paidNow > grandTotal) throw error("Paid Now cannot exceed Bill Total");
-  const partyAccount = await ensurePartyAccount(userId, party);
-  const inventoryAccount = await ensureAccount(userId, "WEAVING_FABRIC_INVENTORY");
-  const paymentAccount = paidNow > 0 ? await ensurePaymentAccount(userId, payload.paymentAccountId) : null;
-  const purchaseNo = await reserveNextNo(WeavingPurchaseInvoice, userId, "purchaseNo", "WP");
-  const paymentNo = paidNow > 0 ? await reserveNextNo(WeavingMoneyTransaction, userId, "transactionNo", "PAY") : "";
+  const partyAccount = await ensurePartyAccount(userId, party, existingSession);
+  const inventoryAccount = await ensureAccount(userId, "WEAVING_FABRIC_INVENTORY", existingSession);
+  const paymentAccount = paidNow > 0 ? await ensurePaymentAccount(userId, payload.paymentAccountId, existingSession) : null;
   const creditDays = Math.max(0, Number(payload.creditDays) || 0);
   const calculatedDue = creditDays && payload.purchaseDate ? new Date(`${payload.purchaseDate}T00:00:00.000Z`) : null;
   if (calculatedDue) calculatedDue.setUTCDate(calculatedDue.getUTCDate() + creditDays);
@@ -532,8 +591,11 @@ const createFabricPurchase = async (userId, payload, existingPurchase = null) =>
   let invoice;
   try {
     invoice = await runAtomic(async (session) => {
+    if (session) await touchCloudAuthority(userId, session);
     const duplicate = await WeavingPurchaseInvoice.findOne({ userId, requestKey }, null, sessionOptions(session));
     if (duplicate) return duplicate;
+    const purchaseNo = await reserveNextNo(WeavingPurchaseInvoice, userId, "purchaseNo", "WP", session);
+    const paymentNo = paidNow > 0 ? await reserveNextNo(WeavingMoneyTransaction, userId, "transactionNo", "PAY", session) : "";
     const row = await createOne(WeavingPurchaseInvoice, { userId, requestKey, purchaseNo, purchaseDate: payload.purchaseDate, purchaseType: "fabric", yarnSource: "own", partyId: party._id, partyName: party.name, supplierInvoiceNo: text(payload.supplierInvoiceNo), attachmentUrl: text(payload.attachmentUrl), attachments: payload.attachments || [], notes: text(payload.notes), dueDate: text(payload.dueDate) || (calculatedDue ? calculatedDue.toISOString().slice(0, 10) : ""), creditDays, gatePassNo: text(payload.gatePassNo), entryMode: "detailed", lines, grandTotal, paidAmount: 0, balanceDue: grandTotal, paymentStatus: "unpaid" }, session);
     if (!session) fallbackAttempt.purchaseId = row._id;
     await WeavingFabricMovement.insertMany(row.lines.map((line) => ({ userId, date: payload.purchaseDate, movementType: "purchase_in", category: line.fabricGrade, direction: "in", fabricQualityId: line.fabricQualityId, godownId: line.godownId, ownershipType: "own", meter: line.quantity, weightKg: line.weightKg, thanCount: line.thanCount, pieceCount: line.pieceCount, purchaseInvoiceId: row._id, purchaseLineId: line._id, notes: `Fabric Purchase ${purchaseNo}` })), sessionOptions(session));
@@ -550,42 +612,45 @@ const createFabricPurchase = async (userId, payload, existingPurchase = null) =>
     }
     await row.save(sessionOptions(session));
     return row;
-    }, () => cleanupFailedPurchaseAttempt(fallbackAttempt));
+    }, () => cleanupFailedPurchaseAttempt(fallbackAttempt), existingSession);
   } catch (failure) {
+    if (existingSession) throw failure;
     invoice = await recoverPurchaseRetry(failure, userId, requestKey);
   }
-  await recalculateAccountBalances([...new Set(touchedAccountIds.map(String))]);
+  await recalculateAccountBalances([...new Set(touchedAccountIds.map(String))], existingSession);
   return invoice;
 };
 
-const createPurchase = async (userId, payload, existingPurchase = null) => {
-  if (payload.purchaseType === "fabric") return createFabricPurchase(userId, payload, existingPurchase);
+const createPurchase = (userId, payload, existingPurchase = null) => withConnectedFinancialExclusion(userId, () =>
+  preparePurchase(userId, payload, existingPurchase));
+
+const preparePurchase = async (userId, payload, existingPurchase, existingSession = null) => {
+  if (payload.purchaseType === "fabric") return createFabricPurchase(userId, payload, existingPurchase, existingSession);
   const requestKey = text(payload.requestKey);
   if (!requestKey) throw error("Request key is required");
-  const existing = await WeavingPurchaseInvoice.findOne({ userId, requestKey });
+  const existing = await WeavingPurchaseInvoice.findOne({ userId, requestKey }).session(existingSession);
   if (existing) return existing;
   const purchaseType = ["yarn", "fabric", "parts", "other"].includes(payload.purchaseType) ? payload.purchaseType : "other"; const yarnSource = payload.yarnSource === "party" ? "party" : "own";
   const nonFinancialPartyYarn = purchaseType === "yarn" && yarnSource === "party";
   const allowedRoles = nonFinancialPartyYarn ? ["customer", "both"] : ["supplier", "both"];
-  const party = await WeavingParty.findOne({ _id: payload.partyId, userId, isActive: true, isHidden: false, serviceTypes: { $ne: "sizing" }, role: { $in: allowedRoles } });
+  const party = await WeavingParty.findOne({ _id: payload.partyId, userId, isActive: true, isHidden: false, serviceTypes: { $ne: "sizing" }, role: { $in: allowedRoles } }).session(existingSession);
   if (!party) throw error(nonFinancialPartyYarn ? "Customer / Party is required for Party-owned Yarn" : "Supplier / Party is required");
   const entryMode = ["yarn", "fabric"].includes(purchaseType) ? "detailed" : payload.entryMode === "detailed" ? "detailed" : "quick";
-  const lines = entryMode === "quick" ? [] : await normalizePurchaseLines(userId, { ...payload, purchaseType }, existingPurchase);
+  const lines = entryMode === "quick" ? [] : await normalizePurchaseLines(userId, { ...payload, purchaseType }, existingPurchase, existingSession);
   let quickDebit = null; const quickAmount = entryMode === "quick" ? round(payload.quickAmount) : 0;
-  if (entryMode === "quick") { if (quickAmount <= 0) throw error("Bill Amount is required"); const allowedType = payload.quickNature === "asset" ? "Asset" : "Expense"; quickDebit = await Account.findOne({ _id: payload.quickDebitAccountId, userId, moduleScope: "weaving", isActive: true, type: allowedType }); if (!quickDebit) throw error(`Valid ${allowedType} account is required`); }
+  if (entryMode === "quick") { if (quickAmount <= 0) throw error("Bill Amount is required"); const allowedType = payload.quickNature === "asset" ? "Asset" : "Expense"; quickDebit = await Account.findOne({ _id: payload.quickDebitAccountId, userId, moduleScope: "weaving", isActive: true, type: allowedType }).session(existingSession); if (!quickDebit) throw error(`Valid ${allowedType} account is required`); }
   const grandTotal = entryMode === "quick" ? quickAmount : round(lines.reduce((s, l) => s + l.amount, 0)); const nonFinancial = purchaseType === "yarn" && yarnSource === "party";
   const paidNow = round(payload.paidNow);
   if (paidNow < 0 || paidNow > grandTotal || (nonFinancial && paidNow > 0)) throw error("Paid Now cannot exceed Bill Total");
-  const purchaseNo = await reserveNextNo(WeavingPurchaseInvoice, userId, "purchaseNo", "WP");
   const creditDays = Math.max(0, Number(payload.creditDays) || 0); const calculatedDue = creditDays && payload.purchaseDate ? new Date(`${payload.purchaseDate}T00:00:00.000Z`) : null; if (calculatedDue) calculatedDue.setUTCDate(calculatedDue.getUTCDate() + creditDays);
-  const partyAccount = nonFinancial ? null : await ensurePartyAccount(userId, party);
-  const paymentAccount = paidNow > 0 ? await ensurePaymentAccount(userId, payload.paymentAccountId) : null;
+  const partyAccount = nonFinancial ? null : await ensurePartyAccount(userId, party, existingSession);
+  const paymentAccount = paidNow > 0 ? await ensurePaymentAccount(userId, payload.paymentAccountId, existingSession) : null;
   const grouped = new Map();
   if (!nonFinancial) {
     if (entryMode === "quick") grouped.set(String(quickDebit._id), { account: quickDebit._id, type: "debit", amount: grandTotal });
     for (const line of lines) {
-      let debit = line.debitAccountId ? await Account.findOne({ _id: line.debitAccountId, userId, moduleScope: "weaving", type: { $in: ["Asset", "Expense"] } }) : null;
-      if (!debit) debit = await ensureAccount(userId, purchaseType === "yarn" ? "WEAVING_YARN_INVENTORY" : purchaseType === "parts" ? "WEAVING_MAINTENANCE_EXP" : line.nature === "asset" ? "WEAVING_FIXED_ASSETS" : "WEAVING_OTHER_EXP");
+      let debit = line.debitAccountId ? await Account.findOne({ _id: line.debitAccountId, userId, moduleScope: "weaving", type: { $in: ["Asset", "Expense"] } }).session(existingSession) : null;
+      if (!debit) debit = await ensureAccount(userId, purchaseType === "yarn" ? "WEAVING_YARN_INVENTORY" : purchaseType === "parts" ? "WEAVING_MAINTENANCE_EXP" : line.nature === "asset" ? "WEAVING_FIXED_ASSETS" : "WEAVING_OTHER_EXP", existingSession);
       grouped.set(String(debit._id), { account: debit._id, type: "debit", amount: round((grouped.get(String(debit._id))?.amount || 0) + line.amount) });
     }
   }
@@ -596,17 +661,18 @@ const createPurchase = async (userId, payload, existingPurchase = null) => {
     if (!directGroups.has(groupKey)) directGroups.set(groupKey, []);
     directGroups.get(groupKey).push(line);
   });
-  const issueNumbers = directGroups.size
-    ? await allocateReferenceBlock(WeavingSizingIssue, userId, "issueNo", "SI", directGroups.size)
-    : [];
-  const paymentNo = paidNow > 0 ? await reserveNextNo(WeavingMoneyTransaction, userId, "transactionNo", "PAY") : "";
   const touchedAccountIds = [...grouped.values().map((line) => line.account), ...(partyAccount ? [partyAccount._id] : []), ...(paymentAccount ? [paymentAccount._id] : [])];
   const fallbackAttempt = { userId, purchaseId: null, journalIds: [], paymentIds: [] };
   let invoice;
   try {
     invoice = await runAtomic(async (session) => {
+    if (session) await touchCloudAuthority(userId, session);
     const duplicate = await WeavingPurchaseInvoice.findOne({ userId, requestKey }, null, sessionOptions(session));
     if (duplicate) return duplicate;
+    const purchaseNo = await reserveNextNo(WeavingPurchaseInvoice, userId, "purchaseNo", "WP", session);
+    const paymentNo = paidNow > 0 ? await reserveNextNo(WeavingMoneyTransaction, userId, "transactionNo", "PAY", session) : "";
+    const issueNumbers = directGroups.size
+      ? await allocateReferenceBlock(WeavingSizingIssue, userId, "issueNo", "SI", directGroups.size, session) : [];
     const row = await createOne(WeavingPurchaseInvoice, { userId, requestKey, purchaseNo, purchaseDate: payload.purchaseDate, purchaseType, yarnSource, partyId: party._id, partyName: party.name, supplierInvoiceNo: text(payload.supplierInvoiceNo), attachmentUrl: text(payload.attachmentUrl), attachments: payload.attachments || [], notes: text(payload.notes), dueDate: text(payload.dueDate) || (calculatedDue ? calculatedDue.toISOString().slice(0, 10) : ""), creditDays, gatePassNo: text(payload.gatePassNo), entryMode, quickAmount, quickNature: entryMode === "quick" ? (payload.quickNature === "asset" ? "asset" : "expense") : "", quickDebitAccountId: quickDebit?._id || null, lines, grandTotal, paidAmount: paidNow, balanceDue: nonFinancial ? 0 : round(grandTotal - paidNow), paymentStatus: nonFinancial ? "non_financial" : paidNow >= grandTotal ? "paid" : paidNow > 0 ? "partial" : "unpaid" }, session);
     if (!session) fallbackAttempt.purchaseId = row._id;
     let yarnMovements = [];
@@ -643,11 +709,12 @@ const createPurchase = async (userId, payload, existingPurchase = null) => {
     }
     await row.save(sessionOptions(session));
     return row;
-    }, () => cleanupFailedPurchaseAttempt(fallbackAttempt));
+    }, () => cleanupFailedPurchaseAttempt(fallbackAttempt), existingSession);
   } catch (failure) {
+    if (existingSession) throw failure;
     invoice = await recoverPurchaseRetry(failure, userId, requestKey);
   }
-  if (touchedAccountIds.length) await recalculateAccountBalances([...new Set(touchedAccountIds.map(String))]);
+  if (touchedAccountIds.length) await recalculateAccountBalances([...new Set(touchedAccountIds.map(String))], existingSession);
   return invoice;
 };
 
@@ -684,64 +751,98 @@ const assertPurchaseHasNoDownstreamUse = async (userId, invoice, session = null)
   return activePayments;
 };
 
-const voidPurchase = async (userId, invoiceId, actorId, reason) => {
-  const seed = await WeavingPurchaseInvoice.findOne({ _id: invoiceId, userId, status: "posted" });
-  if (!seed) throw error("Posted Purchase not found", 404);
-  await assertPurchaseHasNoDownstreamUse(userId, seed);
+const voidPurchase = async (userId, invoiceId, actorId, reason) => withConnectedFinancialExclusion(userId, () =>
+  runAtomic((session) => voidPurchaseInSession(userId, invoiceId, actorId, reason, session)));
+
+const voidPurchaseInSession = async (userId, invoiceId, actorId, reason, session) => {
+  if (session) await touchCloudAuthority(userId, session);
+  const invoice = await WeavingPurchaseInvoice.findOne({ _id: invoiceId, userId, status: "posted" }).session(session);
+  if (!invoice) throw error("Posted Purchase not found", 404);
   const touchedAccountIds = [];
-  const result = await runAtomic(async (session) => {
-    const invoice = await WeavingPurchaseInvoice.findOne({ _id: invoiceId, userId, status: "posted" }, null, sessionOptions(session));
-    if (!invoice) throw error("Purchase changed before it could be voided", 409);
-    const payments = await assertPurchaseHasNoDownstreamUse(userId, invoice, session);
-    const reversalIds = [];
-    const purchaseReversal = await createReversalInSession({ userId, journalId: invoice.purchaseJournalId, date: new Date().toISOString().slice(0, 10), reason: `Void ${invoice.purchaseNo}: ${text(reason)}`, session });
-    if (purchaseReversal) { reversalIds.push(purchaseReversal._id); touchedAccountIds.push(...purchaseReversal.lines.map((line) => line.account)); }
-    for (const payment of payments) {
-      const reversal = await createReversalInSession({ userId, journalId: payment.journalEntryId, date: new Date().toISOString().slice(0, 10), reason: `Void payment for ${invoice.purchaseNo}`, session });
-      if (reversal) { reversalIds.push(reversal._id); touchedAccountIds.push(...reversal.lines.map((line) => line.account)); }
-      payment.status = "void"; payment.voidedAt = new Date(); payment.voidReason = `Source Purchase ${invoice.purchaseNo} voided`; payment.reversalJournalId = reversal?._id || null; await payment.save(sessionOptions(session));
-    }
-    await Promise.all([
-      WeavingYarnMovement.updateMany({ userId, purchaseInvoiceId: invoice._id, isVoided: { $ne: true } }, { $set: { isVoided: true } }, sessionOptions(session)),
-      WeavingFabricMovement.updateMany({ userId, purchaseInvoiceId: invoice._id, isVoided: { $ne: true } }, { $set: { isVoided: true } }, sessionOptions(session)),
-      WeavingSizingIssue.updateMany({ userId, sourcePurchaseId: invoice._id, status: "posted" }, { $set: { status: "void", voidedAt: new Date() } }, sessionOptions(session)),
-    ]);
-    invoice.status = "void"; invoice.voidedAt = new Date(); invoice.voidedBy = actorId; invoice.voidReason = text(reason); invoice.balanceDue = 0; invoice.paymentStatus = invoice.paymentStatus === "non_financial" ? "non_financial" : "paid"; invoice.reversalJournalIds.push(...reversalIds);
-    await invoice.save(sessionOptions(session));
-    return invoice;
-  });
-  if (touchedAccountIds.length) await recalculateAccountBalances([...new Set(touchedAccountIds.map(String))]);
-  return result;
-};
-
-const updatePurchase = async (userId, invoiceId, payload, actorId) => {
-  const current = await WeavingPurchaseInvoice.findOne({ _id: invoiceId, userId, status: "posted" });
-  if (!current) throw error("Posted Purchase not found", 404);
-  await assertPurchaseHasNoDownstreamUse(userId, current);
-  if (payload.purchaseType && payload.purchaseType !== current.purchaseType) throw error("Purchase Type cannot be changed during edit", 409);
-  const revisionKey = `purchase-edit:${current._id}:${Date.now()}:${Math.random()}`;
-  const replacementPayload = {
-    ...payload,
-    purchaseType: current.purchaseType,
-    yarnSource: payload.yarnSource || current.yarnSource,
-    requestKey: revisionKey,
-    purchaseNo: "",
-    attachmentUrl: payload.attachmentUrl ?? current.attachmentUrl,
-    attachments: payload.attachments?.length ? payload.attachments : current.attachments,
-  };
-  const replacement = await createPurchase(userId, replacementPayload, current);
-  try {
-    await voidPurchase(userId, current._id, actorId, `Edited and replaced by ${replacement.purchaseNo}`);
-  } catch (failure) {
-    // Standalone Mongo cannot span both version posts; compensate by voiding the new version.
-    await voidPurchase(userId, replacement._id, actorId, `Edit rollback: ${failure.message}`);
-    throw failure;
+  const payments = await assertPurchaseHasNoDownstreamUse(userId, invoice, session);
+  const reversalIds = [];
+  const date = new Date().toISOString().slice(0, 10);
+  const purchaseReversal = await createReversalInSession({ userId, journalId: invoice.purchaseJournalId, date,
+    reason: `Void ${invoice.purchaseNo}: ${text(reason)}`, session });
+  if (purchaseReversal) {
+    reversalIds.push(purchaseReversal._id);
+    touchedAccountIds.push(...purchaseReversal.lines.map((line) => line.account));
   }
-  replacement.replacesPurchaseId = current._id;
-  await replacement.save();
-  current.activeReplacementId = replacement._id;
-  await current.save();
-  return replacement;
+  for (const payment of payments) {
+    const reversal = await createReversalInSession({ userId, journalId: payment.journalEntryId, date,
+      reason: `Void payment for ${invoice.purchaseNo}`, session });
+    if (reversal) {
+      reversalIds.push(reversal._id);
+      touchedAccountIds.push(...reversal.lines.map((line) => line.account));
+    }
+    payment.status = "void";
+    payment.voidedAt = new Date();
+    payment.voidReason = `Source Purchase ${invoice.purchaseNo} voided`;
+    payment.reversalJournalId = reversal?._id || null;
+    await payment.save(sessionOptions(session));
+  }
+  const movementFilter = { userId, purchaseInvoiceId: invoice._id, isVoided: { $ne: true } };
+  const voidMovement = { $set: { isVoided: true } };
+  await WeavingYarnMovement.updateMany(movementFilter, voidMovement, sessionOptions(session));
+  await WeavingFabricMovement.updateMany(movementFilter, voidMovement, sessionOptions(session));
+  await WeavingSizingIssue.updateMany({ userId, sourcePurchaseId: invoice._id, status: "posted" },
+    { $set: { status: "void", voidedAt: new Date() } }, sessionOptions(session));
+  invoice.status = "void";
+  invoice.voidedAt = new Date();
+  invoice.voidedBy = actorId;
+  invoice.voidReason = text(reason);
+  invoice.balanceDue = 0;
+  invoice.paymentStatus = invoice.paymentStatus === "non_financial" ? "non_financial" : "paid";
+  invoice.reversalJournalIds.push(...reversalIds);
+  await invoice.save(sessionOptions(session));
+  if (touchedAccountIds.length) await recalculateAccountBalances([...new Set(touchedAccountIds.map(String))], session);
+  return invoice;
 };
 
-module.exports = { ensureAccount, ensurePartyAccount, createJournal, reverseJournal, reconcileOpeningBalance, resolveEffectiveWeavingPartyLedgerJournals, partyBalance, getPartyLedger, mergeParties: costing.withCostingInvalidation(mergeParties, "party_merge"), postMoneyTransaction, updateMoneyTransaction, voidMoneyTransaction, createPurchase: costing.withCostingInvalidation(createPurchase, "purchase", (invoice) => ["yarn", "fabric"].includes(invoice?.purchaseType)), updatePurchase: costing.withCostingInvalidation(updatePurchase, "purchase", (invoice) => ["yarn", "fabric"].includes(invoice?.purchaseType)), voidPurchase: costing.withCostingInvalidation(voidPurchase, "purchase", (invoice) => ["yarn", "fabric"].includes(invoice?.purchaseType)), nextNo, previewNextNo, round, _test: { buildLedgerSource, calculateEffectivePartyLedger, openingBalanceIsUnchanged, resolveEffectiveWeavingPartyLedgerJournals, createJournal, reverseJournal, normalizePurchaseLines, consolidateJournalLines, mergeRoles, assertPurchaseHasNoDownstreamUse, allocateReferenceBlock, reserveNextNo, referenceCounterType, referenceSequence, recoverPurchaseRetry, cleanupFailedPurchaseAttempt } };
+const updatePurchase = async (userId, invoiceId, payload, actorId) => withConnectedFinancialExclusion(userId, () => {
+  const revisionKey = `purchase-edit:${invoiceId}:${new mongoose.Types.ObjectId()}`;
+  return runAtomic(async (session) => {
+    if (session) await touchCloudAuthority(userId, session);
+    const current = await WeavingPurchaseInvoice.findOne({ _id: invoiceId, userId, status: "posted" }).session(session);
+    if (!current) throw error("Posted Purchase not found", 404);
+    await assertPurchaseHasNoDownstreamUse(userId, current, session);
+    if (payload.purchaseType && payload.purchaseType !== current.purchaseType) throw error("Purchase Type cannot be changed during edit", 409);
+    const replacementPayload = {
+      ...payload,
+      purchaseType: current.purchaseType,
+      yarnSource: payload.yarnSource || current.yarnSource,
+      requestKey: revisionKey,
+      purchaseNo: "",
+      attachmentUrl: payload.attachmentUrl ?? current.attachmentUrl,
+      attachments: payload.attachments?.length ? payload.attachments : current.attachments,
+    };
+    const replacement = await preparePurchase(userId, replacementPayload, current, session);
+    let retired;
+    try {
+      retired = await voidPurchaseInSession(userId, current._id, actorId, `Edited and replaced by ${replacement.purchaseNo}`, session);
+    } catch (failure) {
+      // Standalone Mongo uses compensating voids for purchase edits.
+      if (!session) await voidPurchaseInSession(userId, replacement._id, actorId, `Edit rollback: ${failure.message}`, null);
+      throw failure;
+    }
+    replacement.replacesPurchaseId = current._id;
+    await replacement.save(sessionOptions(session));
+    retired.activeReplacementId = replacement._id;
+    await retired.save(sessionOptions(session));
+    return replacement;
+  });
+});
+
+module.exports = {
+  ensureAccount, ensurePartyAccount, createJournal, reverseJournal, reconcileOpeningBalance,
+  resolveEffectiveWeavingPartyLedgerJournals, partyBalance, getPartyLedger,
+  mergeParties: costing.withCostingInvalidation(mergeParties, "party_merge"),
+  postMoneyTransaction, updateMoneyTransaction, voidMoneyTransaction,
+  createPurchase: costing.withCostingInvalidation(createPurchase, "purchase", (invoice) => ["yarn", "fabric"].includes(invoice?.purchaseType)),
+  updatePurchase: costing.withCostingInvalidation(updatePurchase, "purchase", (invoice) => ["yarn", "fabric"].includes(invoice?.purchaseType)),
+  voidPurchase: costing.withCostingInvalidation(voidPurchase, "purchase", (invoice) => ["yarn", "fabric"].includes(invoice?.purchaseType)),
+  nextNo, previewNextNo, reserveNextNo, round,
+  _test: { buildLedgerSource, calculateEffectivePartyLedger, openingBalanceIsUnchanged, resolveEffectiveWeavingPartyLedgerJournals,
+    createJournal, reverseJournal, normalizePurchaseLines, consolidateJournalLines, mergeRoles, assertPurchaseHasNoDownstreamUse,
+    allocateReferenceBlock, reserveNextNo, referenceCounterType, referenceSequence, recoverPurchaseRetry, cleanupFailedPurchaseAttempt },
+};

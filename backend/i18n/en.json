@@ -1,5 +1,7 @@
 {
+  "travel.ops.saleHeader": "Sale Details",
   "book.label": "Bill Book No",
+  "book.printRef": "Ref No",
   "book.short": "Book No",
   "book.systemLabel": "System Bill No",
   "ledger.days": "Days",

@@ -24,6 +24,7 @@ import {
 import SearchableCreatableSelect from '../SearchableCreatableSelect';
 import WeavingProfitDetailDrawer from './WeavingProfitDetailDrawer';
 import { useWeavingFeedback } from '../WeavingFeedbackModal';
+import { formatWeavingNumber } from '../../../utils/weaving/numberDisplay';
 
 const EMPTY_FILTERS = {
   preset: 'this_month',
@@ -36,7 +37,7 @@ const EMPTY_FILTERS = {
 const number = (value) =>
   value === null || value === undefined
     ? '\u2014'
-    : Number(value || 0).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+    : formatWeavingNumber(value);
 
 const money = (value) =>
   value === null || value === undefined ? '\u2014' : `${t('currency.rs')} ${formatMoneyDisplay(value)}`;

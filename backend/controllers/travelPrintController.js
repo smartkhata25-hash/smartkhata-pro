@@ -419,7 +419,7 @@ exports.generateTravelBookingPdf = async (req, res) => {
       outputType: OUTPUT_TYPES.PDF,
     });
 
-    return sendPdf({
+    return await sendPdf({
       res,
       html,
       filePrefix: "Travel-Invoice",
@@ -466,7 +466,7 @@ exports.generateTravelReceivePaymentReceiptPdf = async (req, res) => {
       outputType: OUTPUT_TYPES.PDF,
     });
 
-    return sendPdf({
+    return await sendPdf({
       res,
       html,
       filePrefix: "TravelReceivePaymentReceipt",
@@ -513,7 +513,7 @@ exports.generateTravelVendorPaymentReceiptPdf = async (req, res) => {
       outputType: OUTPUT_TYPES.PDF,
     });
 
-    return sendPdf({
+    return await sendPdf({
       res,
       html,
       filePrefix: "TravelVendorPaymentReceipt",
@@ -555,7 +555,7 @@ exports.generateTravelRefundPdf = async (req, res) => {
       outputType: OUTPUT_TYPES.PDF,
     });
 
-    return sendPdf({
+    return await sendPdf({
       res,
       html,
       filePrefix: "TravelRefund",
@@ -597,7 +597,7 @@ exports.generateTravelVendorReturnPdf = async (req, res) => {
       outputType: OUTPUT_TYPES.PDF,
     });
 
-    return sendPdf({
+    return await sendPdf({
       res,
       html,
       filePrefix: "TravelVendorReturn",

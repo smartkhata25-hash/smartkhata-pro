@@ -1,6 +1,7 @@
 import React from 'react';
 import { t } from '../../i18n/i18n';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
+import { formatWeavingNumber } from '../../utils/weaving/numberDisplay';
 
 export const contractIsOpen = (contract) => contract.status === 'active' &&
   (!contract.expiryDate || contract.expiryDate >= new Date().toISOString().slice(0, 10));
@@ -29,7 +30,7 @@ export const ContractProgress = ({ contract, currentQuantity = 0, operational = 
   if (!contract?.progress) return null;
   const p = contract.progress;
   const { targetMeter, supplied, gap } = getOperationalProgress(contract);
-  const format = (value) => Number(value || 0).toLocaleString('en-GB', { maximumFractionDigits: 3 });
+  const format = formatWeavingNumber;
   return <div className="col-span-full flex flex-wrap gap-x-4 gap-y-1 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600">
     <span>{t('weaving.production.target')}: <strong>{operational && targetMeter !== null ? format(targetMeter) + ' M' : contract.quantity + ' ' + contract.unit}</strong></span>
     {contract.type === 'purchase' ? <>

@@ -11,7 +11,7 @@ const options = [
 
 const renderSelect = (props = {}) => {
   const onChange = jest.fn();
-  const result = render(
+  const view = render(
     <SearchableCreatableSelect
       label="Yarn"
       placeholder="Choose yarn"
@@ -22,7 +22,7 @@ const renderSelect = (props = {}) => {
     />
   );
 
-  return { ...result, input: screen.getByRole('combobox'), onChange };
+  return { ...view, input: screen.getByRole('combobox'), onChange };
 };
 
 describe('SearchableCreatableSelect keyboard navigation', () => {
@@ -134,5 +134,33 @@ describe('SearchableCreatableSelect keyboard navigation', () => {
     const { input } = renderSelect();
 
     expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+  });
+
+  test('viewport portal keeps a seven-row dropdown outside clipping containers', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <div style={{ overflow: 'hidden' }}>
+        <SearchableCreatableSelect
+          label="Kacchi"
+          options={options}
+          value=""
+          onChange={jest.fn()}
+          usePortal
+          visibleRows={7}
+          onOpenChange={onOpenChange}
+        />
+      </div>
+    );
+
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    const listbox = screen.getByRole('listbox');
+
+    expect(listbox).toHaveClass('fixed', 'overflow-y-auto');
+    expect(listbox.style.maxHeight).toBe('302px');
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 });

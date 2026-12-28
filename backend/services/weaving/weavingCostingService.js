@@ -284,7 +284,7 @@ const replayFabric = ({ openings, foldings, movements, purchaseMap, foldingCosts
     if (row.movementType === "production_in") {
       const reasons = own ? ["Aggregate production has no exact Beam cost linkage"] : [];
       const components = normalizeComponents();
-      addToBucket(bucket(details), { meter: row.meter, kg: row.weightKg, than: 0, pieces: 0, components, complete: !reasons.length });
+      addToBucket(bucket(details), { meter: row.meter, kg: row.weightKg, than: row.thanCount, pieces: 0, components, complete: !reasons.length });
       result = { components, complete: !reasons.length, missingReasons: reasons };
     } else if (row.movementType === "purchase_in") {
       const invoice = purchaseMap.get(id(row.purchaseInvoiceId)); const line = (invoice?.lines || []).find((item) => id(item._id) === id(row.purchaseLineId)); const reasons = line && Number(line.amount) >= 0 ? [] : ["missing purchase cost"]; const components = { material: reasons.length ? 0 : line.amount };

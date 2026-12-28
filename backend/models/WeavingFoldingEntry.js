@@ -27,7 +27,7 @@ const schema = new mongoose.Schema({
   checkedByEmployeeId: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null },
   qualitySnapshot: { name: { type: String, default: "" }, code: { type: String, default: "" }, warpCount: { type: String, default: "" }, weftCount: { type: String, default: "" }, construction: { type: String, default: "" }, width: { type: String, default: "" }, brand: { type: String, default: "" }, cadReference: { type: String, default: "" } },
   loomNumberSnapshot: { type: String, default: "" }, beamNoSnapshot: { type: String, default: "" }, setNoSnapshot: { type: String, default: "" }, contractNoSnapshot: { type: String, default: "" },
-  meter: { type: Number, min: 0.000001, required: true }, weightKg: { type: Number, min: 0.000001, required: true }, weightLbs: { type: Number, min: 0.000001, required: true },
+  meter: { type: Number, min: 0.000001, required: true }, weightKg: { type: Number, min: 0, default: null }, weightLbs: { type: Number, min: 0, default: null },
   grade: { type: String, enum: ["a", "b", "rejected", "partial"], default: "a" },
   goodMeter: { type: Number, min: 0, default: 0 }, bGradeMeter: { type: Number, min: 0, default: 0 }, rejectedMeter: { type: Number, min: 0, default: 0 },
   defectReason: { type: String, trim: true, default: "" }, notes: { type: String, trim: true, default: "" },

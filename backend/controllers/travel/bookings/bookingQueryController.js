@@ -5,6 +5,7 @@ const Customer = require("../../../models/Customer");
 const Supplier = require("../../../models/Supplier");
 const Party = require("../../../models/Party");
 const TravelBooking = require("../../../models/TravelBooking");
+const { refreshVoucherMovements } = require("../../../services/travel/umrahVoucherTransport");
 const {
   MODULE_SCOPES,
   applyModuleScopeFilter,
@@ -12,6 +13,9 @@ const {
 } = require("../../../utils/moduleScope");
 const {
   BOOKING_STATUSES,
+  DASHBOARD_BOOKING_STATUSES,
+  DASHBOARD_UPCOMING_STATUSES,
+  ONE_DAY_MS,
   SERVICE_TYPES,
   cleanString,
   escapeRegex,
@@ -185,6 +189,7 @@ exports.getTravelBookings = async (req, res) => {
       balance = "",
       paymentState = "",
       datePreset = "",
+      dashboardScope = "",
     } = req.query;
 
     const pageNumber = Math.max(Number(page) || 1, 1);
@@ -195,6 +200,14 @@ exports.getTravelBookings = async (req, res) => {
       isDeleted: false,
       isVoided: { $ne: true },
     };
+
+    const normalizedDashboardScope = cleanString(dashboardScope).toLowerCase();
+
+    if (normalizedDashboardScope === "booked") {
+      query.status = { $in: DASHBOARD_BOOKING_STATUSES };
+    } else if (normalizedDashboardScope === "upcoming") {
+      query.status = { $in: DASHBOARD_UPCOMING_STATUSES };
+    }
 
     if (
       status &&
@@ -223,16 +236,18 @@ exports.getTravelBookings = async (req, res) => {
 
     if (normalizedDatePreset === "upcoming") {
       const today = startOfBusinessDay(new Date());
+      const upcomingEnd = new Date(today.getTime() + 30 * ONE_DAY_MS);
       query.travelStartDate = {
         ...(query.travelStartDate || {}),
         $gte:
           query.travelStartDate?.$gte && query.travelStartDate.$gte > today
             ? query.travelStartDate.$gte
             : today,
+        $lt: upcomingEnd,
       };
 
       if (!query.status) {
-        query.status = { $ne: "cancelled" };
+        query.status = { $in: DASHBOARD_UPCOMING_STATUSES };
       }
     }
 
@@ -404,7 +419,7 @@ exports.getTravelBookingById = async (req, res) => {
       return res.status(404).json({ message: "Travel booking not found" });
     }
 
-    return res.json(serializeBooking(booking));
+    return res.json(serializeBooking(await refreshVoucherMovements(booking, userId)));
   } catch (error) {
     return sendError(res, error, "Travel booking fetch failed");
   }

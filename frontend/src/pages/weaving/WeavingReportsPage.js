@@ -732,7 +732,7 @@ const WeavingSalaryClosingPage = () => {
           </div>
         ) : report?.rows?.length ? (
           <div className="overflow-auto">
-            <table className="min-w-[1120px] w-full table-fixed border-collapse text-left text-sm">
+            <table data-wv-grid="pay-report" className="min-w-[1120px] w-full table-fixed border-collapse text-left text-sm">
               <thead className="bg-slate-900 text-xs font-black uppercase tracking-normal text-white">
                 <tr>
                   <th className="w-12 border border-slate-700 px-2 py-3 text-center">#</th>

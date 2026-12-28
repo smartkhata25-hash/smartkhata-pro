@@ -1,4 +1,6 @@
 const User = require("../models/User");
+const UserDeletion = require("../models/UserDeletion");
+const { deletionStatus } = require("../services/permanentDeletion");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
@@ -953,6 +955,13 @@ const getAllUsers = async (req, res) => {
       },
     ]);
 
+    const pending = users.filter((user) => user.deletionPending);
+    if (pending.length) {
+      const audits = await UserDeletion.find({ _id: { $in: pending.map((user) => user._id) } })
+        .select("tenantId status leaseUntil recoveryBlocked").lean();
+      const states = new Map(audits.map((audit) => [String(audit._id), deletionStatus(audit).state]));
+      for (const user of pending) user.deletionState = states.get(String(user._id)) || "pending";
+    }
     return res.json(users);
   } catch (err) {
     console.error("Get Users Error:", err);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FaChevronDown,
@@ -10,25 +10,21 @@ import {
 } from 'react-icons/fa';
 
 import { t } from '../../../i18n/i18n';
-import { getAccounts } from '../../../services/accountService';
-import { getEmployeeSummary } from '../../../services/employeeService';
-import { getOutstanding, getSizingStock } from '../../../services/weavingCommercialService';
-import { getFabricStock } from '../../../services/weavingFoldingService';
-import { getWeavingPayrollSummary } from '../../../services/weavingPayrollService';
-import { getWeavingDashboardSummary } from '../../../services/weavingReportService';
 import { hasAnyPermission, hasPermission } from '../../../utils/permissionHelper';
-import { buildWeavingRouteState } from '../../../utils/weavingContext';
-import { formatMoneyDisplay } from '../../../utils/money';
-import BalanceBreakdownModal from '../../BalanceBreakdownModal';
+import { buildWeavingRouteState, WEAVING_MODULE_SCOPE } from '../../../utils/weavingContext';
 import {
-  EMPTY_WEAVING_DASHBOARD_SUMMARY,
+  formatWeavingMoney,
+  formatWeavingNumber,
+} from '../../../utils/weaving/numberDisplay';
+import BalanceBreakdownModal from '../../BalanceBreakdownModal';
+import { useWeavingOverview } from '../dashboard/WeavingOverviewProvider';
+import { formatOverviewYarnWeight, getRightPanelMetrics, getVisibleBanks, measuredNumber } from '../dashboard/weavingOverviewMetrics';
+import {
   weavingRightPanelSections,
   weavingToneClasses,
 } from '../dashboard/weavingDashboardConfig';
 
 const EMPTY_VALUE = '\u2014';
-const WEAVING_MODULE_SCOPE = 'weaving';
-const BANK_ACCOUNT_CATEGORIES = new Set(['bank', 'online', 'cheque', 'wallet']);
 
 const appendQuery = (path, params = {}) => {
   const query = new URLSearchParams();
@@ -48,35 +44,37 @@ const appendQuery = (path, params = {}) => {
   return `${path}${path.includes('?') ? '&' : '?'}${queryString}`;
 };
 
-const safeNumber = (value) => {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : 0;
-};
-
-const formatCompactNumber = (value) =>
-  safeNumber(value).toLocaleString('en-GB', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-
 const formatPanelValue = (value, format) => {
   if (value === null || value === undefined || value === '') {
     return EMPTY_VALUE;
   }
 
   if (format === 'currency') {
-    return `${t('currency.rs')} ${formatMoneyDisplay(value)}`;
+    return `${t('currency.rs')} ${formatWeavingMoney(value)}`;
   }
 
-  if (format === 'kg') {
-    return `${formatCompactNumber(value)} KG`;
+  if (format === 'yarnWeight') {
+    const weight = formatOverviewYarnWeight(value);
+    return weight ? <span className="block text-right">{weight.primary}
+      <small className="block text-slate-500">{weight.secondary}</small>
+    </span> : EMPTY_VALUE;
+  }
+
+  if (format === 'fabric') {
+    return <span className="block text-right">
+      {formatWeavingNumber(value.meter)} {t('weaving.panel.meterUnit')}
+      <small className="block text-slate-500">
+        {[value.than !== null && `${formatWeavingNumber(value.than)} ${t('weaving.panel.thanUnit')}`,
+          value.kg !== null && `${formatWeavingNumber(value.kg)} KG`].filter(Boolean).join(' · ')}
+      </small>
+    </span>;
   }
 
   if (format === 'meters') {
-    return `${formatCompactNumber(value)} ${t('weaving.panel.meterUnit')}`;
+    return `${formatWeavingNumber(value)} ${t('weaving.panel.meterUnit')}`;
   }
 
-  return formatCompactNumber(value);
+  return formatWeavingNumber(value);
 };
 
 const hasConfigAccess = (config = {}) => {
@@ -95,40 +93,11 @@ const hasConfigAccess = (config = {}) => {
   return true;
 };
 
-const normalizePartyRows = (records = []) => {
-  if (!Array.isArray(records)) {
-    return [];
-  }
-
-  return records
-    .map((party) => ({
-      entityId: party?._id || party?.entityId || '',
-      entityType: 'party',
-      name: party?.name || '-',
-      amount: Math.abs(safeNumber(party?.amount ?? party?.balance)),
-    }))
-    .filter((party) => party.entityId && party.amount > 0);
-};
-
-const normalizeAccountRows = (accounts = [], categoryMatcher) => {
-  if (!Array.isArray(accounts)) {
-    return [];
-  }
-
-  return accounts
-    .filter((account) => categoryMatcher(String(account?.category || '').trim().toLowerCase()))
-    .map((account) => ({
-      ...account,
-      balance: safeNumber(account?.balance),
-    }))
-    .filter((account) => account._id);
-};
-
-const sumAmounts = (records = [], field = 'amount') =>
-  records.reduce((sum, row) => sum + safeNumber(row?.[field]), 0);
 
 const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen }) => {
   const [open, setOpen] = useState(true);
+  const [banksExpanded, setBanksExpanded] = useState(false);
+  const bankListId = useId();
   const SectionIcon = section.icon || FaIndustry;
   const tone = weavingToneClasses[section.tone] || weavingToneClasses.production;
   const ToggleIcon = open ? FaChevronUp : FaChevronDown;
@@ -148,7 +117,7 @@ const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen })
       {(section.items || []).map((item) => {
         const itemTone = weavingToneClasses[item.tone] || weavingToneClasses.production;
         const ItemIcon = item.icon || SectionIcon;
-        const canOpen = Boolean(item.route || item.breakdownType);
+        const canOpen = Boolean(item.route || (item.breakdownType && summary[item.key] !== null));
         const Container = canOpen ? 'button' : 'div';
 
         return (
@@ -194,6 +163,9 @@ const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen })
         if (!accounts.length) {
           return null;
         }
+        const isBankGroup = group.key === 'bankAccounts';
+        const compactAccounts = getVisibleBanks(accounts, false);
+        const visibleAccounts = getVisibleBanks(accounts, isBankGroup && banksExpanded);
 
         return (
           <div key={group.key} className="rounded-lg border border-slate-100 bg-white/80 p-2">
@@ -201,8 +173,8 @@ const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen })
               {t(group.titleKey)}
             </p>
 
-            <div className="space-y-1.5">
-              {accounts.slice(0, 3).map((account) => (
+            <div className="space-y-1.5" id={isBankGroup ? bankListId : undefined}>
+              {visibleAccounts.map((account) => (
                 <button
                   key={account._id}
                   type="button"
@@ -218,11 +190,18 @@ const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen })
                   <span className="min-w-0 truncate">{account.name || account.code || '-'}</span>
 
                   <span className="shrink-0 text-slate-950">
-                    {formatPanelValue(account.balance, 'currency')}
+                    {formatPanelValue(measuredNumber(account.balance), 'currency')}
                   </span>
                 </button>
               ))}
             </div>
+            {isBankGroup && accounts.length > compactAccounts.length && (
+              <button type="button" aria-controls={bankListId} aria-expanded={banksExpanded}
+                className="mt-1.5 w-full rounded px-2 py-1 text-left text-xs font-bold text-teal-700 hover:bg-teal-50"
+                onClick={() => setBanksExpanded((expanded) => !expanded)}>
+                {t(banksExpanded ? 'weaving.panel.showLess' : 'weaving.panel.showAll')}
+              </button>
+            )}
           </div>
         );
       })}
@@ -262,8 +241,6 @@ const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen })
 
 const WeavingRightPanel = () => {
   const navigate = useNavigate();
-  const [summary, setSummary] = useState({ ...EMPTY_WEAVING_DASHBOARD_SUMMARY });
-  const [loading, setLoading] = useState(false);
   const [breakdownType, setBreakdownType] = useState(null);
 
   const visibleSections = useMemo(
@@ -278,165 +255,25 @@ const WeavingRightPanel = () => {
     []
   );
 
-  const loadPanelData = useCallback(async ({ forceRefresh = false } = {}) => {
-    const requests = [];
+  const useParties = hasPermission('weaving.counterparties.view');
+  const useEmployees = hasPermission('payroll.view');
+  const sources = useMemo(() => {
+    const keys = [];
+    if (useParties) keys.push('outstanding');
+    if (useEmployees) keys.push('employee');
+    if (hasPermission('accounts.view')) keys.push('accounts');
+    if (hasAnyPermission(['weaving.reports.view', 'weaving.reports.production'])) keys.push('operations');
+    if (hasPermission('weaving.sizing.view_material_ledger')) keys.push('sizing');
+    if (hasPermission('weaving.fabric_stock.view')) keys.push('fabric');
+    return keys;
+  }, [useEmployees, useParties]);
 
-    if (hasPermission('weaving.counterparties.view')) {
-      requests.push({
-        key: 'outstanding',
-        load: getOutstanding,
-      });
-    }
-
-    if (hasPermission('payroll.view')) {
-      requests.push({
-        key: 'employeeSummary',
-        load: () => getEmployeeSummary({ moduleScope: WEAVING_MODULE_SCOPE }),
-      });
-
-      requests.push({
-        key: 'payrollSummary',
-        load: getWeavingPayrollSummary,
-      });
-    }
-
-    if (hasPermission('accounts.view')) {
-      requests.push({
-        key: 'accounts',
-        load: () => getAccounts({ forceRefresh, moduleScope: WEAVING_MODULE_SCOPE }),
-      });
-    }
-
-    if (hasAnyPermission(['weaving.reports.view', 'weaving.reports.production'])) {
-      requests.push({
-        key: 'operations',
-        load: getWeavingDashboardSummary,
-      });
-    }
-
-    if (hasPermission('weaving.sizing.view_material_ledger')) {
-      requests.push({
-        key: 'sizingStock',
-        load: getSizingStock,
-      });
-    }
-
-    if (hasPermission('weaving.fabric_stock.view')) {
-      requests.push({
-        key: 'fabricStock',
-        load: getFabricStock,
-      });
-    }
-
-    if (!requests.length) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const results = await Promise.allSettled(requests.map((request) => request.load()));
-
-      setSummary((previous) => {
-        const next = { ...previous };
-
-        results.forEach((result, index) => {
-          if (result.status !== 'fulfilled') {
-            return;
-          }
-
-          const key = requests[index].key;
-          const value = result.value;
-
-          if (key === 'outstanding') {
-            const partyReceivableDetails = normalizePartyRows(value?.receivables);
-            const partyPayableDetails = normalizePartyRows(value?.payables);
-
-            next.partyReceivableDetails = partyReceivableDetails;
-            next.partyPayableDetails = partyPayableDetails;
-            next.partyReceivable = sumAmounts(partyReceivableDetails);
-            next.partyPayable = sumAmounts(partyPayableDetails);
-          }
-
-          if (key === 'employeeSummary') {
-            next.employeeRecoverable = safeNumber(value?.totalRecoverable);
-            next.employeePayable = safeNumber(value?.totalPayable);
-          }
-
-          if (key === 'payrollSummary') {
-            next.salaryDue = safeNumber(value?.remaining);
-          }
-
-          if (key === 'accounts') {
-            const cashAccounts = normalizeAccountRows(
-              value,
-              (category) => category === 'cash'
-            );
-            const bankAccounts = normalizeAccountRows(value, (category) =>
-              BANK_ACCOUNT_CATEGORIES.has(category)
-            );
-
-            next.cashAccounts = cashAccounts;
-            next.bankAccounts = bankAccounts;
-            next.cashInHand = sumAmounts(cashAccounts, 'balance');
-            next.bankBalance = sumAmounts(bankAccounts, 'balance');
-          }
-
-          if (key === 'operations') {
-            next.productionMeters = safeNumber(value?.productionMeters);
-          }
-
-          if (key === 'sizingStock') {
-            next.sizingStockKg = Array.isArray(value)
-              ? value.reduce((sum, row) => sum + safeNumber(row?.balanceKg), 0)
-              : 0;
-          }
-
-          if (key === 'fabricStock') {
-            next.fabricStockMeter = safeNumber(value?.totals?.meter);
-          }
-        });
-
-        const employeeRecoverable = safeNumber(next.employeeRecoverable);
-        const employeePayable = safeNumber(next.employeePayable);
-
-        next.receivable = safeNumber(next.partyReceivable) + employeeRecoverable;
-        next.payable = safeNumber(next.partyPayable) + employeePayable;
-
-        next.receivableDetails = [...(next.partyReceivableDetails || [])];
-        next.payableDetails = [...(next.partyPayableDetails || [])];
-
-        if (employeeRecoverable > 0) {
-          next.receivableDetails.push({
-            entityId: 'weaving-employee-recoverable',
-            entityType: 'employee',
-            name: t('weaving.employeeFinance.totalRecoverable'),
-            amount: employeeRecoverable,
-          });
-        }
-
-        if (employeePayable > 0) {
-          next.payableDetails.push({
-            entityId: 'weaving-employee-payable',
-            entityType: 'employee',
-            name: t('weaving.panel.employeePayable'),
-            amount: employeePayable,
-          });
-        }
-
-        return next;
-      });
-    } catch (error) {
-      console.error('Weaving right panel load failed:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadPanelData();
-  }, [loadPanelData]);
+  const { data, loading, refresh } = useWeavingOverview(sources);
+  const summary = getRightPanelMetrics(data, {
+    useParties, useEmployees,
+    recoverableLabel: t('weaving.employeeFinance.totalRecoverable'),
+    payableLabel: t('weaving.panel.employeePayable'),
+  });
 
   const openPath = (route, filter = {}) => {
     if (!route) return;
@@ -493,7 +330,7 @@ const WeavingRightPanel = () => {
 
             <button
               type="button"
-              onClick={() => loadPanelData({ forceRefresh: true })}
+              onClick={() => refresh()}
               disabled={loading}
               title={t('common.refresh')}
               aria-label={t('common.refresh')}
@@ -519,7 +356,7 @@ const WeavingRightPanel = () => {
       </aside>
 
       <BalanceBreakdownModal
-        isOpen={Boolean(breakdownType)}
+        isOpen={Boolean(breakdownType && summary[breakdownType] !== null)}
         onClose={() => setBreakdownType(null)}
         type={breakdownType || 'receivable'}
         items={breakdownType === 'payable' ? summary.payableDetails : summary.receivableDetails}

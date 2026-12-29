@@ -4,14 +4,18 @@ let historyStack = [];
 
 export const navigationService = {
   // ➕ Add new route
-  push(path) {
+  push(path, returningToSettings = false) {
     if (!path) return;
 
     const last = historyStack[historyStack.length - 1];
 
     // duplicate avoid
     if (last !== path) {
-      historyStack.push(path);
+      if (returningToSettings && historyStack[historyStack.length - 2] === path) {
+        historyStack.pop();
+      } else {
+        historyStack.push(path);
+      }
     }
 
     // limit stack (memory safe)

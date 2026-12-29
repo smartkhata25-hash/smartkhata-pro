@@ -10,7 +10,8 @@ const WeavingStockAdjustment = require("../../models/WeavingStockAdjustment");
 const WeavingStockLock = require("../../models/WeavingStockLock");
 const WeavingYarn = require("../../models/WeavingYarn");
 const WeavingYarnMovement = require("../../models/WeavingYarnMovement");
-const fabricStock = require("./weavingFoldingService");
+const { getBalance: getFabricBalance } = require("./weavingFabricStockLedger");
+const manualStock = require("./weavingManualStockService");
 const yarnStock = require("./weavingYarnStockService");
 const costing = require("./weavingCostingService");
 const thanLocation = require("./weavingThanLocationService");
@@ -101,13 +102,10 @@ const fabricLockKey = (bucket) => ["fabric", bucket.fabricQualityId, bucket.godo
 const yarnLockKey = (bucket) => ["yarn", bucket.yarnId, bucket.godownId, bucket.ownershipType, bucket.ownerPartyId || "own"].map(id).join(":");
 const sameBucket = (left, right, itemField) => [itemField, "godownId", "category", "ownershipType", "ownerPartyId"].every((field) => id(left[field]) === id(right[field]));
 
-const getFabricBucketBalance = async (userId, bucket) => {
-  const summary = await fabricStock.stockSummary(userId, { fabricQualityId: bucket.fabricQualityId, godownId: bucket.godownId, grade: fabricGrade(bucket.category) });
-  return summary.rows.find((row) => id(row.fabricQualityId) === id(bucket.fabricQualityId)
-    && id(row.godownId) === id(bucket.godownId)
-    && row.category === bucket.category
-    && row.ownershipType === bucket.ownershipType
-    && id(row.ownerPartyId) === id(bucket.ownerPartyId)) || { meter: 0, kg: 0, than: 0, pieceCount: 0 };
+const getFabricBucketBalance = async (userId, bucket, session = null) => {
+  const { fabricQualityId, godownId, category, ownershipType, ownerPartyId } = bucket;
+  const balance = await getFabricBalance({ userId, fabricQualityId, godownId, category, ownershipType, ownerPartyId, exactSource: true, session });
+  return { meter: balance.meter, kg: balance.weightKg, than: balance.thanCount, pieceCount: balance.pieceCount };
 };
 
 const assertAvailable = (available, requested, fields) => {
@@ -132,14 +130,17 @@ const createFabricTransfer = async (userId, payload, actorId) => {
   const source = { fabricQualityId: payload.sourceFabricQualityId, godownId: payload.sourceGodownId || null, category, ...owner };
   const destination = { fabricQualityId: payload.targetFabricQualityId, godownId: payload.targetGodownId === null ? null : payload.targetGodownId || payload.sourceGodownId || null, category, ...owner };
   if (sameBucket(source, destination, "fabricQualityId")) throw fail("Source and destination Fabric buckets must be different");
+  const untracked = payload.stockIdentity === "untracked";
   const values = { meter: round(payload.meter), weightKg: round(payload.weightKg), thanCount: whole(payload.thanCount, "Than Count"), pieceCount: whole(payload.pieceCount, "Piece Count") };
-  if (values.meter <= 0 || values.weightKg < 0) throw fail("Transfer Meter must be greater than zero and KG cannot be negative");
+  if (values.meter < 0 || values.weightKg < 0 || (untracked ? !Object.values(values).some((value) => value > 0) : values.meter <= 0)) {
+    throw fail("Enter positive stock to transfer. Meter and KG cannot be negative.");
+  }
 
   const suppliedIds = payload.foldingEntryIds || [];
   if (!Array.isArray(suppliedIds)) throw fail("Select the exact whole Thans to transfer.");
   validateIds(suppliedIds);
   const thanIds = [...new Set(suppliedIds.map(id))];
-  if (thanIds.length !== suppliedIds.length || (values.thanCount > 0 && thanIds.length !== values.thanCount) || (!values.thanCount && thanIds.length)) throw fail("Select exactly the number of whole Thans being transferred.");
+  if (thanIds.length !== suppliedIds.length || (untracked ? thanIds.length : thanIds.length !== values.thanCount)) throw fail("Select exactly the number of physical Thans being transferred, or use aggregate stock.");
   if (values.thanCount && values.pieceCount) throw fail("Transfer whole Thans separately from partial Meter / Pieces.");
 
   return withStockLock(userId, fabricLockKey(source), async () => {
@@ -164,15 +165,23 @@ const createFabricTransfer = async (userId, payload, actorId) => {
           if (than.locationState !== "known") throw fail(`Than ${than.thanNo}: ${than.locationReason}`, 409);
           if (!thanLocation.matchesBucket(than, source)) throw fail(`Than ${than.thanNo} is no longer available in the selected source bucket. Current location: ${than.godownName}.`, 409);
         }
-        if (values.thanCount && (Math.abs(values.meter - selectedThans.reduce((sum, row) => sum + Number(row.meter), 0)) > EPSILON ||
+        if (thanIds.length && (Math.abs(values.meter - selectedThans.reduce((sum, row) => sum + Number(row.meter), 0)) > EPSILON ||
           Math.abs(values.weightKg - selectedThans.reduce((sum, row) => sum + Number(row.weightKg), 0)) > EPSILON)) throw fail("Whole-Than Meter and KG must equal the selected complete Thans.");
-        const affectedThans = values.thanCount ? selectedThans : currentThans.filter((row) => thanLocation.matchesBucket(row, source));
-        const available = await getFabricBucketBalance(userId, source);
+        const sourceThans = currentThans.filter((row) => thanLocation.matchesBucket(row, source));
+        const affectedThans = untracked ? [] : thanIds.length ? selectedThans : sourceThans;
+        const available = await getFabricBucketBalance(userId, source, session);
         assertAvailable(available, values, [["meter", "meter", "Meter"], ["weightKg", "kg", "KG"], ["thanCount", "than", "Than Count"], ["pieceCount", "pieceCount", "Piece Count"]]);
+        if (untracked) {
+          const aggregate = { meter: available.meter, weightKg: available.kg, thanCount: available.than, pieceCount: available.pieceCount };
+          const manual = await manualStock.getAvailableManualStock(userId, source, aggregate, sourceThans, session);
+          assertAvailable(manual, values, [["meter", "meter", "aggregate Meter"], ["weightKg", "weightKg", "aggregate KG"], ["thanCount", "thanCount", "aggregate Than count"], ["pieceCount", "pieceCount", "aggregate Piece Count"]]);
+        }
+        const weightRecorded = thanIds.length ? selectedThans.some((row) => row.weightKg != null) : payload.weightKg != null && payload.weightKg !== "";
+        const stockFields = { ...values, weightRecorded, stockIdentity: untracked ? "untracked" : "" };
         const adjustment = await createOne(WeavingStockAdjustment, { userId, kind: "fabric_transfer", adjustmentNo: await allocateNo(userId, "weaving_fabric_transfer", "FT", session), requestKey, date: requireDate(payload.date), source, destination, ...values, thanDetails: selectedThans.map((row) => ({ foldingEntryId: row._id, thanNo: row.thanNo, contractId: row.contractId, meter: row.meter, weightKg: row.weightKg, weightLbs: row.weightLbs })), affectedThanIds: affectedThans.map((row) => row._id), reason: clean(payload.reason), createdBy: actorId || userId }, session);
         const movements = await WeavingFabricMovement.insertMany([
-          { userId, date: adjustment.date, movementType: "quality_transfer_out", category, direction: "out", fabricQualityId: source.fabricQualityId, godownId: source.godownId, ...owner, ...values, stockAdjustmentId: adjustment._id, stockAdjustmentNo: adjustment.adjustmentNo, foldingEntryIds: thanIds, notes: adjustment.reason },
-          { userId, date: adjustment.date, movementType: "quality_transfer_in", category, direction: "in", fabricQualityId: destination.fabricQualityId, godownId: destination.godownId, ...owner, ...values, stockAdjustmentId: adjustment._id, stockAdjustmentNo: adjustment.adjustmentNo, foldingEntryIds: thanIds, notes: adjustment.reason },
+          { userId, date: adjustment.date, movementType: "quality_transfer_out", category, direction: "out", fabricQualityId: source.fabricQualityId, godownId: source.godownId, ...owner, ...stockFields, stockAdjustmentId: adjustment._id, stockAdjustmentNo: adjustment.adjustmentNo, foldingEntryIds: thanIds, notes: adjustment.reason },
+          { userId, date: adjustment.date, movementType: "quality_transfer_in", category, direction: "in", fabricQualityId: destination.fabricQualityId, godownId: destination.godownId, ...owner, ...stockFields, stockAdjustmentId: adjustment._id, stockAdjustmentNo: adjustment.adjustmentNo, foldingEntryIds: thanIds, notes: adjustment.reason },
         ], sessionOptions(session));
         for (const than of affectedThans) {
           await thanLocation.writeCurrentState(userId, than, {
@@ -347,10 +356,12 @@ const reverseAdjustment = async (userId, adjustmentId, actorId, reason) => {
       const Movement = locked.kind === "fabric_transfer" ? WeavingFabricMovement : WeavingYarnMovement;
       await Movement.updateMany({ userId, stockAdjustmentId: locked._id, isVoided: { $ne: true } }, { $set: { isVoided: true } }, sessionOptions(session));
       if (locked.kind === "fabric_transfer") {
-        const restored = await thanLocation.resolveCurrentThans(userId, { session });
         const affected = new Set([...(locked.affectedThanIds || []).map(id), ...(locked.thanDetails || []).map((line) => id(line.foldingEntryId))]);
-        for (const than of restored.filter((row) => affected.has(id(row)))) {
-          await thanLocation.writeCurrentState(userId, than, thanLocation.stateFor(than), session);
+        if (affected.size) {
+          const restored = await thanLocation.resolveCurrentThans(userId, { session });
+          for (const than of restored.filter((row) => affected.has(id(row)))) {
+            await thanLocation.writeCurrentState(userId, than, thanLocation.stateFor(than), session);
+          }
         }
       }
       locked.status = "reversed"; locked.reversedAt = new Date(); locked.reversedBy = actorId || userId; locked.reversalReason = reversalReason;

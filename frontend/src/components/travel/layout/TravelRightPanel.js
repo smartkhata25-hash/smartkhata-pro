@@ -311,13 +311,15 @@ const TravelPanelSection = ({ section, summary, onOpen }) => {
 };
 
 const TravelRightPanel = ({
+  onNavigate,
   summary = EMPTY_TRAVEL_DASHBOARD_SUMMARY,
   loading = false,
   reminderSummary = null,
   onOpenReminderCenter = null,
   onRefresh = null,
 }) => {
-  const navigate = useNavigate();
+  const routerNavigate = useNavigate();
+  const navigate = onNavigate || routerNavigate;
 
   const [breakdownType, setBreakdownType] = useState(null);
 

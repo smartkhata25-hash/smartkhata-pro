@@ -10,7 +10,9 @@ export const isTravelContext = (location = {}) => {
   }
 
   try {
-    if (new URLSearchParams(search).get('moduleScope') === TRAVEL_MODULE_SCOPE) {
+    const params = new URLSearchParams(search);
+    if (pathname === '/settings' && params.get('workspace') === TRAVEL_MODULE_SCOPE) return true;
+    if (params.get('moduleScope') === TRAVEL_MODULE_SCOPE) {
       return true;
     }
   } catch {

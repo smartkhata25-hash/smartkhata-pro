@@ -2,7 +2,7 @@ import { packingAccess } from './utils/weavingSettingsAccess';
 // src/App.js
 import Toast from './components/Toast';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
-import { HashRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter as Router, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 
 import { getCurrentLanguage } from './i18n/i18n';
 import { navigationService } from './utils/navigationService';
@@ -171,10 +171,13 @@ const ExpenseForm = lazy(() => import('./components/ExpenseForm'));
 
 function NavigationTracker() {
   const location = useLocation();
+  const navigationType = useNavigationType();
+  const isSettingsHome = location.pathname === '/settings';
+  const path = isSettingsHome ? location.pathname + location.search + location.hash : location.pathname;
 
   useEffect(() => {
-    navigationService.push(location.pathname);
-  }, [location.pathname]);
+    navigationService.push(path, isSettingsHome && navigationType === 'POP');
+  }, [path, isSettingsHome, navigationType]);
 
   return null;
 }

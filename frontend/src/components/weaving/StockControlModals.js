@@ -24,9 +24,9 @@ const labelQuality = (row) => [row.name, row.code].filter(Boolean).join(' / ');
 const labelYarn = (row) => [row.name, row.count, row.quality].filter(Boolean).join(' / ');
 
 export const FabricTransferModal = ({ rows, meta, onClose, onDone }) => {
-  const sources = useMemo(() => rows.filter((row) => Number(row.meter) > 0).map((row) => ({ ...row, _id: [row.fabricQualityId, row.godownId, row.category, row.ownershipType, row.ownerPartyId || 'own'].join('|'), label: `${row.quality?.name} / ${row.godownName} / ${String(row.grade).toUpperCase()} / ${ownerText(row)}` })), [rows]);
+  const sources = useMemo(() => rows.filter((row) => ['own', 'party'].includes(row.ownershipType) && ['meter', 'kg', 'than', 'pieceCount'].some((field) => Number(row[field]) > 0)).map((row) => ({ ...row, _id: [row.fabricQualityId, row.godownId, row.category, row.ownershipType, row.ownerPartyId || 'own'].join('|'), label: `${row.quality?.name} / ${row.godownName} / ${String(row.grade).toUpperCase()} / ${ownerText(row)}` })), [rows]);
   const [source, setSource] = useState(null);
-  const [form, setForm] = useState({ requestKey: key(), date: getBusinessDateInputValue(), targetFabricQualityId: '', targetGodownId: '', meter: '', weightKg: '', thanCount: '', foldingEntryIds: [], pieceCount: '', reason: '' });
+  const [form, setForm] = useState({ requestKey: key(), stockIdentity: '', date: getBusinessDateInputValue(), targetFabricQualityId: '', targetGodownId: '', meter: '', weightKg: '', thanCount: '', foldingEntryIds: [], pieceCount: '', reason: '' });
   const [saving, setSaving] = useState(false); const [error, setError] = useState('');
   useWeavingFeedback(error, setError, { type: 'error' });
   const chooseSource = (_, row) => { setSource(row); setForm((current) => ({ ...current, targetFabricQualityId: row?.fabricQualityId || '', targetGodownId: row ? row.godownId || '__folding__' : '', foldingEntryIds: [], thanCount: '', meter: '', weightKg: '', pieceCount: '' })); };
@@ -35,16 +35,19 @@ export const FabricTransferModal = ({ rows, meta, onClose, onDone }) => {
     row.ownershipType === source.ownershipType && String(row.ownerPartyId || '') === String(source.ownerPartyId || '');
   const availableThans = (meta.availableThans || []).filter(bucketMatches);
   const unknownThans = (meta.unknownThans || []).filter(bucketMatches);
+  const aggregate = form.stockIdentity === 'untracked';
   const wholeTransfer = Number(form.thanCount) > 0;
+  const selectPhysicalThans = wholeTransfer && !aggregate;
+  const hasQuantity = aggregate ? ['meter', 'weightKg', 'thanCount', 'pieceCount'].some((field) => Number(form[field]) > 0) : Number(form.meter) > 0;
   const toggleThan = (thanId) => setForm((current) => {
     const foldingEntryIds = current.foldingEntryIds.includes(thanId) ? current.foldingEntryIds.filter((value) => value !== thanId) : [...current.foldingEntryIds, thanId];
     const selected = availableThans.filter((row) => foldingEntryIds.includes(String(row._id)));
     const sum = (field) => Math.round(selected.reduce((total, row) => total + Number(row[field] || 0), 0) * 1000000) / 1000000;
-    return { ...current, foldingEntryIds, meter: sum('meter'), weightKg: sum('weightKg'), pieceCount: '' };
+    return { ...current, foldingEntryIds, meter: sum('meter'), weightKg: selected.some((row) => row.weightKg != null) ? sum('weightKg') : '', pieceCount: '' };
   });
   const submit = async () => {
     if (!source || saving) return;
-    if (wholeTransfer && form.foldingEntryIds.length !== Number(form.thanCount)) { setError('Select exactly the number of whole Thans being transferred.'); return; }
+    if (selectPhysicalThans && form.foldingEntryIds.length !== Number(form.thanCount)) { setError('Select exactly the number of whole Thans being transferred.'); return; }
     setSaving(true); setError('');
     try {
       await createFabricTransfer({ ...form, targetGodownId: form.targetGodownId === '__folding__' ? null : form.targetGodownId,
@@ -57,16 +60,17 @@ export const FabricTransferModal = ({ rows, meta, onClose, onDone }) => {
   return <Modal title={t('weaving.stock.transferFabric')} icon={<FaExchangeAlt />} onClose={onClose} wide><div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
     <Field label={t('weaving.stock.transferDate')}><input type="date" className={input} value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} /></Field>
     <div className="sm:col-span-2 lg:col-span-3"><SearchableCreatableSelect label={t('weaving.stock.fromQuality')} placeholder={t('weaving.stock.selectSource')} options={sources} value={source?._id || ''} onChange={chooseSource} getLabel={(row) => row.label} required /></div>
-    {source && <><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.availableMeter')}</span><b className="block text-lg">{number(source.meter)} M</b></div><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.availableKg')}</span><b className="block text-lg">{number(source.kg)} KG</b></div><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.availableThan')}</span><b className="block text-lg">{number(source.than)}</b></div><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.ownership')}</span><b className="block">{ownerText(source)}</b></div></>}
+    {source && <><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.availableMeter')}</span><b className="block text-lg">{number(source.meter)} M</b></div><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.availableKg')}</span><b className="block text-lg">{source.hasRecordedKg ? `${number(source.kg)} KG` : '-'}</b></div><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.availableThan')}</span><b className="block text-lg">{number(source.than)}</b></div><div className="rounded-md bg-slate-50 p-3 text-sm"><span className="text-slate-500">{t('weaving.stock.ownership')}</span><b className="block">{ownerText(source)}</b></div></>}
     <SearchableCreatableSelect label={t('weaving.stock.toQuality')} placeholder={t('weaving.stock.selectQuality')} options={meta.qualities || []} value={form.targetFabricQualityId} onChange={(value) => setForm({ ...form, targetFabricQualityId: value })} getLabel={labelQuality} required />
     <Field label={t('weaving.stock.targetGodown')}><select className={input} value={form.targetGodownId} onChange={(event) => setForm({ ...form, targetGodownId: event.target.value })}><option value="">{t('weaving.stock.selectGodown')}</option><option value="__folding__">Folding / Unassigned</option>{meta.godowns?.map((row) => <option key={row._id} value={row._id}>{row.name}</option>)}</select></Field>
-    <Field label={t('weaving.stock.transferMeter')}><input type="number" min="0" step="0.001" className={input} readOnly={wholeTransfer} value={form.meter} onChange={(event) => setForm({ ...form, meter: event.target.value })} /></Field>
-    <Field label={t('weaving.stock.transferKg')}><input type="number" min="0" step="0.001" className={input} readOnly={wholeTransfer} value={form.weightKg} onChange={(event) => setForm({ ...form, weightKg: event.target.value })} /></Field>
-    <Field label={t('weaving.stock.wholeThans')}><input type="number" min="0" step="1" className={input} value={form.thanCount} onChange={(event) => setForm({ ...form, thanCount: event.target.value, foldingEntryIds: [], meter: '', weightKg: '', pieceCount: '' })} /></Field>
-    {wholeTransfer && <div className="col-span-full overflow-hidden rounded-md border">
+    <Field label="Stock source"><select className={input} value={form.stockIdentity} onChange={(event) => setForm({ ...form, stockIdentity: event.target.value, foldingEntryIds: [], thanCount: '', meter: '', weightKg: '', pieceCount: '' })}><option value="">Physical Thans / partial stock</option><option value="untracked">Aggregate stock</option></select></Field>
+    <Field label={t('weaving.stock.transferMeter')}><input type="number" min="0" step="0.001" className={input} readOnly={selectPhysicalThans} value={form.meter} onChange={(event) => setForm({ ...form, meter: event.target.value })} /></Field>
+    <Field label={t('weaving.stock.transferKg')}><input type="number" min="0" step="0.001" className={input} readOnly={selectPhysicalThans} value={form.weightKg} onChange={(event) => setForm({ ...form, weightKg: event.target.value })} /></Field>
+    <Field label={t('weaving.stock.wholeThans')}><input type="number" min="0" step="1" className={input} value={form.thanCount} onChange={(event) => setForm({ ...form, thanCount: event.target.value, foldingEntryIds: [], ...(!aggregate ? { meter: '', weightKg: '' } : {}), pieceCount: '' })} /></Field>
+    {selectPhysicalThans && <div className="col-span-full overflow-hidden rounded-md border">
       <div className="bg-slate-50 p-3 text-sm font-bold">Select complete Thans ({form.foldingEntryIds.length} / {form.thanCount})</div>
       <div className="max-h-60 overflow-auto"><table className="min-w-full text-sm"><thead className="bg-slate-100 text-left"><tr><th className="p-2">Select</th><th className="p-2">Than No.</th><th className="p-2">Contract</th><th className="p-2 text-right">Meter</th><th className="p-2 text-right">KG</th></tr></thead><tbody className="divide-y">
-        {availableThans.map((row) => <tr key={row._id}><td className="p-2"><input type="checkbox" aria-label={row.thanNo} disabled={saving} checked={form.foldingEntryIds.includes(String(row._id))} onChange={() => toggleThan(String(row._id))} /></td><td className="p-2 font-bold">{row.thanNo}</td><td className="p-2">{row.contractNoSnapshot || '-'}</td><td className="p-2 text-right">{number(row.meter)}</td><td className="p-2 text-right">{number(row.weightKg)}</td></tr>)}
+        {availableThans.map((row) => <tr key={row._id}><td className="p-2"><input type="checkbox" aria-label={row.thanNo} disabled={saving} checked={form.foldingEntryIds.includes(String(row._id))} onChange={() => toggleThan(String(row._id))} /></td><td className="p-2 font-bold">{row.thanNo}</td><td className="p-2">{row.contractNoSnapshot || '-'}</td><td className="p-2 text-right">{number(row.meter)}</td><td className="p-2 text-right">{row.weightKg == null ? '-' : number(row.weightKg)}</td></tr>)}
         {!availableThans.length && <tr><td colSpan="5" className="p-4 text-center text-slate-500">No identifiable whole Thans available in this source bucket.</td></tr>}
       </tbody></table></div>
       {!!unknownThans.length && <p className="p-3 text-xs text-amber-800">Legacy / partial movements require location reconciliation for: {unknownThans.map((row) => row.thanNo).join(', ')}. These Thans cannot be selected as complete stock.</p>}
@@ -75,7 +79,7 @@ export const FabricTransferModal = ({ rows, meta, onClose, onDone }) => {
     <Field label={t('weaving.stock.reason')}><input className={input} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></Field>
     <div className="rounded-md bg-teal-50 p-3 text-sm sm:col-span-2 lg:col-span-3"><b>{source?.quality?.name || '-'}: -{number(form.meter)} M</b><FaExchangeAlt className="mx-3 inline" /><b>{meta.qualities?.find((row) => row._id === form.targetFabricQualityId)?.name || '-'}: +{number(form.meter)} M</b><div className="mt-1 font-black text-teal-800">{t('weaving.stock.totalChange')}: 0</div></div>
 
-    <div className="col-span-full flex justify-end gap-2"><Button tone="light" onClick={onClose}>{t('weaving.stock.cancel')}</Button><Button disabled={saving || !source || !form.targetFabricQualityId || !form.targetGodownId || Number(form.meter) <= 0} onClick={submit}>{saving ? t('weaving.stock.saving') : t('weaving.stock.transferFabric')}</Button></div>
+    <div className="col-span-full flex justify-end gap-2"><Button tone="light" onClick={onClose}>{t('weaving.stock.cancel')}</Button><Button disabled={saving || !source || !form.targetFabricQualityId || !form.targetGodownId || !hasQuantity} onClick={submit}>{saving ? t('weaving.stock.saving') : t('weaving.stock.transferFabric')}</Button></div>
   </div></Modal>;
 };
 

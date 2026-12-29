@@ -23,9 +23,9 @@ const getTravelerPayload = async (body, userId, { partial = false } = {}) => {
   const payload = {};
 
   if (!partial || hasOwn(body, "fullName")) {
-    const fullName = cleanString(body.fullName);
+    const fullName = typeof body.fullName === "string" ? body.fullName : "";
 
-    if (!fullName) {
+    if (!fullName.trim()) {
       throw createHttpError(400, "Traveler full name is required");
     }
 
@@ -53,6 +53,8 @@ const getTravelerPayload = async (body, userId, { partial = false } = {}) => {
 
   if (hasOwn(body, "nationality")) {
     payload.nationality = cleanString(body.nationality);
+  } else if (!partial) {
+    payload.nationality = "Pakistan";
   }
 
   if (hasOwn(body, "cnic")) {
@@ -73,6 +75,8 @@ const getTravelerPayload = async (body, userId, { partial = false } = {}) => {
 
   if (hasOwn(body, "passportCountry")) {
     payload.passportCountry = cleanString(body.passportCountry);
+  } else if (!partial) {
+    payload.passportCountry = "Pakistan";
   }
 
   if (hasOwn(body, "mobile")) {

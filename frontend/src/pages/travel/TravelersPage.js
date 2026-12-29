@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
 FaCheck, FaEdit, FaEyeSlash, FaSyncAlt, FaTimes, FaTrash, FaUser } from 'react-icons/fa';
@@ -116,6 +116,7 @@ const TravelersPage = () => {
   const [formError, setFormError] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const saveInProgress = useRef(false);
 
   const [deletingId, setDeletingId] = useState('');
 
@@ -272,18 +273,20 @@ setPageError(t('travel.alerts.permissionDenied'));
   const handleQuickChange = (name, value) => {
     setQuickValues((current) => ({
       ...current,
-      [name]: value,
+      [name]: name === 'passportNumber' ? value.toUpperCase() : value,
     }));
   };
 
   const handleDetailsSubmit = async (event) => {
     event.preventDefault();
+    if (saveInProgress.current) return;
 
     if (!canManage) {
       setFormError(t('travel.alerts.permissionDenied'));
       return;
     }
 
+    saveInProgress.current = true;
     try {
       setSubmitting(true);
       setFormError('');
@@ -303,23 +306,26 @@ setPageError(t('travel.alerts.permissionDenied'));
 
       setFormError(error?.response?.data?.message || t('travel.alerts.saveFailed'));
     } finally {
+      saveInProgress.current = false;
       setSubmitting(false);
     }
   };
 
   const handleQuickSubmit = async (event) => {
     event.preventDefault();
+    if (saveInProgress.current) return;
 
     if (!canManage) {
       setFormError(t('travel.alerts.permissionDenied'));
       return;
     }
 
+    saveInProgress.current = true;
     try {
       setSubmitting(true);
       setFormError('');
 
-      const saved = await createTraveler(quickValues);
+      const saved = await createTraveler(cleanTravelerPayload(quickValues));
 
       setTravelers((current) => upsertRecord(current, saved));
 
@@ -330,6 +336,7 @@ setPageError(t('travel.alerts.permissionDenied'));
 
       setFormError(error?.response?.data?.message || t('travel.alerts.quickAddFailed'));
     } finally {
+      saveInProgress.current = false;
       setSubmitting(false);
     }
   };

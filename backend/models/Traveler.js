@@ -18,7 +18,6 @@ const travelerSchema = new mongoose.Schema(
     fullName: {
       type: String,
       required: true,
-      trim: true,
     },
 
     fatherOrHusbandName: {

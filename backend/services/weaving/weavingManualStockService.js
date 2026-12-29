@@ -13,16 +13,17 @@ const calculateManualStock = (movements) => {
     return buckets.get(key(row));
   };
   const active = movements.filter((row) => !row.isVoided);
-  const incoming = new Map(active.filter((r) => r.movementType === "quality_transfer_in").map((r) => [id(r.stockAdjustmentId), r]));
+  const incoming = new Map(active.filter((r) => r.movementType === "quality_transfer_in" && r.stockAdjustmentId).map((r) => [id(r.stockAdjustmentId), r]));
   const provenTransfers = new Set();
-  const events = [...active].sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0) || (a.movementType === "quality_transfer_out" ? -1 : b.movementType === "quality_transfer_out" ? 1 : id(a).localeCompare(id(b))));
+  const events = [...active].sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0) ||
+    Number(b.movementType === "quality_transfer_out") - Number(a.movementType === "quality_transfer_out") || id(a).localeCompare(id(b)));
   for (const row of events) {
     const pool = balance(row);
     const exact = row.sourceFoldingEntryId || row.foldingEntryIds?.length;
     if (row.direction === "out" && !exact) {
       if (row.movementType === "quality_transfer_out") {
         const target = incoming.get(id(row.stockAdjustmentId));
-        if (target && fields.every((field) => Number(row[field] || 0) <= pool[field] + 0.000001 && Math.abs(Number(row[field] || 0) - Number(target[field] || 0)) < 0.000001) && row.ownershipType === target.ownershipType && id(row.ownerPartyId) === id(target.ownerPartyId)) provenTransfers.add(id(row.stockAdjustmentId));
+        if (target && fields.every((field) => Number(row[field] || 0) <= pool[field] + 0.000001 && Math.abs(Number(row[field] || 0) - Number(target[field] || 0)) < 0.000001) && row.category === target.category && row.ownershipType === target.ownershipType && id(row.ownerPartyId) === id(target.ownerPartyId)) provenTransfers.add(id(row.stockAdjustmentId));
       }
       for (const field of fields) pool[field] = qty(Math.max(0, pool[field] - Number(row[field] || 0)));
     } else if (row.direction === "in" && !exact) {
@@ -36,4 +37,16 @@ const getManualStock = async (userId, session = null) => {
   const query = WeavingFabricMovement.find({ userId, isVoided: { $ne: true } }).lean();
   return calculateManualStock(await (session ? query.session(session) : query));
 };
-module.exports = { calculateManualStock, getManualStock, key };
+const getAvailableManualStock = async (userId, bucket, aggregate, sourceThans, session) => {
+  const rows = await getManualStock(userId, session);
+  const pool = rows.find((row) => key(row) === key(bucket)) || {};
+  const known = sourceThans.filter((row) => row.locationState === "known");
+  const reserved = known.reduce((total, row) => ({
+    meter: qty(total.meter + Number(row.meter || 0)),
+    weightKg: qty(total.weightKg + Number(row.weightKg || 0)),
+    thanCount: total.thanCount + 1,
+    pieceCount: 0,
+  }), { meter: 0, weightKg: 0, thanCount: 0, pieceCount: 0 });
+  return Object.fromEntries(fields.map((field) => [field, Math.max(0, qty(Math.min(Number(pool[field] || 0), aggregate[field] - reserved[field])))]));
+};
+module.exports = { calculateManualStock, getAvailableManualStock, getManualStock, key };

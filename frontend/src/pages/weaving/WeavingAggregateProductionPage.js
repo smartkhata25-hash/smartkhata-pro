@@ -11,30 +11,42 @@ const empty = (keep = {}) => ({ date: keep.date || getBusinessDateInputValue(), 
 const fmt = formatWeavingNumber;
 const optional = (value) => value === null || value === undefined ? '-' : fmt(value);
 
-export default function WeavingAggregateProductionPage({ initialMeta }) {
-  const [meta, setMeta] = useState(initialMeta || { settings: {}, looms: [], qualities: [] });
-  const [rows, setRows] = useState([]);
+export default function WeavingAggregateProductionPage({ mode }) {
+  const [meta, setMeta] = useState({ looms: [], qualities: [] });
+  const [entries, setEntries] = useState([]);
+  const [refresh, setRefresh] = useState(0);
   const [form, setForm] = useState(empty());
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
-  const mode = meta.settings?.productionTrackingMode;
   const loomWise = mode === 'loom_wise';
 
-  const load = async () => {
-    const [setup, entries] = await Promise.all([
-      getAggregateProductionMeta(),
-      listAggregateProduction({ date: form.date || getBusinessDateInputValue(), productionMode: mode }),
-    ]);
-    setMeta(setup);
-    setRows(entries || []);
-    setForm((current) => ({
-      ...current,
-      loomId: setup.looms?.length === 1 ? setup.looms[0]._id : current.loomId,
-      fabricQualityId: setup.qualities?.length === 1 ? setup.qualities[0]._id : current.fabricQualityId,
-    }));
-  };
+  useEffect(() => {
+    let active = true;
+    getAggregateProductionMeta().then((setup) => {
+      if (!active) return;
+      setMeta(setup);
+      setForm((current) => ({
+        ...current,
+        loomId: setup.looms?.length === 1 ? setup.looms[0]._id : current.loomId,
+        fabricQualityId: setup.qualities?.length === 1 ? setup.qualities[0]._id : current.fabricQualityId,
+      }));
+    }).catch((error) => { if (active) showWeavingError(error, 'Could not load production setup.'); });
+    return () => { active = false; };
+  }, []);
 
-  useEffect(() => { load().catch((error) => showWeavingError(error, 'Could not load production.')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const productionDate = form.date;
+  useEffect(() => {
+    setEntries([]);
+    if (!productionDate) return undefined;
+    const request = new AbortController();
+    listAggregateProduction({ date: productionDate, productionMode: mode }, request.signal).then((next) => {
+      if (!request.signal.aborted) setEntries(next || []);
+    }).catch((error) => {
+      if (!request.signal.aborted) showWeavingError(error, 'Could not load production.');
+    });
+    return () => request.abort();
+  }, [productionDate, mode, refresh]);
+  const rows = useMemo(() => entries.filter((row) => row.date === productionDate && row.productionMode === mode), [entries, productionDate, mode]);
 
   const totals = useMemo(() => ({
     meter: rows.reduce((sum, row) => sum + Number(row.meter || 0), 0),
@@ -56,7 +68,7 @@ export default function WeavingAggregateProductionPage({ initialMeta }) {
       const keep = { date: form.date, fabricQualityId: form.fabricQualityId, loomId: meta.looms?.length === 1 ? meta.looms[0]._id : '' };
       setEditing(null);
       setForm(empty(keep));
-      await load();
+      setRefresh((current) => current + 1);
     } catch (error) {
       showWeavingError(error, 'Could not save production.');
     } finally {
@@ -82,7 +94,7 @@ export default function WeavingAggregateProductionPage({ initialMeta }) {
     try {
       await voidAggregateProduction(row._id, 'Voided by user');
       showWeavingSuccess('Production voided.');
-      await load();
+      setRefresh((current) => current + 1);
     } catch (error) {
       showWeavingError(error, 'Could not void production.');
     }
@@ -101,6 +113,6 @@ export default function WeavingAggregateProductionPage({ initialMeta }) {
       </div>
       {editing && <button type="button" onClick={() => { setEditing(null); setForm(empty({ date: form.date, fabricQualityId: form.fabricQualityId })); }} className="mt-3 text-sm font-bold text-slate-600">Cancel edit</button>}
     </form>
-    <section className="overflow-hidden rounded-xl border bg-white shadow-sm"><div className="border-b px-4 py-3 font-black">Today's Production</div><div className="overflow-x-auto"><table data-wv-grid="production" data-wv-actions="" className="min-w-full text-sm"><thead className="bg-slate-100 text-left text-xs uppercase"><tr><th className="px-3 py-2.5">{t('weaving.folding.date')}</th>{loomWise && <th className="px-3 py-2.5">{t('weaving.folding.loom')}</th>}<th className="px-3 py-2.5">{t('weaving.folding.quality')}</th><th className="px-3 py-2.5">{t('weaving.folding.meter')}</th><th className="px-3 py-2.5">{t('weaving.operationalReports.columns.than')}</th><th className="px-3 py-2.5">{t('weaving.folding.weightKg')}</th><th className="px-3 py-2.5">Actions</th></tr></thead><tbody className="divide-y">{rows.map((row) => <tr key={row._id}><td className="px-3 py-2.5">{row.date}</td>{loomWise && <td className="px-3 py-2.5 font-bold">{row.loomId?.loomNumber || '-'}</td>}<td className="px-3 py-2.5">{row.fabricQualityId?.name || '-'}</td><td className="px-3 py-2.5">{fmt(row.meter)}</td><td className="px-3 py-2.5">{optional(row.thanCount)}</td><td className="px-3 py-2.5">{optional(row.weightKg)}</td><td className="px-3 py-2.5"><button type="button" aria-label="Edit production" onClick={() => edit(row)} className="mr-3 text-teal-700"><FaEdit /></button><button type="button" onClick={() => voidRow(row)} className="text-rose-700">Void</button></td></tr>)}{!rows.length && <tr><td colSpan={loomWise ? 7 : 6} className="p-8 text-center text-slate-500">No production entered for today.</td></tr>}</tbody>{Boolean(rows.length) && <tfoot className="border-t-2 bg-slate-50 font-black"><tr><td colSpan={loomWise ? 3 : 2} className="px-3 py-2.5 text-right">Totals</td><td className="px-3 py-2.5">{fmt(totals.meter)}</td><td className="px-3 py-2.5">{totals.hasThan ? fmt(totals.than) : '-'}</td><td className="px-3 py-2.5">{totals.hasKg ? fmt(totals.kg) : '-'}</td><td /></tr></tfoot>}</table></div></section>
+    <section className="overflow-hidden rounded-xl border bg-white shadow-sm"><div className="border-b px-4 py-3 font-black">{productionDate === getBusinessDateInputValue() ? "Today's Production" : productionDate ? `Production · ${productionDate}` : 'Production'}</div><div className="overflow-x-auto"><table data-wv-grid="production" data-wv-actions="" className="min-w-full text-sm"><thead className="bg-slate-100 text-left text-xs uppercase"><tr><th className="px-3 py-2.5">{t('weaving.folding.date')}</th>{loomWise && <th className="px-3 py-2.5">{t('weaving.folding.loom')}</th>}<th className="px-3 py-2.5">{t('weaving.folding.quality')}</th><th className="px-3 py-2.5">{t('weaving.folding.meter')}</th><th className="px-3 py-2.5">{t('weaving.operationalReports.columns.than')}</th><th className="px-3 py-2.5">{t('weaving.folding.weightKg')}</th><th className="px-3 py-2.5">Actions</th></tr></thead><tbody className="divide-y">{rows.map((row) => <tr key={row._id}><td className="px-3 py-2.5">{row.date}</td>{loomWise && <td className="px-3 py-2.5 font-bold">{row.loomId?.loomNumber || '-'}</td>}<td className="px-3 py-2.5">{row.fabricQualityId?.name || '-'}</td><td className="px-3 py-2.5">{fmt(row.meter)}</td><td className="px-3 py-2.5">{optional(row.thanCount)}</td><td className="px-3 py-2.5">{optional(row.weightKg)}</td><td className="px-3 py-2.5"><button type="button" aria-label="Edit production" onClick={() => edit(row)} className="mr-3 text-teal-700"><FaEdit /></button><button type="button" onClick={() => voidRow(row)} className="text-rose-700">Void</button></td></tr>)}{!rows.length && <tr><td colSpan={loomWise ? 7 : 6} className="p-8 text-center text-slate-500">No production entered for this date.</td></tr>}</tbody>{Boolean(rows.length) && <tfoot className="border-t-2 bg-slate-50 font-black"><tr><td colSpan={loomWise ? 3 : 2} className="px-3 py-2.5 text-right">Totals</td><td className="px-3 py-2.5">{fmt(totals.meter)}</td><td className="px-3 py-2.5">{totals.hasThan ? fmt(totals.than) : '-'}</td><td className="px-3 py-2.5">{totals.hasKg ? fmt(totals.kg) : '-'}</td><td /></tr></tfoot>}</table></div></section>
   </div></div>;
 }

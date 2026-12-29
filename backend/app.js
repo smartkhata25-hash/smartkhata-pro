@@ -29,6 +29,7 @@ app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 // Routes
 app.use("/api/auth", require("./routes/authRoutes"));
 app.use("/api/offline-read", require("./routes/offlineReadRoutes"));
+app.use("/api/personal-notebook", require("./routes/personalNotebookRoutes"));
 app.use("/api/invite", require("./routes/inviteRoutes"));
 app.use("/api/users", require("./routes/userRoutes"));
 app.use("/api/accounts", require("./routes/accountRoutes"));

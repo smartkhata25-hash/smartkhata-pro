@@ -6,6 +6,7 @@ const lineSchema = new mongoose.Schema({
   fabricQualityId: { type: mongoose.Schema.Types.ObjectId, ref: "WeavingFabricQuality", default: null },
   fabricGrade: { type: String, enum: ["normal", "b", "rejected", "cut_piece", "waste"], default: "normal" },
   weightKg: { type: Number, min: 0, default: 0 }, thanCount: { type: Number, min: 0, default: 0 }, pieceCount: { type: Number, min: 0, default: 0 },
+  weightRecorded: { type: Boolean },
   name: { type: String, required: true }, description: { type: String, default: "" },
   brandName: { type: String, trim: true, default: "" },
   quantity: { type: Number, min: 0.000001, required: true }, unit: { type: String, required: true },

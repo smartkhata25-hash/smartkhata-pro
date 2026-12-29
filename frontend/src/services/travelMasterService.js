@@ -1113,23 +1113,33 @@ export const deleteTravelVendorReturn = async (id, options = {}) => {
   return response.data;
 };
 
+let dashboardRequestVersion = 0;
+let activeDashboardRequest;
 export const fetchTravelDashboardSummary = async (options = {}) => {
-  if (!options.forceRefresh && hasFreshTravelDashboardCache()) {
+  const { forceRefresh } = options;
+  const token = localStorage.getItem('token');
+  if (activeDashboardRequest?.token === token && (!forceRefresh || activeDashboardRequest.forceRefresh)) {
+    return activeDashboardRequest.promise;
+  }
+  if (!forceRefresh && hasFreshTravelDashboardCache()) {
     return getCachedTravelRecords(TRAVEL_CACHE_DOMAINS.DASHBOARD)[0] || null;
   }
 
-  const response = await axios.get(
+  const version = ++dashboardRequestVersion;
+  const promise = axios.get(
     `${TRAVEL_API}/dashboard-summary`,
-    getConfig(options.forceRefresh ? { refresh: 'true' } : {})
-  );
-
-  if (!isValidTravelDashboardSummary(response.data)) {
-    throw new Error('Travel dashboard response is incomplete');
-  }
-
-  setCachedTravelRecords(TRAVEL_CACHE_DOMAINS.DASHBOARD, response.data ? [response.data] : []);
-
-  return response.data;
+    getConfig(forceRefresh ? { refresh: 'true' } : {})
+  ).then(({ data }) => {
+    if (!isValidTravelDashboardSummary(data)) throw new Error('Travel dashboard response is incomplete');
+    if (version === dashboardRequestVersion && token === localStorage.getItem('token')) {
+      setCachedTravelRecords(TRAVEL_CACHE_DOMAINS.DASHBOARD, [data]);
+    }
+    return data;
+  }).finally(() => {
+    if (activeDashboardRequest?.promise === promise) activeDashboardRequest = undefined;
+  });
+  activeDashboardRequest = { token, forceRefresh, promise };
+  return promise;
 };
 
 export const fetchTravelReportSummary = async (params = {}, options = {}) => {

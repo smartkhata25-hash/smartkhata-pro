@@ -15,6 +15,8 @@ const logo = (value, label) => /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d
   ? `<img src="${escape(value)}" alt="${label}">` : "";
 const heading = (number, label) => `<h2><span>${number}</span><b>·</b>${label}</h2>`;
 const cell = (value, className = "") => `<td class="${className}">${escape(value)}</td>`;
+const detailCell = (value, className = "") => available(value)
+  ? cell(value, className) : cell("—", `${className} empty-value`.trim());
 const table = (className, headers, rows) => `<table class="${className}"><thead><tr>${headers.map((title) =>
   `<th scope="col">${escape(title)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 const card = (label, value, className = "") => available(value)
@@ -73,10 +75,10 @@ function hotelTable(hotels) {
     ["City", "Hotel Name", "Check In", "Check Out", "Nights", "Room Type"],
     hotels.map((hotel) => {
       const rooms = (hotel.rooms || []).filter((room) => available(room.type));
-      return `<tr>${cell(hotel.city)}
-      <td class="hotel-name"><strong>${escape(hotel.name)}</strong>
+      return `<tr>${detailCell(hotel.city)}
+      <td class="hotel-name">${available(hotel.name) ? `<strong>${escape(hotel.name)}</strong>` : '<span class="empty-value">—</span>'}
         ${hotel.confirmation ? `<small>Confirmation ${escape(hotel.confirmation)}</small>` : ""}</td>
-      ${cell(hotel.checkIn, "date")}${cell(hotel.checkOut, "date")}${cell(hotel.nights, "number")}
+      ${detailCell(hotel.checkIn, "date")}${detailCell(hotel.checkOut, "date")}${detailCell(hotel.nights, "number")}
       <td>${rooms.length ? rooms.map((room) => `<div>${escape(room.type)}
         ${room.rooms && !/sharing/i.test(room.type) ? ` <span class="quantity">× ${escape(room.rooms)}</span>` : ""}</div>`).join("")
         : '<span class="empty-value" aria-label="Room type unavailable">—</span>'}</td></tr>`;
@@ -95,7 +97,7 @@ function transportTable(transport) {
       ${remarks ? cell(row.remarks) : ""}</tr>`));
 }
 
-function renderVoucher(voucher, status, qr) {
+function renderVoucher(voucher, status) {
   const { snapshot } = voucher;
   const { packages, pilgrims } = snapshot;
   const single = packages.length === 1;
@@ -112,28 +114,14 @@ function renderVoucher(voucher, status, qr) {
         card("Service Provider / Shirka", pkg.settings?.providerName))}
     ${flightTables(pkg.flights)}${hotelTable(pkg.hotels)}${transportTable(pkg.transport)}
     </section>`).join("");
-  const hasPassports = pilgrims.some((person) => available(person.passport));
-  const qrImage = status === "Issued" ? logo(qr, "Voucher verification QR code") : "";
-  const verification = qrImage ? `<div class="verify" data-optional-artwork>${qrImage}
-    <div><strong>Verify this voucher</strong><small>Scan to check its current status.</small></div></div>` : "";
-  const referenceCards = packages.map((pkg, index) => {
-    const code = pkg.settings?.shirkaCode;
-    if (!available(code)) return "";
-    return `<div class="shirka"><small>Shirka Reference / Code</small><strong>${escape(code)}</strong>
-      ${single ? "" : `<small>${escape(packageLabel(pkg, index))}</small>`}</div>`;
-  }).join("");
   const notes = packages.map((pkg, index) => {
     const content = card("Instructions", pkg.settings?.instructions, "note") + card("Remarks", pkg.settings?.remarks, "note");
     return content ? `${single ? "" : `<h3>${escape(packageLabel(pkg, index))}</h3>`}${cards(content)}` : "";
   }).join("");
   const notice = status === "Issued" ? "" : status === "Preview"
     ? "PREVIEW ONLY · NOT AN ISSUED VOUCHER" : `${status.toUpperCase()} · NOT VALID FOR TRAVEL`;
-  const passengerTable = pilgrims.length ? table("pilgrims", ["Name as in Passport", ...(hasPassports ? ["Passport Number"] : [])],
-    pilgrims.map((person) => `<tr>${cell(person.name)}${hasPassports
-      ? available(person.passport) ? cell(person.passport) : '<td class="empty-value" aria-label="Passport number unavailable">—</td>'
-      : ""}</tr>`)) : "";
-  const aside = referenceCards || verification ? `<aside class="verification">${referenceCards}${verification}</aside>` : "";
-  const split = passengerTable && aside && pilgrims.length <= 8;
+  const passengerTable = table("pilgrims", ["Name as in Passport", "Passport Number"],
+    pilgrims.map((person) => `<tr>${detailCell(person.name)}${detailCell(person.passport)}</tr>`));
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -173,7 +161,7 @@ function renderVoucher(voucher, status, qr) {
   .card{--accent:var(--teal);flex:1 1 29%;min-width:0;padding:5pt 8pt 6pt;border:1px solid var(--line);
     border-top:2pt solid var(--accent);border-radius:4pt;background:var(--white);
     break-inside:avoid;overflow-wrap:anywhere}
-  .card dt,.shirka small{font-size:8pt;font-weight:650;color:var(--muted)}
+  .card dt{font-size:8pt;font-weight:650;color:var(--muted)}
   .card dd{margin-top:2pt;font-size:11pt;font-weight:700;white-space:pre-wrap}
   .card.reference{--accent:var(--gold)}.reference dd{font-size:10.2pt;font-variant-numeric:tabular-nums}
   .cards:has(> .card:nth-child(4):last-child)>.card{flex-basis:45%}
@@ -183,43 +171,36 @@ function renderVoucher(voucher, status, qr) {
   .package-provider{display:flex;align-items:center;gap:6pt}.package-provider img{margin:0;max-width:65pt}
   table{width:100%;border-collapse:separate;border-spacing:0;border-inline:1px solid var(--line)}
   thead{display:table-header-group}
-  th,td{padding:2.6pt 5.5pt;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;overflow-wrap:anywhere}
+  th,td{padding:2.6pt 5.5pt;border-bottom:1px solid var(--line);text-align:center;vertical-align:middle;overflow-wrap:anywhere}
+  tr>*:not(:last-child){border-inline-end:1px solid var(--line)}
   thead th{background:var(--table-accent,var(--navy));color:var(--white);font-size:8.5pt;font-weight:700}
+  thead tr>th:not(:last-child){border-inline-end-color:rgba(255,255,255,.32)}
   tbody tr:nth-child(even){background:var(--surface)}tr{break-inside:avoid}
   .flight-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:5pt;break-inside:avoid}
   .flight{--table-accent:var(--teal)}.flight.departure{--table-accent:var(--green)}
   .flight:only-child{grid-column:1/-1}
-  .flight thead th{text-align:center;text-transform:uppercase;letter-spacing:.075em}
+  .flight thead th{text-transform:uppercase;letter-spacing:.075em}
   .flight tbody th{width:43%;font-size:8.5pt;color:var(--muted);font-weight:600}
   .flight td{font-weight:650}
   .hotels{--table-accent:var(--bronze)}.hotels th:nth-child(2){width:34%}.hotels th:nth-child(6){width:19%}
   .hotel-name strong{font-weight:700}.hotel-name small,.quantity,.empty-value{color:var(--muted)}
   .transport{--table-accent:var(--transport)}.transport th:first-child{width:23%}
-  .date,.number,.hotels th:nth-child(n+3):nth-child(-n+5),.transport th:first-child{text-align:center;font-variant-numeric:tabular-nums}
-  .date,.quantity{white-space:nowrap}
+  .date,.number,.hotels th:nth-child(n+3):nth-child(-n+5),.transport th:first-child{font-variant-numeric:tabular-nums}
+  .quantity{white-space:nowrap}
   small{font-size:8pt;display:block}
   .pilgrims{--table-accent:var(--purple)}.pilgrims th:nth-child(2){width:38%}
-  .pilgrim-layout.split{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(0,1fr);align-items:start;gap:6pt;break-inside:avoid}
-  .verification{display:flex;flex-wrap:wrap;gap:5pt;margin-top:4pt}
-  .split .verification{display:grid;margin-top:0}
-  .shirka,.verify{min-width:0;padding:5pt 7pt;border:1px solid var(--line);border-radius:4pt;break-inside:avoid}
-  .shirka{background:#faf7ef;border-left:2pt solid var(--gold);overflow-wrap:anywhere}
-  .shirka strong{display:block;margin-top:2pt;font-size:11pt;letter-spacing:.055em}
-  .verify{display:flex;align-items:center;gap:6pt;color:var(--muted);background:var(--surface)}
-  .verify img{display:block;width:20mm;height:20mm;padding:2mm;flex-shrink:0;object-fit:contain;background:var(--white)}
   .support-group{padding:7pt 10pt;margin-top:6pt;color:var(--white);background:var(--deep);
     border-top:2pt solid var(--gold);border-radius:0 0 4pt 4pt;break-inside:avoid}
-  .teams{display:flex}.team{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+  .teams{display:flex}.team{flex:1 1 0;min-width:0;text-align:center;overflow-wrap:anywhere}
   .team+.team{border-left:1px solid #587081;margin-left:9pt;padding-left:9pt}
   footer h4{font-size:8pt;letter-spacing:.095em;text-transform:uppercase;color:var(--gold-light);margin-bottom:2pt}
   footer h3{margin:0 0 4pt;color:var(--gold-light)}
-  footer ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;column-gap:8pt;font-size:13pt;font-weight:700;font-variant-numeric:tabular-nums}
+  footer ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;justify-content:center;column-gap:8pt;font-size:13pt;font-weight:700;font-variant-numeric:tabular-nums}
   footer p{margin-top:2pt;font-size:8.5pt;color:#d8e2e8}
   @media screen{body{padding:8pt}}
   @media screen and (max-width:530px){
     header{padding-inline:6pt;gap:4pt}.agency-name{font-size:15pt}.agency-name+h1,h1{font-size:11pt}
-    .card{flex-basis:44%}.flight-pair,.pilgrim-layout.split{grid-template-columns:1fr}
-    .date{white-space:normal}
+    .card{flex-basis:44%}.flight-pair{grid-template-columns:1fr}
   }
   </style></head><body>
   <header${agencyLogo || providerLogo || settings.companyCode ? "" : ' class="without-artwork"'}>
@@ -233,8 +214,7 @@ function renderVoucher(voucher, status, qr) {
     card("Group Leader", primary.leader) + card("Service Provider / Shirka", settings.providerName, "provider") +
     card("Total Pilgrims", pilgrims.length, "count") + card("Issue Date", formatBusinessDate(voucher.issuedAt), "date-issued"))}
   ${midsection}
-  ${passengerTable || aside || notes ? heading("04", "Pilgrims & Verification") : ""}
-  ${passengerTable || aside ? `<div class="pilgrim-layout${split ? " split" : ""}">${passengerTable}${aside}</div>` : ""}
+  ${heading("04", "Pilgrim Details")}${passengerTable}
   ${notes}${supportFooter(packages)}
   </body></html>`;
 }

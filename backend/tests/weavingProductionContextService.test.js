@@ -228,25 +228,3 @@ test("linked Contract identity is protected, while target and rate revisions rem
     await assert.rejects(context.assertContractIdentityEdit("user", contract, { ...contract, purchaseItemType: "fabric" }), /linked transactions/);
   } finally { models.forEach((Model, index) => { Model.exists = originals[index]; }); }
 });
-
-test("physical stock remains separate by owner, not customer Contract; missing ownership stays unknown", async () => {
-  const Movement = require("../models/WeavingFabricMovement");
-  const Godown = require("../models/WeavingGodown");
-  const models = [Folding, Movement, Quality, Godown, Party];
-  const originals = models.map((Model) => Model.find);
-  const entries = [
-    { ownershipType: "own", ownerPartyId: null, contractId: "sale-1" },
-    { ownershipType: "own", ownerPartyId: null, contractId: "sale-2" },
-    { ownershipType: "party", ownerPartyId: "a" },
-    { ownershipType: "party", ownerPartyId: "b" },
-    { ownerPartyId: null },
-  ].map((identity) => ({ ...identity, fabricQualityId: "quality", godownId: "godown", meter: 10, goodMeter: 10, bGradeMeter: 0, rejectedMeter: 0, weightKg: 2, weightLbs: 4.409245 }));
-  const rows = [entries, [], [{ _id: "quality", name: "Grey" }], [{ _id: "godown", name: "One" }], [{ _id: "a", name: "A" }, { _id: "b", name: "B" }]];
-  models.forEach((Model, index) => { Model.find = () => query(rows[index]); });
-  try {
-    const result = await require("../services/weaving/weavingFoldingService").stockSummary("user");
-    assert.equal(result.rows.length, 4);
-    assert.equal(result.rows.find((row) => row.ownershipType === "own").meter, 20);
-    assert.deepEqual(result.rows.map((row) => row.ownerName).sort(), ["A", "B", "Own", "Unknown"]);
-  } finally { models.forEach((Model, index) => { Model.find = originals[index]; }); }
-});

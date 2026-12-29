@@ -265,16 +265,7 @@ router.post("/bookings/:id/revoke", bookingEdit, handle(async (req, res) => {
 }));
 
 const sendDocument = async (res, documentType, voucher, status) => {
-  const url = voucher.token ? qrUrl(voucher.token) : "";
-  let qr = "";
-  if (url) {
-    try {
-      qr = await qrEncoder.toDataURL(url, { margin: 1, errorCorrectionLevel: "M" });
-    } catch (error) {
-      console.warn("Umrah voucher QR could not be rendered:", error.name);
-    }
-  }
-  const html = renderVoucher(voucher, status, qr);
+  const html = renderVoucher(voucher, status);
   if (documentType !== "pdf") return res.type("html").send(html);
   let pdf;
   try {

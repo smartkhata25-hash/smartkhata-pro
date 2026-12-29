@@ -101,7 +101,7 @@ const update = (userId, actorId, entryId, body) => withTransaction(async (sessio
     const available = await availableFor(userId, entry, session);
     assertStockAvailable({ meter: reductionMeter, weightKg: reductionKg, thanCount: reductionThan }, available, "This production cannot be reduced because some of its aggregate stock has already been consumed, transferred or sold.");
   }
-  const movement = await WeavingFabricMovement.findOne({ _id: entry.stockMovementId, userId, movementType: "production_in", isVoided: { $ne: true } }).session(session);
+  const movement = await WeavingFabricMovement.findOne({ _id: entry.stockMovementId, productionEntryId: entry._id, userId, movementType: "production_in", isVoided: { $ne: true } }).session(session);
   if (!movement) throw fail("Linked production stock movement is missing. No changes were saved.", 409);
   entry.meter = meter; entry.thanCount = thanCount; entry.weightKg = weightKg; entry.weightLbs = weightKg === null ? null : lbsFromKg(weightKg); entry.updatedBy = actorId || userId;
   Object.assign(movement, stockQuantities({ meter, thanCount, weightKg }));
@@ -113,7 +113,7 @@ const voidEntry = (userId, actorId, entryId, reason) => withTransaction(async (s
   if (!entry) throw fail("Production entry not found.", 404);
   const available = await availableFor(userId, entry, session);
   assertStockAvailable(stockQuantities(entry), available, "This production cannot be voided because some of its aggregate stock has already been consumed, transferred or sold.");
-  const movement = await WeavingFabricMovement.findOne({ _id: entry.stockMovementId, userId, movementType: "production_in", isVoided: { $ne: true } }).session(session);
+  const movement = await WeavingFabricMovement.findOne({ _id: entry.stockMovementId, productionEntryId: entry._id, userId, movementType: "production_in", isVoided: { $ne: true } }).session(session);
   if (!movement) throw fail("Linked production stock movement is missing. No changes were saved.", 409);
   movement.isVoided = true; await movement.save({ session });
   entry.status = "void"; entry.voidedAt = new Date(); entry.voidedBy = actorId || userId; entry.voidReason = clean(reason); await entry.save({ session }); return entry;
@@ -124,7 +124,7 @@ const list = (userId, query = {}) => {
   if (query.productionMode) filter.productionMode = query.productionMode;
   if (query.date) filter.date = query.date;
   if (query.from || query.to) filter.date = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };
-  return WeavingProductionEntry.find(filter).populate("loomId", "name loomNumber").populate("fabricQualityId", "name code warpCount weftCount width").populate("godownId", "name").populate("ownerPartyId", "name").sort({ date: -1, createdAt: -1 }).limit(500).lean();
+  return WeavingProductionEntry.find(filter).populate("loomId", "name loomNumber").populate("fabricQualityId", "name code warpCount weftCount width").populate("godownId", "name").populate("ownerPartyId", "name").sort({ date: -1, createdAt: -1 }).limit(query.date && !query.from && !query.to ? 0 : 500).lean();
 };
 
 module.exports = { create: costing.withCostingInvalidation(create, "aggregate_production"), list, meta, update: costing.withCostingInvalidation(update, "aggregate_production"), voidEntry: costing.withCostingInvalidation(voidEntry, "aggregate_production"),

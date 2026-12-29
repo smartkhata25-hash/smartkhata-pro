@@ -1,6 +1,6 @@
 import { weavingSettingsAccess } from '../utils/weavingSettingsAccess';
 import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
 import { navigationService } from '../utils/navigationService';
@@ -24,12 +24,14 @@ import InstallmentsHeaderMenu from '../components/installments/layout/Installmen
 import { getCurrentLanguage, setLanguage } from '../i18n/i18n';
 import { t } from '../i18n/i18n';
 import axios from 'axios';
-import { FaBars, FaBell, FaCalculator, FaChevronDown, FaEllipsisV, FaSyncAlt, FaUserCircle } from 'react-icons/fa';
+import { FaBars, FaBell, FaBook, FaCalculator, FaChevronDown, FaEllipsisV, FaSyncAlt, FaUserCircle } from 'react-icons/fa';
 import UniversalCalculator from '../components/shared/UniversalCalculator';
 import { useTradingLocal } from '../offline/tradingData';
 import { OfflineMenuLink } from '../offline/OfflineReadPage';
-import { clearOfflineRead } from '../offline/client';
+import { clearOfflineRead, getOfflineSessionKey, subscribeOfflineEntitlement } from '../offline/client';
 import './TradingMobile.css';
+
+const PersonalNotepad = lazy(() => import('../components/shared/PersonalNotepad'));
 
 const travelTopMenuConfig = [
   {
@@ -336,7 +338,9 @@ const travelTopMenuConfig = [
 
 const TopHeader = ({
   isRightPanelOpen,
-  setIsRightPanelOpen,
+  onToggleRightPanel,
+  onDismissMobilePanels,
+  isMobile,
   isSidebarOpen,
   setIsSidebarOpen,
   dashboardAlerts,
@@ -357,6 +361,9 @@ const TopHeader = ({
         ? 'weaving'
         : 'trading';
   const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const notebookSessionKey = useSyncExternalStore(subscribeOfflineEntitlement, getOfflineSessionKey);
+  const [openNotebookSession, setOpenNotebookSession] = useState('');
+  const [loadedNotebookSession, setLoadedNotebookSession] = useState('');
   useEffect(() => setCalculatorOpen(false), [calculatorModule]);
   const workspaceDashboardPath = isInstallmentsWorkspace
     ? '/installments/dashboard'
@@ -418,6 +425,14 @@ const TopHeader = ({
   const [showUserMenu, setShowUserMenu] = useState(false);
   const userMenuRef = React.useRef(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const toggleRightPanel = () => {
+    if (isMobile) {
+      setShowMobileMenu(false);
+      setCalculatorOpen(false);
+      setOpenNotebookSession('');
+    }
+    onToggleRightPanel();
+  };
   const [openWeavingMobileMenu, setOpenWeavingMobileMenu] = useState('');
   const [openInstallmentsMobileMenu, setOpenInstallmentsMobileMenu] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -871,13 +886,30 @@ const TopHeader = ({
       <div className="trading-mobile-header__right flex items-center gap-2 sm:gap-4">
         <button
           type="button"
-          onClick={() => setCalculatorOpen(true)}
+          onClick={() => {
+            onDismissMobilePanels();
+            if (isMobile) setShowMobileMenu(false);
+            setOpenNotebookSession('');
+            setCalculatorOpen(true);
+          }}
           title="Calculator"
           aria-label="Open calculator"
           className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-700 transition hover:bg-cyan-50 hover:text-cyan-700"
         >
           <FaCalculator aria-hidden="true" />
         </button>
+        {notebookSessionKey && <button type="button"
+          onClick={() => {
+            onDismissMobilePanels();
+            if (isMobile) setShowMobileMenu(false);
+            setCalculatorOpen(false);
+            setLoadedNotebookSession(notebookSessionKey);
+            setOpenNotebookSession(notebookSessionKey);
+          }}
+          title={t('notepad.title')} aria-label={t('notepad.title')} aria-haspopup="dialog"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-700 transition hover:bg-cyan-50 hover:text-cyan-700">
+          <FaBook aria-hidden="true" />
+        </button>}
         {/* Install */}
         {deferredPrompt && !isInstalled && (
           <button
@@ -891,16 +923,25 @@ const TopHeader = ({
         {/* Notification + Refresh */}
         <div className="trading-mobile-header__quick-actions flex items-center gap-2 sm:gap-3">
           {/* Refresh */}
-          <div
-            onClick={() => window.location.reload()}
+          <button
+            type="button"
+            onClick={() => {
+              if (location.pathname.replace(/\/$/, '') === '/travel/dashboard') {
+                navigate(location.pathname + location.search + location.hash, {
+                  replace: true, state: { ...location.state, refreshTravelDashboard: Date.now() },
+                });
+              } else window.location.reload();
+            }}
             className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-slate-700 transition hover:bg-slate-100 hover:text-green-600"
-            title="Refresh"
+            title={t('travel.common.refresh')}
+            aria-label={t('travel.common.refresh')}
           >
             <FaSyncAlt aria-hidden="true" />
-          </div>
+          </button>
 
           {/* Notification */}
-          {!isInstallmentsWorkspace && <div
+          {!isInstallmentsWorkspace && <button
+            type="button"
             data-right-panel-toggle="true"
             onClick={() => {
               if (isTravelWorkspace && onOpenTravelReminderCenter) {
@@ -908,7 +949,7 @@ const TopHeader = ({
                 return;
               }
 
-              setIsRightPanelOpen((prev) => !prev);
+              toggleRightPanel();
             }}
             title={
               isTravelWorkspace
@@ -924,20 +965,8 @@ const TopHeader = ({
                   ? t('weaving.layout.toggleRightPanel')
                   : t('dashboard.togglePanel')
             }
-            role="button"
-            tabIndex={0}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-
-                if (isTravelWorkspace && onOpenTravelReminderCenter) {
-                  onOpenTravelReminderCenter();
-                  return;
-                }
-
-                setIsRightPanelOpen((prev) => !prev);
-              }
-            }}
+            aria-expanded={isTravelWorkspace ? undefined : isRightPanelOpen}
+            aria-controls={!isTravelWorkspace && isRightPanelOpen ? 'smart-right-panel' : undefined}
             className={`relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md transition hover:bg-slate-100 ${
               isTravelWorkspace && travelReminderAlertCount > 0
                 ? 'text-amber-600 hover:text-amber-700'
@@ -957,14 +986,17 @@ const TopHeader = ({
                 {visibleAlertCount}
               </span>
             )}
-          </div>}
+          </button>}
         </div>
 
         {/* Travel Right Panel */}
         {isTravelWorkspace && (
           <button
             type="button"
-            onClick={() => setIsRightPanelOpen((prev) => !prev)}
+            data-right-panel-toggle="true"
+            onClick={toggleRightPanel}
+            aria-expanded={isRightPanelOpen}
+            aria-controls={isRightPanelOpen ? 'smart-right-panel' : undefined}
             title={t('dashboard.togglePanel')}
             aria-label={t('dashboard.togglePanel')}
             className={`inline-flex h-9 w-9 items-center justify-center rounded-md transition ${
@@ -1080,6 +1112,7 @@ const TopHeader = ({
 
               <div
                 onClick={async () => {
+                  setOpenNotebookSession('');
                   await clearOfflineRead();
                   clearInstallmentsMasterCache();
                   clearTradingLedgerCache();
@@ -1103,6 +1136,10 @@ const TopHeader = ({
         onClose={() => setCalculatorOpen(false)}
         moduleName={calculatorModule.charAt(0).toUpperCase() + calculatorModule.slice(1)}
       />
+      {notebookSessionKey && loadedNotebookSession === notebookSessionKey && <Suspense fallback={null}>
+        <PersonalNotepad key={notebookSessionKey} sessionKey={notebookSessionKey}
+          open={openNotebookSession === notebookSessionKey} onClose={() => setOpenNotebookSession('')} />
+      </Suspense>}
 
       {showMessagePopup && (
         <div className="fixed top-5 right-5 z-50 max-w-[300px]">

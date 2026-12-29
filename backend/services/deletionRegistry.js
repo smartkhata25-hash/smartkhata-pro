@@ -37,7 +37,7 @@ const businessRecords = Object.entries(ownership).flatMap(([field, names]) =>
   names.map((name) => ({ model: require(`../models/${name}`), field })),
 );
 
-const accountRecords = ["Installation", "LocalSession", "UserDevice", "Notification"].map(
+const accountRecords = ["Installation", "LocalSession", "UserDevice", "Notification", "PersonalNotebook"].map(
   (name) => require(`../models/${name}`),
 );
 

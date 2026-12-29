@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
-import { FaPlaneDeparture, FaSyncAlt } from 'react-icons/fa';
 
 import TravelQuickAction from '../../components/travel/dashboard/TravelQuickAction';
 import TravelSummaryCard from '../../components/travel/dashboard/TravelSummaryCard';
@@ -70,10 +69,13 @@ const TravelDashboardPage = () => {
   const [pageError, setPageError] = useState('');
   const [profitModalOpen, setProfitModalOpen] = useState(false);
   const activeLoadRef = useRef(true);
+  const requestVersion = useRef(0);
   const handledRefreshSignalRef = useRef('');
 
   const loadSummary = useCallback(
     async (options = {}) => {
+      const version = ++requestVersion.current;
+      const current = () => activeLoadRef.current && version === requestVersion.current;
       try {
         setLoading(true);
         setPageError('');
@@ -90,7 +92,7 @@ const TravelDashboardPage = () => {
           throw new Error('Travel dashboard summary is unavailable');
         }
 
-        if (activeLoadRef.current) {
+        if (current()) {
           setSummary({
             ...EMPTY_TRAVEL_DASHBOARD_SUMMARY,
             ...(data || {}),
@@ -99,11 +101,11 @@ const TravelDashboardPage = () => {
       } catch (error) {
         console.error('Travel dashboard summary load failed:', error);
 
-        if (activeLoadRef.current) {
+        if (current()) {
           setPageError(t('travel.dashboard.loadFailed'));
         }
       } finally {
-        if (activeLoadRef.current) {
+        if (current()) {
           setLoading(false);
         }
       }
@@ -216,44 +218,15 @@ const TravelDashboardPage = () => {
   const displayLoading = loading || Boolean(layoutTravelDashboardSummaryLoading);
 
   return (
-    <div className="travel-dashboard-shell min-h-full min-w-0 space-y-3 overflow-x-hidden bg-gradient-to-br from-slate-50 via-white to-cyan-50/60 px-3 pb-3 pt-0 sm:px-4 sm:pb-4 md:px-5 md:pb-5 lg:px-6 lg:pb-6">
-      <header className="overflow-hidden rounded-lg border border-cyan-100 bg-white shadow-sm">
-        <div className="h-0.5 w-full bg-gradient-to-r from-cyan-500 via-blue-500 to-indigo-500" />
-        <div className="flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center md:justify-between md:px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-600 to-blue-700 text-base text-white shadow-sm shadow-cyan-200 ring-1 ring-cyan-200">
-              <FaPlaneDeparture aria-hidden="true" />
-            </span>
-
-            <h1 className="min-w-0 text-xl font-extrabold leading-tight text-slate-950 md:text-2xl">
-              {t('travel.dashboard.title')}
-            </h1>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => loadSummary({ forceRefresh: true })}
-              disabled={displayLoading}
-              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-cyan-200 bg-white px-3 py-2 text-xs font-extrabold text-cyan-800 transition hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              <FaSyncAlt aria-hidden="true" className={displayLoading ? 'animate-spin' : ''} />
-              {displayLoading ? t('travel.common.loading') : t('travel.common.refresh')}
-            </button>
-            <span className="inline-flex w-fit rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-bold text-cyan-800">
-              {`${t('travel.dashboard.liveDataBadge')}: ${Number(displaySummary.totalBookings || 0).toLocaleString('en-GB')}`}
-            </span>
-          </div>
-        </div>
-      </header>
-
+    <div className="min-h-full min-w-0 space-y-3 overflow-x-hidden bg-gradient-to-br from-slate-50 via-white to-cyan-50/60 px-3 pb-3 pt-2 sm:px-4 sm:pb-4 md:px-5 md:pb-5 lg:px-6 lg:pb-6">
       <TravelErrorModal
         open={Boolean(pageError)}
         message={pageError}
         onClose={() => setPageError('')}
       />
 
-      <section aria-label={t('travel.dashboard.sections.operationalSummary')}>
+      <section aria-label={t('travel.dashboard.sections.operationalSummary')} aria-busy={displayLoading}>
+        {displayLoading && <p role="status" className="mb-2 text-xs text-slate-600">{t('travel.common.loading')}</p>}
         {renderSummaryCards(
           operationalCards,
           displaySummary,
@@ -263,8 +236,8 @@ const TravelDashboardPage = () => {
         )}
       </section>
 
-      <section aria-label={t('travel.dashboard.sections.financialSummary')}>
-        <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+      <section aria-label={`${t('travel.dashboard.sections.financialSummary')} · ${t('travel.dashboard.sections.quickActions')}`}>
+        <div className="grid auto-rows-fr grid-cols-1 gap-3 min-[390px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {financialCards.map((card) => (
             <TravelSummaryCard
               key={card.key}
@@ -273,11 +246,6 @@ const TravelDashboardPage = () => {
               onCardClick={openSummaryCard}
             />
           ))}
-        </div>
-      </section>
-
-      <section aria-label={t('travel.dashboard.sections.quickActions')}>
-        <div className="grid grid-cols-1 gap-3 min-[390px]:grid-cols-2 md:grid-cols-3">
           {quickActions.map((action) => (
             <TravelQuickAction key={action.key} action={action} />
           ))}

@@ -5,7 +5,9 @@ import { FaBox, FaCog, FaWarehouse, FaBoxes, FaFileInvoiceDollar, FaPrint, FaWha
 import './SettingsHome.css';
 import { getCurrentLanguage, t } from '../i18n/i18n';
 import { getStoredUser, hasPermission, isOwner } from '../utils/permissionHelper';
-import { isModuleEnabled, MODULE_KEYS } from '../utils/moduleConfig';
+import { isModuleEnabled, KNOWN_MODULES, MODULE_KEYS } from '../utils/moduleConfig';
+import { isTravelContext } from '../utils/travelContext';
+import { isWeavingContext } from '../utils/weavingContext';
 import { useTradingLocal } from '../offline/tradingData';
 import useBillBook, { saveBillBook } from '../hooks/useBillBook';
 
@@ -14,7 +16,12 @@ const icons = { packing: FaBox, production: FaCog, godown: FaWarehouse, inventor
 export default function SettingsHome({ sales = false }) {
   const user = getStoredUser();
   const local = useTradingLocal();
-  const workspace = new URLSearchParams(useLocation().search).get('workspace') || MODULE_KEYS.TRADING;
+  const location = useLocation();
+  const requestedWorkspace = new URLSearchParams(location.search).get('workspace');
+  let workspace = MODULE_KEYS.TRADING;
+  if (KNOWN_MODULES.includes(requestedWorkspace)) workspace = requestedWorkspace;
+  else if (isWeavingContext(location)) workspace = MODULE_KEYS.WEAVING;
+  else if (isTravelContext(location)) workspace = MODULE_KEYS.TRAVEL;
   const owner = workspace === MODULE_KEYS.TRADING && user && isOwner(user) && !local && isModuleEnabled(user, MODULE_KEYS.TRADING);
   const [attempt, setAttempt] = useState(0);
   const access = useBillBook(sales && owner, true, attempt);
@@ -23,7 +30,7 @@ export default function SettingsHome({ sales = false }) {
   const print = hasPermission('settings.print', user) && (workspace !== MODULE_KEYS.WEAVING || isModuleEnabled(user, MODULE_KEYS.WEAVING));
   const weaving = workspace === MODULE_KEYS.WEAVING;
   const weavingAccess = weaving && isModuleEnabled(user, MODULE_KEYS.WEAVING) && weavingSettingsAccess(user);
-  const scope = weaving ? '?moduleScope=weaving' : '';
+  const scope = weaving || workspace === MODULE_KEYS.TRAVEL ? `?moduleScope=${workspace}` : '';
   const links = [
     weavingAccess.packing && ['/weaving/settings/packing', 'packing'],
     weavingAccess.manage && ['/weaving/settings?section=production', 'production'],

@@ -62,12 +62,14 @@ const RightPanel = ({
   dashboardSummary,
   dashboardSummaryLoading,
   refreshDashboard,
+  onNavigate,
 }) => {
   const canViewRightPanel = hasPermission('dashboard.right_panel');
 
   const [breakdownType, setBreakdownType] = useState(null);
 
-  const navigate = useNavigate();
+  const routerNavigate = useNavigate();
+  const navigate = onNavigate || routerNavigate;
 
   const summary = dashboardSummary || {
     totalReceivable: 0,

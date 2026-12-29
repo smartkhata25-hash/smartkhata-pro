@@ -55,6 +55,9 @@ export default function WeavingFoldingPage() {
   const [currentRun, setCurrentRun] = useState(null);
   const [showPrevious, setShowPrevious] = useState(false);
   const [rows, setRows] = useState([]);
+  const [refresh, setRefresh] = useState(0);
+  const [metaRefresh, setMetaRefresh] = useState(0);
+  const [metaError, setMetaError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(null);
   const savePending = useRef(false);
@@ -63,16 +66,33 @@ export default function WeavingFoldingPage() {
   const [showAllLooms, setShowAllLooms] = useState(false);
   const [manualContext, setManualContext] = useState(false);
 
-  const load = async () => {
-    const [nextMeta, nextRows] = await Promise.all([getFoldingMeta(), listFoldingEntries()]);
-    setMeta(nextMeta);
-    setRows(nextRows);
-    return nextMeta;
-  };
-
   useEffect(() => {
-    load().catch((error) => showWeavingError(error, t('weaving.folding.loadFailed')));
-  }, []);
+    let active = true;
+    setMetaError(false);
+    getFoldingMeta().then((nextMeta) => {
+      if (active) setMeta((current) => ({ ...current, ...nextMeta }));
+    }).catch((error) => {
+      if (active) {
+        setMetaError(true);
+        showWeavingError(error, t('weaving.folding.loadFailed'));
+      }
+    });
+    return () => { active = false; };
+  }, [metaRefresh]);
+
+  const productionDate = form.date;
+  const detailed = meta.productionTrackingMode === 'detailed';
+  useEffect(() => {
+    setRows([]);
+    if (!detailed || !productionDate) return undefined;
+    const request = new AbortController();
+    listFoldingEntries({ date: productionDate }, request.signal).then((entries) => {
+      if (!request.signal.aborted) setRows(entries);
+    }).catch((error) => {
+      if (!request.signal.aborted) showWeavingError(error, t('weaving.folding.loadFailed'));
+    });
+    return () => request.abort();
+  }, [detailed, productionDate, refresh]);
 
   const selectedQuality = useMemo(
     () => meta.fabrics.find((quality) => String(quality._id) === String(form.fabricQualityId)) || resolved?.quality || null,
@@ -195,7 +215,7 @@ export default function WeavingFoldingPage() {
       // previously held `saving` forever even though the Than had already been posted.
       if (closeAfterSave || editing || form.beamCompletionTriggered) {
         setEditing(null);
-        setForm(emptyForm());
+        setForm(emptyForm({ date: form.date }));
         setResolved(null);
         setCurrentRun(null);
         setShowPrevious(false);
@@ -218,7 +238,8 @@ export default function WeavingFoldingPage() {
 
       // Keep the screen current without making a successful save appear stuck if the
       // independent refresh is slow or unavailable.
-      load().catch((error) => showWeavingError(error, t('weaving.folding.loadFailed')));
+      setRefresh((current) => current + 1);
+      if (!editing || Boolean(editing.beamCompletionTriggered) !== form.beamCompletionTriggered) setMetaRefresh((current) => current + 1);
     } catch (error) {
       if (error?.response?.status === 409) showWeavingWarning(error.response.data?.message || t('weaving.production.runChanged'));
       else showWeavingError(error, t('weaving.folding.saveFailed'));
@@ -244,8 +265,15 @@ export default function WeavingFoldingPage() {
     meterRef.current?.focus();
   };
 
+  if (!meta.productionTrackingMode) return metaError
+    ? <div role="alert" className="p-6 text-center">{t('weaving.folding.loadFailed')} <button type="button" className="ml-2 font-bold underline" onClick={() => setMetaRefresh((current) => current + 1)}>Retry</button></div>
+    : <FaSpinner className="mx-auto my-6 animate-spin" />;
+  if (!detailed) return <WeavingAggregateProductionPage mode={meta.productionTrackingMode} />;
+
+  const dayRows = rows.filter((row) => row.date === productionDate);
+  const dayMeter = dayRows.reduce((sum, row) => sum + Number(row.meter || 0), 0);
+  const dayKg = dayRows.reduce((sum, row) => sum + Number(row.weightKg || 0), 0);
   return (
-    meta.productionTrackingMode && meta.productionTrackingMode !== 'detailed' ? <WeavingAggregateProductionPage /> :
     <div className="min-h-full bg-gradient-to-br from-slate-50 via-white to-teal-50/50 p-3 sm:p-5">
       <div className="space-y-5">
         <header>
@@ -391,21 +419,22 @@ export default function WeavingFoldingPage() {
 
         <section className="overflow-hidden rounded-lg border bg-white">
           <div className="flex justify-between border-b p-4">
-            <h2 className="font-black">{t('weaving.folding.recent')}</h2>
+            <h2 className="font-black">{productionDate === getBusinessDateInputValue() ? "Today's Production" : productionDate ? `Production · ${productionDate}` : 'Production'}</h2>
             <button type="button" onClick={() => window.open(`${process.env.REACT_APP_API_BASE_URL}/api/weaving/folding/parchi?date=${form.date}&token=${localStorage.getItem('token')}`, '_blank')} className="inline-flex items-center gap-2 text-sm font-bold text-teal-700"><FaPrint />{t('weaving.folding.print')}</button>
           </div>
           <div className="overflow-x-auto">
             <table data-wv-grid="folding" data-wv-actions="" className="min-w-full text-sm">
               <thead className="bg-slate-900 text-left text-xs text-white"><tr><th className="p-3">Than</th><th className="p-3">Loom</th><th className="p-3">{t('weaving.production.contract')}</th><th className="p-3">{t('weaving.production.customer')}</th><th className="p-3">Quality</th><th className="p-3">Meter</th><th className="p-3">KG</th><th className="p-3">Grade</th><th className="p-3" /></tr></thead>
               <tbody className="divide-y">
-                {rows.map((row) => <tr key={row._id}>
+                {dayRows.map((row) => <tr key={row._id}>
                   <td className="p-3 font-bold">{formatDocumentReference(row.thanNo)}</td><td className="p-3">{row.loomId?.loomNumber}</td>
                   <td className="p-3">{row.contractId?.type === 'purchase' ? '-' : row.contractNoSnapshot || row.contractId?.contractNo || '-'}</td><td className="p-3">{row.contractId?.type === 'sales' ? row.contractId.partyName : ownerLabel(row)}</td>
                   <td className="p-3">{row.qualitySnapshot?.name}</td><td className="p-3">{formatWeavingNumber(row.meter)}</td>
                   <td className="p-3">{row.weightKg === null || row.weightKg === undefined ? '-' : row.weightKg}</td><td className="p-3 uppercase">{row.grade}</td>
-                  <td className="p-3">{hasPermission('weaving.folding.edit') && !row.activeKacchiId && <button type="button" aria-label={`Edit ${row.thanNo}`} disabled={saving || resolving} onClick={() => edit(row)} className="mr-3 text-teal-700"><FaEdit /></button>}<button type="button" className="text-xs font-bold text-rose-600" onClick={async () => { if (await requestWeavingConfirmation({ message: t('weaving.folding.voidConfirm') })) { try { await voidFoldingEntry(row._id, 'Voided from Folding'); await load(); } catch (error) { showWeavingError(error, t('weaving.folding.saveFailed')); } } }}>Void</button></td>
+                  <td className="p-3">{hasPermission('weaving.folding.edit') && !row.activeKacchiId && <button type="button" aria-label={`Edit ${row.thanNo}`} disabled={saving || resolving} onClick={() => edit(row)} className="mr-3 text-teal-700"><FaEdit /></button>}<button type="button" className="text-xs font-bold text-rose-600" onClick={async () => { if (await requestWeavingConfirmation({ message: t('weaving.folding.voidConfirm') })) { try { await voidFoldingEntry(row._id, 'Voided from Folding'); setRefresh((current) => current + 1); } catch (error) { showWeavingError(error, t('weaving.folding.saveFailed')); } } }}>Void</button></td>
                 </tr>)}
               </tbody>
+              {!!dayRows.length && <tfoot className="border-t-2 bg-slate-50 font-black"><tr><td className="p-3">{formatWeavingNumber(dayRows.length)} Than</td><td colSpan={4} className="p-3 text-right">Totals</td><td className="p-3">{formatWeavingNumber(dayMeter)}</td><td className="p-3">{dayRows.some((row) => row.weightKg != null) ? formatWeavingNumber(dayKg) : '-'}</td><td colSpan={2} /></tr></tfoot>}
             </table>
           </div>
         </section>

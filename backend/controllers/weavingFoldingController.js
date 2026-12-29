@@ -12,6 +12,14 @@ exports.create = async (req,res) => { try { const row=await service.create(uid(r
 exports.update = async (req,res) => { try { return res.json({data:await service.update(uid(req),req.params.id,req.body)}); } catch(error) { return fail(res,error,"Failed to update Folding entry"); } };
 exports.voidEntry = async (req,res) => { try { return res.json({data:await service.voidEntry(uid(req),req.actorId||uid(req),req.params.id,req.body.reason)}); } catch(error) { return fail(res,error,"Failed to void Folding entry"); } };
 exports.stock = async (req,res) => { try { return res.json({data:await service.stockSummary(uid(req),req.query)}); } catch(error) { return fail(res,error,"Failed to load Fabric Stock"); } };
+exports.stockHistory = async (req, res) => {
+  try {
+    return res.json({ data: await service.stockHistory(uid(req), req.query) });
+  } catch (error) {
+    if (!error.statusCode) console.error("Failed to load fabric movements", error);
+    return res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : "Failed to load fabric movements" });
+  }
+};
 exports.production = exports.stock;
 exports.aggregateMeta = async (req,res) => { try { return res.json({data:await aggregateService.meta(uid(req))}); } catch(error) { return fail(res,error,"Failed to load production setup"); } };
 exports.listAggregate = async (req,res) => { try { return res.json({data:await aggregateService.list(uid(req),req.query)}); } catch(error) { return fail(res,error,"Failed to load production entries"); } };

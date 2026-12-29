@@ -7637,6 +7637,7 @@ const TravelBookingFormPage = () => {
 
       <TravelTravelerFormModal
         open={modal?.type === 'traveler' && modal?.mode === 'details'}
+        showTicketNameSuggestion={formState.bookingItems[modal?.context?.itemIndex]?.itemType === 'air_ticket'}
         values={modalValues}
         onChange={handleModalChange}
         onClose={closeModal}

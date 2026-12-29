@@ -7,12 +7,14 @@ const Employee = require("../../models/Employee");
 const WeavingFabricQuality = require("../../models/WeavingFabricQuality");
 const WeavingFoldingEntry = require("../../models/WeavingFoldingEntry");
 const WeavingFabricMovement = require("../../models/WeavingFabricMovement");
+const WeavingStockAdjustment = require("../../models/WeavingStockAdjustment");
 const WeavingGodown = require("../../models/WeavingGodown");
 const WeavingLoom = require("../../models/WeavingLoom");
 const WeavingParty = require("../../models/WeavingParty");
 const costing = require("./weavingCostingService");
 const { lbsFromKg } = require("./weavingOperationsUtils");
 const settingsService = require("./weavingSettingsService");
+const { stockHistory, stockSummary } = require("./weavingFabricStockLedger");
 
 const FOLDING_THAN_COUNTER_KEY = "weaving_folding_than";
 const round = (value) => Math.round((Number(value) || 0) * 1000000) / 1000000;
@@ -110,7 +112,9 @@ const previewNextThanNo = async (userId) => {
 };
 
 const meta = async (userId) => {
-  const [looms, employees, godowns, fabrics, nextPreview, parties, contracts, productionTrackingMode] = await Promise.all([
+  const productionTrackingMode = await settingsService.getMode(userId);
+  if (productionTrackingMode !== "detailed") return { productionTrackingMode };
+  const [looms, employees, godowns, fabrics, nextPreview, parties, contracts] = await Promise.all([
     WeavingLoom.find({ userId, isActive: true }).select("name loomNumber").sort({ loomNumber: 1 }).lean(),
     Employee.find({ userId, moduleScope: "weaving", isDeleted: false, status: "active" }).select("name employeeNo").sort({ name: 1 }).lean(),
     WeavingGodown.find({ userId, isActive: true }).select("name").sort({ name: 1 }).lean(),
@@ -118,7 +122,6 @@ const meta = async (userId) => {
     previewNextThanNo(userId),
     WeavingParty.find({ userId, isActive: true, isHidden: { $ne: true } }).select("name").sort({ name: 1 }).lean(),
     WeavingContract.find({ userId, type: "sales" }).select("type contractType contractNo partyId partyName itemId quantity unit status expiryDate").sort({ contractDate: -1 }).lean(),
-    settingsService.getMode(userId),
   ]);
   return { looms: await attachLoomRuns(userId, looms), employees, godowns, fabrics, parties, contracts: attachProductionContexts(contracts).contracts, nextThanNo: nextPreview, productionTrackingMode };
 };
@@ -216,6 +219,19 @@ const withCompletionTransaction = async (work) => {
   } finally { await session.endSession(); }
 };
 
+const stockFields = ["date", "fabricQualityId", "godownId", "ownershipType", "ownerPartyId", "grade", "meter", "weightKg", "goodMeter", "bGradeMeter", "rejectedMeter"];
+const changesStock = (entry, payload) => stockFields.some((field) => String(entry[field] ?? "") !== String(payload[field] ?? ""));
+const assertStockEditable = async (userId, entry, session = null) => {
+  if (entry.activeSalesInvoiceId) throw fail("This Than has been sold. Review the sale before changing its Folding stock.", 409);
+  const movement = await WeavingFabricMovement.exists({
+    userId, isVoided: { $ne: true }, $or: [{ sourceFoldingEntryId: entry._id }, { foldingEntryIds: entry._id }],
+  }).session(session);
+  const adjustment = movement ? null : await WeavingStockAdjustment.exists({
+    userId, kind: "fabric_transfer", status: "posted", affectedThanIds: entry._id,
+  }).session(session);
+  if (movement || adjustment) throw fail("This Than has linked stock movements. Review its history before changing or voiding its Folding stock.", 409);
+};
+
 const update = async (userId, entryId, body) => {
   if (Object.prototype.hasOwnProperty.call(body, "beamCompletionTriggered")) {
     return withCompletionTransaction(async (session) => {
@@ -224,6 +240,7 @@ const update = async (userId, entryId, body) => {
       if (String(existing.loomId) !== String(body.loomId)) throw fail("Keep the original Loom when editing Beam completion.", 409);
       const completing = body.beamCompletionTriggered === true;
       const payload = await buildPayload(userId, body, existing);
+      if (changesStock(existing, payload)) await assertStockEditable(userId, existing, session);
       if (completing !== Boolean(existing.beamCompletionTriggered)) {
         if (!existing.beamId) throw fail("This Than has no Beam to complete.", 409);
         const change = completing ? completeBeamInSession : reopenBeamInSession;
@@ -236,7 +253,9 @@ const update = async (userId, entryId, body) => {
   const existing = await WeavingFoldingEntry.findOne({ _id: entryId, userId, status: "posted", activeKacchiId: null });
   if (!existing) throw fail("Folding Entry not found", 404);
   if (existing.beamCompletionTriggered && String(existing.loomId) !== String(body.loomId)) throw fail("Keep the original Loom on the Beam completion entry.", 409);
-  Object.assign(existing, await buildPayload(userId, body, existing));
+  const payload = await buildPayload(userId, body, existing);
+  if (changesStock(existing, payload)) await assertStockEditable(userId, existing);
+  Object.assign(existing, payload);
   return existing.save();
 };
 
@@ -244,57 +263,19 @@ const voidEntry = async (userId, actorId, entryId, reason) => {
   const entry = await WeavingFoldingEntry.findOne({ _id: entryId, userId, status: "posted", activeKacchiId: null });
   if (!entry) throw fail("Folding Entry not found", 404);
   if (entry.beamCompletionTriggered) throw fail("Undo Last Than / Complete Beam from Edit before voiding this entry.", 409);
+  await assertStockEditable(userId, entry);
   entry.status = "void"; entry.voidedAt = new Date(); entry.voidedBy = actorId; entry.voidReason = clean(reason);
   return entry.save();
 };
 
 const list = (userId, query = {}) => {
   const filter = { userId, status: { $ne: "void" } };
+  if (query.date) filter.date = String(query.date);
   if (query.from || query.to) filter.date = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };
   if (query.loomId) filter.loomId = query.loomId;
-  return WeavingFoldingEntry.find(filter).populate("loomId", "name loomNumber").populate("fabricQualityId", "name code").populate("godownId", "name").populate("checkedByEmployeeId", "name employeeNo").populate("ownerPartyId", "name").populate("contractId", "type contractNo contractType partyId partyName").sort({ date: -1, createdAt: -1 }).limit(250).lean();
+  return WeavingFoldingEntry.find(filter).populate("loomId", "name loomNumber").populate("fabricQualityId", "name code").populate("godownId", "name").populate("checkedByEmployeeId", "name employeeNo").populate("ownerPartyId", "name").populate("contractId", "type contractNo contractType partyId partyName").sort({ date: -1, createdAt: -1 }).limit(query.date && !query.from && !query.to ? 0 : 250).lean();
 };
 
-const stockSummary = async (userId, query = {}) => {
-  const match = { userId, status: "posted" };
-  if (query.from || query.to) match.date = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };
-  ["fabricQualityId", "godownId", "loomId", "contractId"].forEach((field) => { if (query[field]) match[field] = query[field]; });
-  const entries = await WeavingFoldingEntry.find(match).lean();
-  const movementMatch = { userId, isVoided: false };
-  if (query.from || query.to) movementMatch.date = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };
-  ["fabricQualityId", "godownId"].forEach((field) => { if (query[field]) movementMatch[field] = query[field]; });
-  const movements = await WeavingFabricMovement.find(movementMatch).lean();
-  let rows = entries.flatMap((entry) => splitStockRows(entry).map((split) => ({ entry, ...split })));
-  rows.push(...movements.map((movement) => { const sign = movement.direction === "in" ? 1 : -1; return { entry: { fabricQualityId: movement.fabricQualityId, godownId: movement.godownId, qualitySnapshot: {}, ownershipType: movement.ownershipType, ownerPartyId: movement.ownerPartyId }, grade: movement.category === "normal" ? "a" : movement.category, meter: sign * movement.meter, than: sign * Number(movement.thanCount || 0), pieceCount: sign * Number(movement.pieceCount || 0), weightKg: sign * Number(movement.weightKg || 0), weightLbs: sign * Number(movement.weightKg || 0) * 2.2046226218, weightRecorded: movement.weightRecorded !== false }; }));
-  if (query.grade) rows = rows.filter((row) => row.grade === query.grade);
-  const groups = new Map();
-  rows.forEach((row) => {
-    const entry = row.entry;
-    const key = [entry.fabricQualityId, entry.godownId || "unassigned", row.grade, entry.ownershipType || "unknown", entry.ownerPartyId || ""].map(String).join("|");
-    const current = groups.get(key) || { fabricQualityId: entry.fabricQualityId, quality: entry.qualitySnapshot, godownId: entry.godownId, grade: row.grade, category: row.grade === "a" ? "normal" : row.grade, ownershipType: entry.ownershipType || "unknown", ownerPartyId: entry.ownerPartyId || null, than: 0, pieceCount: 0, meter: 0, kg: 0, lbs: 0, recordedKgRows: 0 };
-    current.than += row.than; current.pieceCount += Number(row.pieceCount || 0); current.meter = round(current.meter + row.meter); current.kg = round(current.kg + Number(row.weightKg || 0)); current.lbs = round(current.lbs + Number(row.weightLbs || 0)); current.recordedKgRows += row.weightRecorded ? 1 : 0; groups.set(key, current);
-  });
-  const result = [...groups.values()];
-  const qualityIds = [...new Set(result.map((row) => String(row.fabricQualityId)))];
-  const godownIds = [...new Set(result.map((row) => String(row.godownId || "")).filter(Boolean))];
-  const ownerPartyIds = [...new Set(result.map((row) => String(row.ownerPartyId || "")).filter(Boolean))];
-  const [qualities, godowns, ownerParties] = await Promise.all([
-    WeavingFabricQuality.find({ _id: { $in: qualityIds }, userId }).select("name code warpCount weftCount width brand").lean(),
-    WeavingGodown.find({ _id: { $in: godownIds }, userId }).select("name").lean(),
-    WeavingParty.find({ _id: { $in: ownerPartyIds }, userId }).select("name").lean(),
-  ]);
-  const qualityMap = new Map(qualities.map((row) => [String(row._id), row]));
-  const godownMap = new Map(godowns.map((row) => [String(row._id), row.name]));
-  const ownerPartyMap = new Map(ownerParties.map((row) => [String(row._id), row.name]));
-  result.forEach((row) => { row.quality = qualityMap.get(String(row.fabricQualityId)) || row.quality; row.godownName = godownMap.get(String(row.godownId)) || "Folding / Unassigned"; row.ownerName = row.ownershipType === "party" ? ownerPartyMap.get(String(row.ownerPartyId)) || "Party" : row.ownershipType === "own" ? "Own" : "Unknown"; row.hasRecordedKg = row.recordedKgRows > 0; });
-  return { rows: result, totals: {
-    than: round(result.reduce((sum, row) => sum + row.than, 0)), pieceCount: round(result.reduce((sum, row) => sum + row.pieceCount, 0)), meter: round(result.reduce((sum, row) => sum + row.meter, 0)),
-    kg: round(result.reduce((sum, row) => sum + row.kg, 0)), lbs: round(result.reduce((sum, row) => sum + row.lbs, 0)), hasRecordedKg: result.some((row) => row.hasRecordedKg),
-    goodMeter: round(result.filter((row) => row.grade === "a").reduce((sum, row) => sum + row.meter, 0)), bGradeMeter: round(result.filter((row) => row.grade === "b").reduce((sum, row) => sum + row.meter, 0)),
-    rejectedMeter: round(result.filter((row) => row.grade === "rejected").reduce((sum, row) => sum + row.meter, 0)),
-  } };
-};
-
-module.exports = { create: costing.withCostingInvalidation(create, "folding"), gradeSplit, list, meta, nextThanNo, previewNextThanNo, resolveLoom, splitStockRows, stockSummary, update: costing.withCostingInvalidation(update, "folding"), voidEntry: costing.withCostingInvalidation(voidEntry, "folding"),
+module.exports = { create: costing.withCostingInvalidation(create, "folding"), gradeSplit, list, meta, nextThanNo, previewNextThanNo, resolveLoom, splitStockRows, stockHistory, stockSummary, update: costing.withCostingInvalidation(update, "folding"), voidEntry: costing.withCostingInvalidation(voidEntry, "folding"),
   _test: { buildPayload, FOLDING_THAN_COUNTER_KEY, assertQualitySelection, formatThanNo, gradeSplit, optionalWeightKg, sequenceFromThanNo, splitStockRows },
 };

@@ -585,6 +585,7 @@ export const TravelCardLine = ({ labelKey, value }) => (
 );
 
 const renderField = (field, value, onChange) => {
+  if (field.renderInput) return field.renderInput(value, (next) => onChange(field.name, next));
   if (field.type === 'select') {
     return (
       <select
@@ -663,6 +664,7 @@ export const TravelFormModal = ({
   onChange,
   onClose,
   onSubmit,
+  validate,
   submitting = false,
   error = '',
   children = null,
@@ -679,7 +681,7 @@ export const TravelFormModal = ({
     if (!open) return undefined;
 
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         if (error || validationError) return;
         onClose();
       }
@@ -715,7 +717,16 @@ export const TravelFormModal = ({
         </div>
 
         <form
-          onSubmit={onSubmit}
+          onSubmit={(event) => {
+            const message = validate?.(values);
+            if (message) {
+              event.preventDefault();
+              setValidationError(message);
+              setErrorOpen(true);
+              return;
+            }
+            onSubmit?.(event);
+          }}
           onInvalid={(event) => {
             event.preventDefault();
             setValidationError(event.target.validationMessage || t('travel.feedback.validationFailed'));
@@ -732,7 +743,7 @@ export const TravelFormModal = ({
                   if (field.hidden) return null;
                   const fullWidth =
                     field.fullWidth || field.type === 'textarea' || field.type === 'checkbox';
-                  const FieldWrapper = field.type === 'checkbox' ? 'div' : 'label';
+                  const FieldWrapper = field.type === 'checkbox' || field.renderInput ? 'div' : 'label';
 
                   return (
                     <FieldWrapper
@@ -745,6 +756,7 @@ export const TravelFormModal = ({
                         </span>
                       )}
                       {renderField(field, values[field.name], onChange)}
+                      {field.hint}
                     </FieldWrapper>
                   );
                 })}

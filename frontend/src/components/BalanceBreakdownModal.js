@@ -203,11 +203,15 @@ const BalanceBreakdownModal = ({
     setSortOrder('highest');
     setSelectedIndex(-1);
 
+    const previousFocus = document.activeElement;
     const focusTimer = setTimeout(() => {
       searchInputRef.current?.focus();
     }, 100);
 
-    return () => clearTimeout(focusTimer);
+    return () => {
+      clearTimeout(focusTimer);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
   }, [isOpen, type]);
 
   useEffect(() => {
@@ -306,8 +310,9 @@ const BalanceBreakdownModal = ({
 
   const modalContent = (
     <div
+      data-right-panel-dialog
       className="fixed inset-0 z-[5000] flex items-center justify-center bg-black/50 p-2 backdrop-blur-sm sm:p-4"
-      onMouseDown={(event) => {
+      onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose?.();
         }
@@ -318,8 +323,7 @@ const BalanceBreakdownModal = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="balance-breakdown-title"
-        className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl"
-        onMouseDown={(event) => event.stopPropagation()}
+        className="flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl"
       >
         {/* ================= HEADER ================= */}
         <div

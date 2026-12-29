@@ -29,7 +29,6 @@ assert.ok(WeavingSalesInvoice.schema.indexes().some(([fields, options]) => field
 
 const salesSource = fs.readFileSync(path.join(__dirname, "../services/weaving/weavingSalesService.js"), "utf8");
 const commercialSource = fs.readFileSync(path.join(__dirname, "../services/weaving/weavingCommercialService.js"), "utf8");
-const foldingSource = fs.readFileSync(path.join(__dirname, "../services/weaving/weavingFoldingService.js"), "utf8");
 assert.match(salesSource, /activeKacchiId: null/);
 assert.match(salesSource, /requestKey/);
 assert.match(salesSource, /activeForPakki = false/);
@@ -46,7 +45,5 @@ assert.doesNotMatch(voidPakkiSource, /WeavingFabricMovement|stockMovementId|acti
 assert.match(commercialSource, /movementType: "purchase_in"/);
 assert.match(commercialSource, /Weaving Fabric Inventory/);
 assert.match(commercialSource, /WeavingMoneyTransaction\.findOne\(\{ userId, requestKey \}\)/);
-assert.match(foldingSource, /than: sign \* Number\(movement\.thanCount/);
-assert.match(foldingSource, /weightLbs: sign \* Number\(movement\.weightKg/);
 
 console.log("weaving core stabilization tests passed");

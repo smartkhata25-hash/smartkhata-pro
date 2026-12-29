@@ -11,6 +11,7 @@ router.post("/entries",requirePermission("weaving.folding.create"),ctrl.create);
 router.put("/entries/:id",requirePermission("weaving.folding.edit"),ctrl.update);
 router.post("/entries/:id/void",requirePermission("weaving.folding.void"),ctrl.voidEntry);
 router.get("/stock",requirePermission("weaving.fabric_stock.view"),ctrl.stock);
+router.get("/stock/history",requirePermission("weaving.fabric_stock.view"),ctrl.stockHistory);
 router.get("/production",requirePermission("weaving.folding.view"),ctrl.production);
 router.get("/aggregate/meta",requirePermission("weaving.folding.view"),ctrl.aggregateMeta);
 router.get("/aggregate",requirePermission("weaving.folding.view"),ctrl.listAggregate);

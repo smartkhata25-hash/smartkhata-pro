@@ -1,0 +1,88 @@
+.personal-notepad {
+  box-sizing: border-box;
+  position: fixed;
+  inset: .75rem .75rem .75rem auto;
+  margin: 0;
+  width: min(48rem, calc(100vw - 1.5rem));
+  height: auto;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid #cfdee5;
+  border-radius: 1rem;
+  color: #132e46;
+  background: #f5f8fa;
+  box-shadow: 0 20px 70px #0d263759;
+  overflow: hidden;
+}
+.personal-notepad::backdrop { background: #10263861; }
+.notepad-frame { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.notepad-header {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 3.5rem;
+  padding: .45rem .8rem;
+  color: #fff;
+  background: #132e46;
+}
+.notepad-mark { color: #83d8ce; }
+.notepad-header h2 { margin: 0; font-size: 1.05rem; font-weight: 750; }
+.notepad-status { margin-inline-start: auto; display: flex; align-items: center; gap: .3rem; font-size: .75rem; color: #bde6e2; }
+.notepad-tool {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid transparent;
+  border-radius: .4rem;
+}
+.notepad-tool:hover:not(:disabled), .notepad-tool:focus-visible { background: #13756b1a; border-color: #64a9a2; }
+.notepad-header .notepad-tool:hover:not(:disabled) { background: #ffffff23; }
+.notepad-tool:disabled { opacity: .35; }
+.notepad-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 2.8fr); }
+.notepad-pages { min-height: 0; display: flex; flex-direction: column; gap: .55rem; padding: .75rem; border-inline-end: 1px solid #dbe5eb; }
+.notepad-new { background: #12695f; color: #fff; border-radius: .45rem; display: flex; gap: .45rem; align-items: center; justify-content: center; min-height: 2.2rem; font-weight: 650; }
+.notepad-search { display: flex; align-items: center; gap: .4rem; border: 1px solid #cbdde3; border-radius: .4rem; background: #fff; padding: .4rem .45rem; }
+.notepad-search input { width: 100%; min-width: 0; font-size: .8rem; color: #132e46; }
+.notepad-pages ul { display: grid; align-content: start; gap: .2rem; overflow: auto; padding: 0; margin: 0; list-style: none; }
+.notepad-pages li button { display: block; max-width: 100%; width: 100%; text-align: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: .5rem; border-radius: .4rem; }
+.notepad-pages li button[aria-current] { color: #0d615b; background: #dcefea; font-weight: 700; }
+.notepad-pages li button:hover { background: #e6efef; }
+.notepad-no-results { font-size: .8rem; color: #4e6879; }
+.notepad-empty { margin: 0; padding: 1rem; color: #4e6879; }
+.notepad-editor { display: flex; min-height: 0; min-width: 0; flex-direction: column; gap: .5rem; padding: .75rem; }
+.notepad-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; }
+.notepad-editor-toolbar h3 { flex: 1 1 8rem; min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 1.03rem; font-weight: 750; }
+.notepad-title-input { flex: 1 1 8rem; min-width: 0; padding: .25rem .4rem; border: 1px solid #91b8b7; border-radius: .35rem; background: #fff; font-weight: 650; }
+.notepad-tools { display: flex; gap: .15rem; align-items: center; }
+.notepad-paper {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: .55rem .8rem;
+  resize: none;
+  border: 1px solid #e5e0cf;
+  border-radius: .55rem;
+  background: repeating-linear-gradient(to bottom, #fffdf5 0 29px, #e9e4d3 29px 30px);
+  background-position: 0 .55rem;
+  background-attachment: local;
+  color: #132e46;
+  font: 1rem/30px system-ui, 'Noto Nastaliq Urdu', sans-serif;
+  unicode-bidi: plaintext;
+}
+.notepad-paper:focus-visible { outline: 2px solid #79b8af; outline-offset: 1px; }
+.notepad-confirm, .notepad-notice { margin: 0; padding: .5rem .75rem; font-size: .82rem; background: #fff3da; color: #754d14; }
+.notepad-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; border-radius: .4rem; }
+.notepad-confirm span { flex: 1 1 8rem; }
+.notepad-confirm button { padding: .2rem .4rem; border: 1px solid #e7cc9a; border-radius: .25rem; }
+@media (max-width: 620px) {
+  .personal-notepad { inset: 0; width: 100%; height: 100%; border-radius: 0; }
+  .notepad-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .notepad-pages { display: grid; grid-template-columns: auto minmax(0, 1fr); border-inline-end: 0; border-bottom: 1px solid #dbe5eb; padding: .5rem; }
+  .notepad-new { padding-inline: .55rem; }
+  .notepad-pages ul { grid-column: 1 / -1; display: flex; white-space: nowrap; }
+  .notepad-pages li button { max-width: 12rem; }
+  .notepad-editor { padding: .5rem; }
+}

@@ -1,8 +1,9 @@
 import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { Outlet, useLocation } from 'react-router-dom';
-import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { FaChevronLeft, FaChevronRight, FaTimes } from 'react-icons/fa';
 
 import TopHeader from './TopHeader';
 import Sidebar from './Sidebar';
@@ -109,6 +110,7 @@ const getSavedDesktopSidebarVisibility = () => {
 
 const MainLayout = () => {
   const location = useLocation();
+  const navigate = useNavigate();
 
   /*
    * Mobile sidebar state.
@@ -131,7 +133,7 @@ const MainLayout = () => {
 
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
 
-  const [isRightPanelOpen, setIsRightPanelOpen] = useState(() => {
+  const [desktopRightPanelOpen, setDesktopRightPanelOpen] = useState(() => {
     const savedState = localStorage.getItem('rightPanelOpen');
 
     try {
@@ -140,6 +142,9 @@ const MainLayout = () => {
       return true;
     }
   });
+  const [mobileRightPanelLocation, setMobileRightPanelLocation] = useState(null);
+  const mobileCloseRef = useRef(null);
+  const mobileTriggerRef = useRef(null);
 
   const [dashboardAlerts, setDashboardAlerts] = useState({
     lowStock: 0,
@@ -177,6 +182,7 @@ const MainLayout = () => {
   const activeRequestsRef = useRef(new Map());
 
   const activeTravelDashboardRequestRef = useRef(null);
+  const travelDashboardRequestVersion = useRef(0);
 
   const activeTravelReminderRequestRef = useRef(null);
 
@@ -194,6 +200,29 @@ const MainLayout = () => {
 
   const hideWorkspacePanels = isLedgerPage && !isTravelWorkspace && !isWeavingWorkspace;
   const hideRightPanel = hideWorkspacePanels || isInstallmentsWorkspace;
+  const mobileRightPanelOpen = isMobile && !hideRightPanel && mobileRightPanelLocation === location.key;
+  const isRightPanelOpen = isMobile ? mobileRightPanelOpen : desktopRightPanelOpen;
+  const closeMobileRightPanel = useCallback(() => setMobileRightPanelLocation(null), []);
+  const dismissMobilePanels = useCallback(() => {
+    if (!isMobile) return;
+    closeMobileRightPanel();
+    setIsSidebarOpen(false);
+  }, [isMobile, closeMobileRightPanel]);
+
+  const toggleRightPanel = () => {
+    if (!isMobile) {
+      setDesktopRightPanelOpen(open => !open);
+    } else if (!hideRightPanel) {
+      if (!mobileRightPanelOpen) mobileTriggerRef.current = document.activeElement;
+      setIsSidebarOpen(false);
+      setMobileRightPanelLocation(mobileRightPanelOpen ? null : location.key);
+    }
+  };
+
+  const navigateFromRightPanel = useCallback((destination, options) => {
+    closeMobileRightPanel();
+    navigate(destination, options);
+  }, [closeMobileRightPanel, navigate]);
   const effectiveDesktopSidebarVisible = isWeavingPayrollWorkspace
     ? isPayrollSidebarRevealed
     : isDesktopSidebarVisible;
@@ -332,16 +361,13 @@ const MainLayout = () => {
     if (!forceRefresh && activeTravelDashboardRequestRef.current) {
       return activeTravelDashboardRequestRef.current;
     }
+    const token = localStorage.getItem('token');
+    if (!token) return null;
+    const version = ++travelDashboardRequestVersion.current;
 
     const requestPromise = (async () => {
       try {
         setTravelDashboardSummaryLoading(true);
-
-        const token = localStorage.getItem('token');
-
-        if (!token) {
-          return null;
-        }
 
         const data = await fetchTravelDashboardWorkspaceSummary({
           forceRefresh,
@@ -358,9 +384,10 @@ const MainLayout = () => {
           upcomingBookings: Array.isArray(data?.upcomingBookings) ? data.upcomingBookings : [],
         };
 
-        setTravelDashboardSummary(normalizedData);
-
-        setTravelDashboardSummaryLoadedAt(Date.now());
+        if (version === travelDashboardRequestVersion.current && token === localStorage.getItem('token')) {
+          setTravelDashboardSummary(normalizedData);
+          setTravelDashboardSummaryLoadedAt(Date.now());
+        }
 
         return normalizedData;
       } catch (error) {
@@ -368,9 +395,10 @@ const MainLayout = () => {
 
         return null;
       } finally {
-        setTravelDashboardSummaryLoading(false);
-
-        activeTravelDashboardRequestRef.current = null;
+        if (version === travelDashboardRequestVersion.current) {
+          setTravelDashboardSummaryLoading(false);
+          activeTravelDashboardRequestRef.current = null;
+        }
       }
     })();
 
@@ -479,7 +507,9 @@ const MainLayout = () => {
    */
   useEffect(() => {
     const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
+      const mobile = window.innerWidth < 768;
+      setIsMobile(mobile);
+      if (!mobile) closeMobileRightPanel();
     };
 
     window.addEventListener('resize', handleResize);
@@ -487,14 +517,14 @@ const MainLayout = () => {
     return () => {
       window.removeEventListener('resize', handleResize);
     };
-  }, []);
+  }, [closeMobileRightPanel]);
 
   /*
    * Persist Right Panel preference.
    */
   useEffect(() => {
-    localStorage.setItem('rightPanelOpen', JSON.stringify(isRightPanelOpen));
-  }, [isRightPanelOpen]);
+    localStorage.setItem('rightPanelOpen', JSON.stringify(desktopRightPanelOpen));
+  }, [desktopRightPanelOpen]);
 
   /*
    * Persist Desktop Sidebar preference.
@@ -507,15 +537,21 @@ const MainLayout = () => {
     setIsPayrollSidebarRevealed(false);
   }, [location.pathname]);
 
-  /*
-   * Travel mobile screen should not automatically
-   * keep the Right Panel covering the workspace.
-   */
   useEffect(() => {
-    if ((isTravelWorkspace || isWeavingWorkspace || isInstallmentsWorkspace) && isMobile) {
-      setIsRightPanelOpen(false);
-    }
-  }, [isTravelWorkspace, isWeavingWorkspace, isInstallmentsWorkspace, isMobile]);
+    // Clear the old location as well so Back cannot reopen a dismissed drawer.
+    setMobileRightPanelLocation(openAt => openAt === location.key ? openAt : null);
+  }, [location.key]);
+
+  useEffect(() => {
+    if (!mobileRightPanelOpen) return undefined;
+    const previous = mobileTriggerRef.current;
+    mobileCloseRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous?.isConnected && document.activeElement === document.body) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [mobileRightPanelOpen]);
 
   /*
    * Load correct dashboard data according
@@ -560,10 +596,11 @@ const MainLayout = () => {
   }, [isTravelWorkspace, travelReminderSummary.attentionCount]);
 
   const openTravelReminderCenter = useCallback(() => {
+    dismissMobilePanels();
     sessionStorage.setItem('travelReminderAttentionSeen', 'true');
     setShowTravelReminderBanner(false);
     setIsTravelReminderCenterOpen(true);
-  }, []);
+  }, [dismissMobilePanels]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -571,16 +608,16 @@ const MainLayout = () => {
         return;
       }
 
-      if (event.target.closest('[data-right-panel-toggle="true"]')) {
+      if (event.target.closest?.('[data-right-panel-toggle="true"], [data-right-panel-dialog]')) {
         return;
       }
 
       if (
-        isRightPanelOpen &&
+        desktopRightPanelOpen &&
         rightPanelRef.current &&
         !rightPanelRef.current.contains(event.target)
       ) {
-        setIsRightPanelOpen(false);
+        setDesktopRightPanelOpen(false);
       }
     };
 
@@ -589,7 +626,7 @@ const MainLayout = () => {
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isRightPanelOpen, isMobile]);
+  }, [desktopRightPanelOpen, isMobile]);
 
   const offlineFallback = React.useContext(OfflineFallback);
   const outletContext = {
@@ -627,6 +664,7 @@ const MainLayout = () => {
     if (isTravelWorkspace) {
       return (
         <TravelRightPanel
+          onNavigate={navigateFromRightPanel}
           summary={travelDashboardSummary}
           loading={travelDashboardSummaryLoading}
           reminderSummary={travelReminderSummary}
@@ -641,11 +679,12 @@ const MainLayout = () => {
     }
 
     if (isWeavingWorkspace) {
-      return <WeavingRightPanel />;
+      return <WeavingRightPanel onNavigate={navigateFromRightPanel} />;
     }
 
     return (
       <RightPanel
+        onNavigate={navigateFromRightPanel}
         dashboardAlerts={dashboardAlerts}
         dashboardSummary={dashboardSummary}
         dashboardSummaryLoading={dashboardSummaryLoading}
@@ -655,12 +694,14 @@ const MainLayout = () => {
   };
 
   return (
-    <div className={`flex h-screen flex-col bg-gray-100 ${isTradingWorkspace ? 'trading-mobile-layout' : ''}`}>
+    <div inert={mobileRightPanelOpen || undefined} className={`flex h-screen flex-col bg-gray-100 ${isTradingWorkspace ? 'trading-mobile-layout' : ''}`}>
       {/* ================= TOP HEADER ================= */}
       <div className="z-50 flex-shrink-0">
         <TopHeader
           isRightPanelOpen={isRightPanelOpen}
-          setIsRightPanelOpen={setIsRightPanelOpen}
+          onToggleRightPanel={toggleRightPanel}
+          onDismissMobilePanels={dismissMobilePanels}
+          isMobile={isMobile}
           isSidebarOpen={isSidebarOpen}
           setIsSidebarOpen={setIsSidebarOpen}
           dashboardAlerts={visibleDashboardAlerts}
@@ -783,51 +824,41 @@ const MainLayout = () => {
         </div>
 
         {/* ================= RIGHT PANEL ================= */}
-        {!hideRightPanel && (
-          <>
-            {/* MOBILE RIGHT PANEL */}
-            {isMobile && (
-              <>
-                {isRightPanelOpen && (
-                  <div
-                    className="fixed inset-0 z-30 bg-black bg-opacity-40 md:hidden"
-                    onClick={() => setIsRightPanelOpen(false)}
-                  />
-                )}
-
-                <div
-                  ref={rightPanelRef}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onTouchStart={(event) => event.stopPropagation()}
-                  className={`
-  fixed right-0 top-0 z-[60] h-full
-  ${rightPanelWidthClass}
-  bg-white shadow-lg
-  transform
-  transition-transform duration-300
-  ${isRightPanelOpen ? 'translate-x-0' : 'translate-x-full'}
-  md:hidden
-`}
-                >
-                  {isRightPanelOpen && renderRightPanel()}
-                </div>
-              </>
-            )}
-
-            {/* DESKTOP RIGHT PANEL */}
-            {!isMobile && (
-              <div
-                ref={rightPanelRef}
-                className={`hidden overflow-hidden transition-all duration-300 md:block ${
-                  isRightPanelOpen ? rightPanelDesktopWidthClass : 'w-0'
-                }`}
-              >
-                {isRightPanelOpen && renderRightPanel()}
-              </div>
-            )}
-          </>
+        {!hideRightPanel && !isMobile && (
+          <div ref={rightPanelRef} id="smart-right-panel"
+            className={`hidden overflow-hidden transition-all duration-300 md:block ${
+              desktopRightPanelOpen ? rightPanelDesktopWidthClass : 'w-0'
+            }`}>
+            {desktopRightPanelOpen && renderRightPanel()}
+          </div>
         )}
       </div>
+      {mobileRightPanelOpen && createPortal(
+        <div className="fixed inset-0 z-[65] md:hidden">
+          <div aria-hidden="true" className="absolute inset-0 touch-none bg-black/40"
+            onClick={closeMobileRightPanel} />
+          <section id="smart-right-panel" role="dialog" aria-modal="true" aria-label={t('dashboard.smartPanel')}
+            className={`absolute inset-y-0 right-0 flex max-w-[86vw] flex-col bg-white shadow-lg ${rightPanelWidthClass}`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !event.target.closest?.('[data-right-panel-dialog]')) {
+                event.preventDefault();
+                closeMobileRightPanel();
+              }
+            }}>
+            <div className="flex shrink-0 justify-end border-b border-slate-100 px-2 py-1">
+              <button type="button" ref={mobileCloseRef} onClick={closeMobileRightPanel}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-cyan-600"
+                title={t('common.close')} aria-label={t('dashboard.closePanel')}>
+                <FaTimes aria-hidden="true" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden [&>*]:overscroll-contain">
+              {renderRightPanel()}
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
       {isWeavingWorkspace && <WeavingFeedbackModal />}
     </div>
   );

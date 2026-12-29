@@ -12,9 +12,11 @@ describe('shared Travel master forms', () => {
   });
 
   test('Traveler full form and date normalization remain complete', () => {
-    expect(names(travelerFields)).toEqual(expect.arrayContaining(['fullName', 'fatherOrHusbandName', 'dateOfBirth', 'cnic', 'passportNumber', 'passportIssueDate', 'passportExpiryDate', 'email', 'notes', 'isActive']));
+    expect(names(travelerFields)).toEqual(['fullName', 'fatherOrHusbandName', 'gender', 'dateOfBirth',
+      'nationality', 'cnic', 'passportNumber', 'passportCountry', 'passportIssueDate', 'passportExpiryDate', 'mobile', 'email']);
     expect(prepareTravelerForm({ dateOfBirth: '2000-01-02T00:00:00.000Z' }).dateOfBirth).toBe('2000-01-02');
     expect(cleanTravelerPayload({ dateOfBirth: '' }).dateOfBirth).toBeNull();
+    expect(cleanTravelerPayload({ fullName: 'A Name', notes: 'Saved note' })).toEqual({ fullName: 'A Name' });
   });
 
   test('Vendor and Hotel full forms retain accounting and relation fields', () => {

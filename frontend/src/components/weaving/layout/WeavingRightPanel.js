@@ -239,8 +239,9 @@ const WeavingPanelSection = ({ section, summary, loading, onBreakdown, onOpen })
   );
 };
 
-const WeavingRightPanel = () => {
-  const navigate = useNavigate();
+const WeavingRightPanel = ({ onNavigate } = {}) => {
+  const routerNavigate = useNavigate();
+  const navigate = onNavigate || routerNavigate;
   const [breakdownType, setBreakdownType] = useState(null);
 
   const visibleSections = useMemo(

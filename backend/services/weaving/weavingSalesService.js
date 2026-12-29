@@ -185,31 +185,7 @@ const previewNo = async (userId, type, prefix, width = 5) => {
 
 const qualitySnapshot = (quality) => ({ name: quality.name, code: quality.code, warpCount: quality.warpCount, weftCount: quality.weftCount, construction: quality.construction, width: quality.width, brand: quality.brand });
 
-const getFabricBalances = async ({ userId, fabricQualityId, godownId, category = "normal", ownershipType = "own", ownerPartyId = null, session = null, exactSource = false }) => {
-  const match = { userId, fabricQualityId, status: "posted", ...(godownId || exactSource ? { godownId: godownId || null } : {}), ownershipType };
-  if (ownershipType === "party") match.ownerPartyId = ownerPartyId;
-  const entries = await setSession(WeavingFoldingEntry.find(match).select("meter weightKg goodMeter bGradeMeter rejectedMeter").lean(), session);
-  const gradeField = category === "normal" ? "goodMeter" : category === "b" ? "bGradeMeter" : category === "rejected" ? "rejectedMeter" : null;
-  const opening = entries.reduce((total, entry) => {
-    const meter = gradeField ? Number(entry[gradeField] || 0) : 0;
-    const ratio = Number(entry.meter || 0) > 0 ? meter / Number(entry.meter) : 0;
-    total.meter += meter;
-    total.weightKg += Number(entry.weightKg || 0) * ratio;
-    total.thanCount += ratio;
-    return total;
-  }, { meter: 0, weightKg: 0, thanCount: 0, pieceCount: 0 });
-  const movementMatch = { userId, fabricQualityId, category, isVoided: false, ...(godownId || exactSource ? { godownId: godownId || null } : {}), ownershipType };
-  if (ownershipType === "party") movementMatch.ownerPartyId = ownerPartyId;
-  const movements = await setSession(WeavingFabricMovement.find(movementMatch).select("direction meter weightKg thanCount pieceCount").lean(), session);
-  movements.forEach((movement) => {
-    const sign = movement.direction === "in" ? 1 : -1;
-    opening.meter += sign * Number(movement.meter || 0);
-    opening.weightKg += sign * Number(movement.weightKg || 0);
-    opening.thanCount += sign * Number(movement.thanCount || 0);
-    opening.pieceCount += sign * Number(movement.pieceCount || 0);
-  });
-  return Object.fromEntries(Object.entries(opening).map(([key, value]) => [key, qty(value)]));
-};
+const { getBalance: getFabricBalances } = require("./weavingFabricStockLedger");
 
 const getFabricBalance = async (filter) => (await getFabricBalances(filter)).meter;
 
@@ -234,12 +210,9 @@ const validateSource = async (userId, godownId, session) => {
   return godown;
 };
 const assertManualStock = async (userId, bucket, values, session) => {
-  const rows = await manualStock.getManualStock(userId, session);
-  const pool = rows.find((row) => manualStock.key(row) === manualStock.key(bucket)) || {};
   const aggregate = await getFabricBalances({ userId, ...bucket, session, exactSource: true });
-  const tracked = (await thanLocation.resolveCurrentThans(userId, { session })).filter((row) => row.locationState === "known" && thanLocation.matchesBucket(row, bucket));
-  const reserved = tracked.reduce((total, row) => ({ meter: qty(total.meter + row.meter), weightKg: qty(total.weightKg + row.weightKg), thanCount: total.thanCount + 1 }), { meter: 0, weightKg: 0, thanCount: 0 });
-  const available = Object.fromEntries(["meter", "weightKg", "thanCount", "pieceCount"].map((field) => [field, Math.max(0, qty(Math.min(Number(pool[field] || 0), aggregate[field] - Number(reserved[field] || 0))))]));
+  const tracked = (await thanLocation.resolveCurrentThans(userId, { session })).filter((row) => thanLocation.matchesBucket(row, bucket));
+  const available = await manualStock.getAvailableManualStock(userId, bucket, aggregate, tracked, session);
   if (values.meter <= 0 || Object.values(values).some((value) => !Number.isFinite(Number(value)) || Number(value) < 0)) throw fail("Enter a valid Meter quantity and non-negative KG / Than count.");
   if (Object.keys(available).some((field) => Number(values[field] || 0) > available[field] + 0.000001)) throw fail(`Only ${available.meter} M meter-based Fabric Stock is available (KG: ${available.weightKg}, Than: ${available.thanCount}). Use Than Wise for tracked Thans.`, 409);
   return available;
@@ -332,7 +305,7 @@ const createKacchi = async (userId, payload) => {
       const claimed = await WeavingFoldingEntry.findOneAndUpdate({ _id: entry._id, userId, status: "posted", grade: "a", activeKacchiId: null, activeSalesInvoiceId: null, ...thanLocation.revisionFilter(entry) }, { $set: { activeKacchiId: kacchi._id, dispatchStatus: "kacchi_out" }, $inc: { stockRevision: 1 } }, { new: true, ...sessionOptions(session) });
       if (!claimed) throw fail(`Than ${entry.thanNo} was dispatched by another request`, 409);
     }
-    await WeavingFabricMovement.insertMany(context.lines.map((line) => ({ userId, date: kacchi.dispatchDate, movementType: "kacchi_out", category: line.category, direction: "out", fabricQualityId: line.fabricQualityId, godownId: line.godownId, ownershipType: line.ownershipType, ownerPartyId: line.ownerPartyId, meter: line.meter, weightKg: line.weightKg, thanCount: line.thanCount, kacchiId: kacchi._id, sourceFoldingEntryId: line.foldingEntryId, notes: `Kacchi ${kacchi.kacchiNo} / ${line.thanNo}` })), sessionOptions(session));
+    await WeavingFabricMovement.insertMany(context.lines.map((line) => ({ userId, date: kacchi.dispatchDate, movementType: "kacchi_out", category: line.category, direction: "out", fabricQualityId: line.fabricQualityId, godownId: line.godownId, ownershipType: line.ownershipType, ownerPartyId: line.ownerPartyId, meter: line.meter, weightKg: line.weightKg, weightRecorded: context.entries.some((entry) => id(entry) === id(line.foldingEntryId) && entry.weightKg != null), thanCount: line.thanCount, kacchiId: kacchi._id, sourceFoldingEntryId: line.foldingEntryId, notes: `Kacchi ${kacchi.kacchiNo} / ${line.thanNo}` })), sessionOptions(session));
     return kacchi;
   }, true));
 };
@@ -359,7 +332,10 @@ const updateKacchi = async (userId, kacchiId, payload) => {
     await WeavingFabricMovement.updateMany({ userId, kacchiId: kacchi._id, sourceFoldingEntryId: { $in: removedIds }, movementType: "kacchi_out", isVoided: false }, { $set: { isVoided: true } }, sessionOptions(session));
     await WeavingFoldingEntry.updateMany({ userId, _id: { $in: removedIds }, activeKacchiId: kacchi._id }, { $set: { activeKacchiId: null, dispatchStatus: "available" } }, sessionOptions(session));
   }
-  if (added.length) await WeavingFabricMovement.insertMany(added.map((line) => ({ userId, date: clean(payload.dispatchDate), movementType: "kacchi_out", category: line.category, direction: "out", fabricQualityId: line.fabricQualityId, godownId: line.godownId, ownershipType: line.ownershipType, ownerPartyId: line.ownerPartyId, meter: line.meter, weightKg: line.weightKg, thanCount: line.thanCount, kacchiId: kacchi._id, sourceFoldingEntryId: line.foldingEntryId, notes: `Kacchi ${kacchi.kacchiNo} / ${line.thanNo}` })), sessionOptions(session));
+  if (clean(payload.dispatchDate) !== kacchi.dispatchDate) {
+    await WeavingFabricMovement.updateMany({ userId, kacchiId: kacchi._id, sourceFoldingEntryId: { $in: context.lines.filter((line) => oldIds.has(id(line.foldingEntryId))).map((line) => line.foldingEntryId) }, movementType: "kacchi_out", isVoided: { $ne: true } }, { $set: { date: clean(payload.dispatchDate) } }, sessionOptions(session));
+  }
+  if (added.length) await WeavingFabricMovement.insertMany(added.map((line) => ({ userId, date: clean(payload.dispatchDate), movementType: "kacchi_out", category: line.category, direction: "out", fabricQualityId: line.fabricQualityId, godownId: line.godownId, ownershipType: line.ownershipType, ownerPartyId: line.ownerPartyId, meter: line.meter, weightKg: line.weightKg, weightRecorded: context.entries.some((entry) => id(entry) === id(line.foldingEntryId) && entry.weightKg != null), thanCount: line.thanCount, kacchiId: kacchi._id, sourceFoldingEntryId: line.foldingEntryId, notes: `Kacchi ${kacchi.kacchiNo} / ${line.thanNo}` })), sessionOptions(session));
   Object.assign(kacchi, { dispatchDate: clean(payload.dispatchDate), partyId: context.party._id, contractId: context.contract._id, fabricQualityId: context.quality._id, qualitySnapshot: qualitySnapshot(context.quality), godownId: context.godown?._id || null, ownershipType: context.ownershipType, ownerPartyId: context.ownershipType === "party" ? context.party._id : null, lines: context.lines, ...context.totals, notes: clean(payload.notes) });
   await kacchi.save(sessionOptions(session));
   return kacchi;
@@ -569,7 +545,7 @@ const postInvoiceInSession = async (userId, invoiceId, actorId, session, touched
           for (const row of exact.rows) {
             const claimed = await WeavingFoldingEntry.updateOne({ _id: row._id, userId, status: "posted", activeKacchiId: null, activeSalesInvoiceId: null, ...thanLocation.revisionFilter(row) }, { $set: { activeSalesInvoiceId: locked._id }, $inc: { stockRevision: 1 } }, sessionOptions(session));
             if (claimed.modifiedCount !== 1) throw fail("Selected Than is no longer available at this location.", 409);
-            const movement = await createOne(WeavingFabricMovement, { userId, date: locked.invoiceDate, movementType: "sale_out", category: stockCategory(locked), direction: "out", fabricQualityId: locked.fabricQualityId, godownId: locked.godownId, ownershipType: "own", meter: row.meter, weightKg: row.weightKg, thanCount: 1, sourceFoldingEntryId: row._id, salesInvoiceId: locked._id, notes: locked.invoiceNo }, session);
+            const movement = await createOne(WeavingFabricMovement, { userId, date: locked.invoiceDate, movementType: "sale_out", category: stockCategory(locked), direction: "out", fabricQualityId: locked.fabricQualityId, godownId: locked.godownId, ownershipType: "own", meter: row.meter, weightKg: row.weightKg || 0, weightRecorded: row.weightKg != null, thanCount: 1, sourceFoldingEntryId: row._id, salesInvoiceId: locked._id, notes: locked.invoiceNo }, session);
             locked.stockMovementId ||= movement._id;
           }
           locked.stockMovementModel = "WeavingFabricMovement";
@@ -766,7 +742,7 @@ const getWorkspace = async (userId, query = {}) => {
       return [field, Math.max(0, qty(Math.min(pool[field], Number(aggregate?.[aggregateField] || 0) - reserved)))];
     })) };
   });
-  return { kacchis, pakkis, ready, invoices, pending, receipts, meta: { parties, contracts, qualities, yarns, items, godowns, paymentAccounts, pendingKacchis, productionTrackingMode, availableThans: availableThans.filter((row) => row.locationState === "known"), unknownThans: availableThans.filter((row) => row.locationState !== "known"), nextInvoiceNo: invoicePreview, fabricStock: fabricStock.rows.filter((row) => row.ownershipType === "own" && (row.meter > 0 || row.kg > 0)), yarnStock: yarnSummary.stockRows, manualStock: safeManualStock }, metrics: buildManagementMetrics({ readyCount: ready.length, pending, invoices, receipts }) };
+  return { kacchis, pakkis, ready, invoices, pending, receipts, meta: { parties, contracts, qualities, yarns, items, godowns, paymentAccounts, pendingKacchis, productionTrackingMode, availableThans: availableThans.filter((row) => row.locationState === "known"), unknownThans: availableThans.filter((row) => row.locationState !== "known"), nextInvoiceNo: invoicePreview, fabricStock: fabricStock.rows.filter((row) => row.ownershipType === "own" && (row.meter > 0 || row.kg > 0 || row.than > 0 || row.pieceCount > 0)), yarnStock: yarnSummary.stockRows, manualStock: safeManualStock }, metrics: buildManagementMetrics({ readyCount: ready.length, pending, invoices, receipts }) };
 };
 
 const reverseJournalInSession = async ({ userId, journalId, date, reason, session }) => {
@@ -869,7 +845,7 @@ const updatePostedInvoice = async (userId, invoiceId, payload, actorId, outerSes
         for (const row of exact.rows) {
           const claimed = await WeavingFoldingEntry.updateOne({ _id: row._id, userId, activeKacchiId: null, activeSalesInvoiceId: null, ...thanLocation.revisionFilter(row) }, { $set: { activeSalesInvoiceId: invoice._id }, $inc: { stockRevision: 1 } }, sessionOptions(session));
           if (claimed.modifiedCount !== 1) throw fail("Selected Than is no longer available.", 409);
-          const movement = await createOne(WeavingFabricMovement, { userId, date: invoiceDate, movementType: "sale_out", direction: "out", category: targetCategory, fabricQualityId: targetQualityId, godownId: targetGodownId, ownershipType: "own", sourceFoldingEntryId: row._id, salesInvoiceId: invoice._id, meter: row.meter, weightKg: row.weightKg, thanCount: 1, editRevision: invoice.stockRevision, notes: `Edit ${invoice.invoiceNo}` }, session);
+          const movement = await createOne(WeavingFabricMovement, { userId, date: invoiceDate, movementType: "sale_out", direction: "out", category: targetCategory, fabricQualityId: targetQualityId, godownId: targetGodownId, ownershipType: "own", sourceFoldingEntryId: row._id, salesInvoiceId: invoice._id, meter: row.meter, weightKg: row.weightKg || 0, weightRecorded: row.weightKg != null, thanCount: 1, editRevision: invoice.stockRevision, notes: `Edit ${invoice.invoiceNo}` }, session);
           invoice.stockMovementId = movement._id;
         }
         invoice.foldingEntryIds = selection.foldingEntryIds; invoice.weightKg = exact.totals.weightKg; invoice.thanCount = exact.totals.thanCount;
@@ -883,7 +859,7 @@ const updatePostedInvoice = async (userId, invoiceId, payload, actorId, outerSes
           movement.isVoided = false;
         }
         const available = await getFabricBalances({ userId, fabricQualityId: targetQualityId, godownId: targetGodownId, category: targetCategory, ownershipType: "own", session, exactSource: true });
-        const sameStock = String(movement.fabricQualityId) === String(targetQualityId) && String(movement.godownId) === String(targetGodownId) && movement.category === targetCategory;
+        const sameStock = invoice.entryMode !== "manual" && id(movement.fabricQualityId) === id(targetQualityId) && id(movement.godownId) === id(targetGodownId) && movement.category === targetCategory;
         const weightKg = qty(payload.weightKg ?? invoice.weightKg); const thanCount = qty(payload.thanCount ?? invoice.thanCount); const pieceCount = qty(payload.pieceCount ?? invoice.pieceCount);
         if (quantity > qty(available.meter + (sameStock ? movement.meter : 0)) || weightKg > qty(available.weightKg + (sameStock ? movement.weightKg : 0)) || thanCount > qty(available.thanCount + (sameStock ? movement.thanCount : 0)) || pieceCount > qty(available.pieceCount + (sameStock ? movement.pieceCount : 0))) throw fail("Sale quantity exceeds available Fabric Stock", 409);
         Object.assign(movement, { date: invoiceDate, category: targetCategory, fabricQualityId: targetQualityId, godownId: targetGodownId, meter: quantity, weightKg, thanCount, pieceCount });

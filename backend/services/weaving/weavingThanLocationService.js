@@ -51,7 +51,7 @@ const resolveCurrentThans = async (userId, { session = null, includeDispatched =
     }
     if (row.direction === "out") {
       const candidates = [...states.values()].filter((than) => !than.dispatched && matchesBucket(than, row));
-      if (row.movementType === "quality_transfer_out") {
+      if (row.movementType === "quality_transfer_out" && row.stockIdentity !== "untracked") {
         const adjustment = adjustmentsById.get(id(row.stockAdjustmentId));
         const incoming = inwardByAdjustment.get(id(row.stockAdjustmentId));
         const refs = adjustment?.thanDetails?.map((line) => id(line.foldingEntryId)) || [];

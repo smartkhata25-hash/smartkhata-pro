@@ -471,6 +471,7 @@ export default function WeavingPurchasePage() {
                     : (line.sourceQuantity ?? line.quantity),
                 rate: line.sourceRate ?? line.rate,
                 unit: line.sourceEntryUnit || line.unit || 'Meter',
+                weightKg: line.weightRecorded === false ? '' : (line.weightKg ?? ''),
                 fabricQualityId: line.fabricQualityId?._id || line.fabricQualityId,
                 godownId: line.godownId?._id || line.godownId || '',
               }
@@ -2673,7 +2674,7 @@ export default function WeavingPurchasePage() {
                           className="h-9 w-[135px] shrink-0 rounded-md border border-slate-300 bg-white px-3 text-sm outline-none placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                           placeholder="Weight KG"
                           title="Weight KG (optional)"
-                          value={form.lines[0]?.weightKg || ''}
+                          value={form.lines[0]?.weightKg ?? ''}
                           onChange={(event) =>
                             linePatch(0, {
                               weightKg: event.target.value,

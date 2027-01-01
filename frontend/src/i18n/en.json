@@ -481,6 +481,8 @@
   "addSupplier": "Add Supplier",
 
   "saleInvoice": "Sale Invoice",
+  "return.saleShort": "Sale Refund",
+  "return.purchaseShort": "Purchase Return",
   "invoice.saleShort": "Sale",
   "purchaseInvoice": "Purchase Invoice",
   "saleRefund": "Sale Refund",
@@ -1552,6 +1554,7 @@
 
   "ledger.allDates": "All Dates",
 
+  "date.allTime": "All Time",
   "date.today": "Today",
   "date.yesterday": "Yesterday",
   "date.thisWeek": "This Week",
@@ -2107,7 +2110,6 @@
   "reports.marginPercent": "Margin %",
   "common.noDataFound": "No data found",
   "reports.profitSummary": "Profit Summary",
-  "reports.financialOverview": "Financial overview & drill-down",
   "reports.salesBreakdown": "Sales Breakdown",
   "reports.expenseBreakdown": "Expense Breakdown",
   "reports.cogsBreakdown": "COGS Breakdown",
@@ -3546,6 +3548,7 @@
   "travel.settings.removeLogo": "Remove Logo",
   "travel.settings.showLogoOnPrint": "Show Logo on Prints",
   "travel.settings.showLogoOnPdf": "Show Logo on PDFs",
+  "travel.settings.showLogoOnVoucherPrint": "Show Logo on Print (Receipts & Vouchers)",
   "travel.settings.brandingSaved": "Travel branding settings saved.",
   "travel.settings.brandingLoadFailed": "Travel branding settings could not be loaded.",
   "travel.settings.brandingSaveFailed": "Travel branding settings could not be saved.",
@@ -5386,6 +5389,9 @@
   "accounts.periodOpeningBalance": "Opening Balance for Period",
   "accounts.periodClosingBalance": "Closing Balance for Period",
   "accounts.filteredTotals": "Filtered Totals",
+  "accounts.receivedPaid": "Received / Paid",
+  "accounts.checkingLatest": "Showing the last verified data. Checking for the latest entries...",
+  "accounts.staleData": "These figures could not be verified and may be out of date.",
   "accounts.filteredTotalsNote": "Money In/Out totals follow visible filters; balances remain historical.",
   "accounts.ownerNote": "Note (optional)",
   "accounts.saveTransaction": "Save Transaction",

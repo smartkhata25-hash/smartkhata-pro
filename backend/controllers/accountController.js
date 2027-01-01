@@ -6,6 +6,8 @@ const ACCOUNT_RULES = require("../utils/accountRules");
 const { recalculateAccountBalances } = require("../utils/accountHelper");
 const { isPeriodLocked } = require("../utils/periodLockHelper");
 const { logAudit } = require("../utils/auditHelper");
+const { resolveCounterparties } = require("../services/accountCounterparties");
+const { deltaPayload, digest, sendCompact } = require("../services/tradingLedgerTransport");
 const {
   MODULE_SCOPES,
   applyModuleScopeFilter,
@@ -92,6 +94,10 @@ const PAYMENT_ACCOUNT_CATEGORIES = Object.freeze([
   "cheque",
 ]);
 const BANK_ACCOUNT_CATEGORIES = Object.freeze(["bank"]);
+const LEDGER_VIEW_CATEGORIES = Object.freeze({
+  cash: Object.freeze(["cash"]),
+  bank: Object.freeze(["bank", "online", "cheque", "wallet"]),
+});
 const BALANCE_SHEET_ACCOUNT_TYPES = Object.freeze([
   "Asset",
   "Liability",
@@ -905,29 +911,154 @@ const getScopedBalanceMap = async ({ userId, accounts = [], moduleScope }) => {
   );
 };
 
+// Scoped and company-wide balances come from one pass over the journal lines: the lines are first summed by the fields
+// that decide their module, then those few totals are filtered with the same module rules.
+const getBalanceMaps = async ({ userId, accounts = [], moduleScope }) => {
+  const ids = accounts
+    .map((account) => account?._id)
+    .filter(Boolean)
+    .map((accountId) => toObjectId(accountId));
+
+  if (ids.length === 0) {
+    return { scoped: new Map(), company: new Map() };
+  }
+
+  const normalBalanceByAccountId = new Map(
+    accounts.map((account) => [
+      String(account._id),
+      String(account.normalBalance || "").toLowerCase(),
+    ]),
+  );
+  const sumByAccount = {
+    $group: {
+      _id: "$account",
+      debit: { $sum: "$debit" },
+      credit: { $sum: "$credit" },
+    },
+  };
+
+  const [totals = {}] = await JournalEntry.aggregate([
+    {
+      $match: {
+        createdBy: toObjectId(userId),
+        isDeleted: false,
+        "lines.account": { $in: ids },
+      },
+    },
+    {
+      $project: {
+        moduleScope: 1,
+        originModule: 1,
+        sourceType: 1,
+        "lines.account": 1,
+        "lines.type": 1,
+        "lines.amount": 1,
+      },
+    },
+    { $unwind: "$lines" },
+    { $match: { "lines.account": { $in: ids } } },
+    {
+      $group: {
+        _id: {
+          account: "$lines.account",
+          moduleScope: "$moduleScope",
+          originModule: "$originModule",
+          sourceType: "$sourceType",
+        },
+        debit: {
+          $sum: {
+            $cond: [{ $eq: ["$lines.type", "debit"] }, "$lines.amount", 0],
+          },
+        },
+        credit: {
+          $sum: {
+            $cond: [{ $eq: ["$lines.type", "credit"] }, "$lines.amount", 0],
+          },
+        },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        account: "$_id.account",
+        moduleScope: "$_id.moduleScope",
+        originModule: "$_id.originModule",
+        sourceType: "$_id.sourceType",
+        debit: 1,
+        credit: 1,
+      },
+    },
+    {
+      $facet: {
+        scoped: [{ $match: getJournalScopeFilter(moduleScope) }, sumByAccount],
+        company: [sumByAccount],
+      },
+    },
+  ]);
+
+  const toBalances = (rows = []) =>
+    new Map(
+      rows.map((row) => {
+        const accountId = String(row._id);
+        const debit = Number(row.debit || 0);
+        const credit = Number(row.credit || 0);
+        const balance =
+          normalBalanceByAccountId.get(accountId) === "credit"
+            ? credit - debit
+            : debit - credit;
+
+        return [accountId, Number(balance.toFixed(2))];
+      }),
+    );
+
+  return {
+    scoped: toBalances(totals.scoped),
+    company: toBalances(totals.company),
+  };
+};
+
 const attachScopedBalances = async ({ userId, accounts = [], moduleScope }) => {
   const plainAccounts = accounts.map((account) =>
     account.toObject ? account.toObject() : { ...account },
   );
-  const balanceMap = await getScopedBalanceMap({
-    userId,
-    accounts: plainAccounts,
-    moduleScope,
-  });
-  const companyBalanceMap = await getScopedBalanceMap({ userId, accounts: plainAccounts, moduleScope: 'all' });
-  const openingBalanceMap = await getManualOpeningBalanceMap({
-    userId,
-    accounts: plainAccounts,
-    moduleScope,
-  });
+  const [balanceMaps, openingBalanceMap] = await Promise.all([
+    getBalanceMaps({ userId, accounts: plainAccounts, moduleScope }),
+    getManualOpeningBalanceMap({
+      userId,
+      accounts: plainAccounts,
+      moduleScope,
+    }),
+  ]);
 
   return plainAccounts.map((account) => ({
     ...account,
     moduleScope: account.moduleScope || MODULE_SCOPES.TRADING,
-    balance: balanceMap.get(String(account._id)) || 0,
-    actualBalance: companyBalanceMap.get(String(account._id)) || 0,
+    balance: balanceMaps.scoped.get(String(account._id)) || 0,
+    actualBalance: balanceMaps.company.get(String(account._id)) || 0,
     manualOpeningBalance: openingBalanceMap.get(String(account._id)) || 0,
   }));
+};
+
+// The revision is the digest of the verified result itself, so every change is detected whatever wrote it
+// (this device, another device, a reversal or an offline synchronization).
+const sendRevision = (req, res, name, rows, head) => {
+  const context = digest(
+    JSON.stringify([
+      "accounts",
+      name,
+      req.user?.id,
+      req.actorId,
+      req.user?.accountRole,
+      req.user?.permissions,
+      { ...req.query, revision: undefined },
+    ]),
+  );
+
+  return sendCompact(
+    req,
+    res,
+    deltaPayload(rows, context, req.query.revision, head),
+  );
 };
 
 const findScopedAccount = async ({ id, userId, moduleScope }) => {
@@ -1098,6 +1229,10 @@ exports.getAccounts = async (req, res) => {
               (account) => Number(account.balance || 0) !== 0,
             )
           : scopedAccounts;
+
+    if (req.query.compact) {
+      return await sendRevision(req, res, "list", filteredAccounts);
+    }
 
     res.status(200).json(filteredAccounts);
   } catch (error) {
@@ -2189,7 +2324,7 @@ exports.getCashSummary = async (req, res) => {
       moduleScope,
     });
 
-    res.json({
+    const summary = {
       _id: scopedCashAccount._id,
       name: scopedCashAccount.name,
       balance: scopedCashAccount.balance || 0,
@@ -2199,7 +2334,13 @@ exports.getCashSummary = async (req, res) => {
       code: scopedCashAccount.code,
       normalBalance: scopedCashAccount.normalBalance,
       moduleScope: scopedCashAccount.moduleScope,
-    });
+    };
+
+    if (req.query.compact) {
+      return await sendRevision(req, res, "cash-summary", [summary]);
+    }
+
+    res.json(summary);
   } catch (err) {
     sendControllerError(res, err, "Cash summary error");
   }
@@ -2231,7 +2372,7 @@ exports.getBankSummary = async (req, res) => {
       0,
     );
 
-    res.json({
+    const summary = {
       totalBank: Number(totalBank.toFixed(2)),
       accounts: scopedBankAccounts.map((account) => ({
         _id: account._id,
@@ -2240,9 +2381,248 @@ exports.getBankSummary = async (req, res) => {
         actualBalance: account.actualBalance || 0,
         moduleScope: account.moduleScope,
       })),
-    });
+    };
+
+    if (req.query.compact) {
+      return await sendRevision(req, res, "bank-summary", [summary]);
+    }
+
+    res.json(summary);
   } catch (err) {
     sendControllerError(res, err, "Bank summary error");
+  }
+};
+
+const getEntryEffect = (entry, normalBalance) =>
+  String(normalBalance || "debit").toLowerCase() === "credit"
+    ? Number(entry.credit || 0) - Number(entry.debit || 0)
+    : Number(entry.debit || 0) - Number(entry.credit || 0);
+
+// The complete module-scoped history of the given accounts, oldest first, read with one journal query.
+const readAccountEntries = async ({ userId, accounts, moduleScope }) => {
+  const accountById = new Map(
+    accounts.map((account) => [String(account._id), account]),
+  );
+  const transactionQuery = {
+    createdBy: userId,
+    "lines.account": { $in: accounts.map(({ _id }) => toObjectId(_id)) },
+    isDeleted: false,
+    ...getJournalScopeFilter(moduleScope),
+  };
+  if (moduleScope === MODULE_SCOPES.TRAVEL) {
+    transactionQuery.isReversed = { $ne: true };
+    transactionQuery.isReversal = { $ne: true };
+  }
+
+  // Ordering is done once, below, with the same date/time/created/id rules the running balance uses.
+  const entries = await JournalEntry.find(transactionQuery)
+    .select(
+      [
+        "date",
+        "time",
+        "description",
+        "billNo",
+        "sourceType",
+        "originModule",
+        "moduleScope",
+        "invoiceId",
+        "invoiceModel",
+        "referenceId",
+        "paymentComponentId",
+        "customerId",
+        "supplierId",
+        "partyId",
+        "employeeId",
+        "isReversed",
+        "isReversal",
+        "reversalOf",
+        "lines",
+        "createdAt",
+      ].join(" "),
+    )
+    .lean();
+  const counterpartyName = await resolveCounterparties({ userId, entries });
+
+  const flatEntries = entries.flatMap((entry) => {
+    const lineIndexes = new Map();
+
+    return (entry.lines || []).flatMap((line) => {
+      const accountId = String(line.account || "");
+      const account = accountById.get(accountId);
+      if (!account) return [];
+
+      const lineIndex = lineIndexes.get(accountId) || 0;
+      lineIndexes.set(accountId, lineIndex + 1);
+
+      return [
+        {
+          _id: entry._id,
+          journalId: entry._id,
+          date: entry.date,
+          time: entry.time || "",
+          description: entry.description || "",
+          billNo: entry.billNo || "",
+          debit: line.type === "debit" ? Number(line.amount || 0) : 0,
+          credit: line.type === "credit" ? Number(line.amount || 0) : 0,
+          sourceType: entry.sourceType || "",
+          referenceType: entry.sourceType || "",
+          originModule: entry.originModule || "",
+          moduleScope: entry.moduleScope || "",
+          referenceId: entry.referenceId || entry.invoiceId || null,
+          invoiceId: entry.invoiceId || null,
+          invoiceModel: entry.invoiceModel || null,
+          paymentComponentId: entry.paymentComponentId || null,
+          customerId: entry.customerId || null,
+          supplierId: entry.supplierId || null,
+          partyId: entry.partyId || null,
+          isReversed: entry.isReversed === true,
+          isReversal: entry.isReversal === true,
+          reversalOf: entry.reversalOf || null,
+          paymentType: line.paymentType || "-",
+          counterpartyName: counterpartyName(entry, accountId),
+          accountName: account.name || "",
+          accountId: account._id,
+          accountModuleScope: account.moduleScope || MODULE_SCOPES.TRADING,
+          normalBalance: account.normalBalance || "debit",
+          createdAt: entry.createdAt,
+          lineIndex,
+        },
+      ];
+    });
+  });
+
+  return flatEntries.sort((left, right) => {
+    const dateDifference = new Date(left.date || 0).getTime() - new Date(right.date || 0).getTime();
+    if (dateDifference) return dateDifference;
+    const timeDifference = String(left.time || "").localeCompare(String(right.time || ""));
+    if (timeDifference) return timeDifference;
+    const createdDifference = new Date(left.createdAt || 0).getTime() - new Date(right.createdAt || 0).getTime();
+    if (createdDifference) return createdDifference;
+    const idDifference = String(left._id || "").localeCompare(String(right._id || ""));
+    if (idDifference) return idDifference;
+    return Number(left.lineIndex || 0) - Number(right.lineIndex || 0);
+  });
+};
+
+const packLedgerEntry = (entry) => [
+  entry._id,
+  entry.date,
+  entry.time,
+  entry.description,
+  entry.billNo,
+  entry.debit,
+  entry.credit,
+  entry.sourceType,
+  entry.originModule,
+  entry.moduleScope,
+  entry.referenceId,
+  entry.invoiceId,
+  entry.invoiceModel,
+  entry.paymentComponentId,
+  entry.customerId,
+  entry.supplierId,
+  entry.partyId,
+  (entry.isReversed ? 1 : 0) + (entry.isReversal ? 2 : 0),
+  entry.reversalOf,
+  entry.paymentType,
+  entry.accountId,
+  entry.createdAt,
+  entry.lineIndex,
+  entry.counterpartyName,
+];
+
+// Everything the Cash or Bank page needs in one request: the selectable accounts with verified balances, and the
+// complete history of either the selected account or, for the combined view, of every account in the view.
+exports.getAccountLedger = async (req, res) => {
+  try {
+    const userId = getUserId(req);
+    const moduleScope = getAccountScope(req.query);
+    const view = String(req.query.view || "");
+    const requestedId = String(req.query.accountId || "");
+
+    assertScopeEnabled(req, moduleScope);
+
+    if (!Object.hasOwn(LEDGER_VIEW_CATEGORIES, view)) {
+      throw makeHttpError("Ledger view must be cash or bank.", 400);
+    }
+
+    const query = {
+      userId,
+      category: { $in: LEDGER_VIEW_CATEGORIES[view] },
+      ...(moduleScope === MODULE_SCOPES.INSTALLMENTS
+        ? {}
+        : { isActive: { $ne: false } }),
+    };
+    applyAccountScopeFilter(query, moduleScope);
+
+    let accounts = await Account.find(query)
+      .select("name code category normalBalance moduleScope isActive")
+      .sort({ code: 1 })
+      .lean();
+    const requested = requestedId
+      ? accounts.find((account) => String(account._id) === requestedId)
+      : null;
+    const combined =
+      view === "bank"
+        ? !requested && accounts.length > 0
+        : !requestedId &&
+          moduleScope === MODULE_SCOPES.TRAVEL &&
+          accounts.length > 1;
+    let selected = requested;
+
+    if (!combined && !requestedId) {
+      if ([MODULE_SCOPES.TRAVEL, MODULE_SCOPES.WEAVING].includes(moduleScope)) {
+        selected = accounts[0];
+      } else {
+        // The same default as the cash summary: the first active cash account by name.
+        const sortKey = (account) => [String(account.name || ""), String(account._id)];
+        [selected] = accounts
+          .filter((account) => account.isActive !== false)
+          .sort((left, right) => {
+            const [leftName, leftId] = sortKey(left);
+            const [rightName, rightId] = sortKey(right);
+            if (leftName !== rightName) return leftName < rightName ? -1 : 1;
+            return leftId < rightId ? -1 : 1;
+          });
+        accounts = selected ? [selected] : [];
+      }
+    }
+
+    const targets = combined ? accounts : selected ? [selected] : [];
+    const [scopedAccounts, entries] = await Promise.all([
+      attachScopedBalances({ userId, accounts, moduleScope }),
+      targets.length
+        ? readAccountEntries({ userId, accounts: targets, moduleScope })
+        : [],
+    ]);
+
+    const effects = new Map();
+    for (const entry of entries) {
+      const id = String(entry.accountId);
+      effects.set(
+        id,
+        (effects.get(id) || 0) + getEntryEffect(entry, entry.normalBalance),
+      );
+    }
+    const openings = {};
+    for (const account of scopedAccounts) {
+      const id = String(account._id);
+      if (!targets.some((target) => String(target._id) === id)) continue;
+      openings[id] = Number(
+        (Number(account.balance || 0) - (effects.get(id) || 0)).toFixed(2),
+      );
+    }
+
+    return await sendRevision(req, res, "ledger", entries.map(packLedgerEntry), {
+      combined,
+      selectedId: selected ? String(selected._id) : "",
+      accounts: scopedAccounts,
+      openings,
+    });
+  } catch (err) {
+    console.error("Account ledger error:", err);
+
+    return sendControllerError(res, err, "Server error while fetching ledger");
   }
 };
 
@@ -2272,123 +2652,23 @@ exports.getAccountTransactions = async (req, res) => {
       });
     }
 
-    const accountObjectId = new mongoose.Types.ObjectId(accountId);
-
-    const transactionQuery = {
-      createdBy: userId,
-      "lines.account": accountObjectId,
-      isDeleted: false,
-      ...getJournalScopeFilter(moduleScope),
-    };
-    if (moduleScope === MODULE_SCOPES.TRAVEL) {
-      transactionQuery.isReversed = { $ne: true };
-      transactionQuery.isReversal = { $ne: true };
-    }
-
-    const [scopedAccount] = await attachScopedBalances({
-      userId,
-      accounts: [account],
-      moduleScope,
-    });
-
-    const transactions = await JournalEntry.find(transactionQuery)
-      .select(
-        [
-          "date",
-          "time",
-          "description",
-          "billNo",
-          "sourceType",
-          "originModule",
-          "moduleScope",
-          "invoiceId",
-          "invoiceModel",
-          "referenceId",
-          "paymentComponentId",
-          "customerId",
-          "supplierId",
-          "partyId",
-          "isReversed",
-          "isReversal",
-          "reversalOf",
-          "lines",
-          "createdAt",
-        ].join(" "),
-      )
-      .sort({
-        date: -1,
-        time: -1,
-        createdAt: -1,
-        _id: -1,
-      })
-      .lean();
-
-    const flatEntries = transactions.flatMap((entry) =>
-      (entry.lines || [])
-        .filter((line) => line.account?.toString() === accountId.toString())
-        .map((line, lineIndex) => {
-          const debit = line.type === "debit" ? Number(line.amount || 0) : 0;
-          const credit = line.type === "credit" ? Number(line.amount || 0) : 0;
-          const sourceReferenceId = entry.referenceId || entry.invoiceId || null;
-
-          return {
-            _id: entry._id,
-            journalId: entry._id,
-            date: entry.date,
-            time: entry.time || "",
-            description: entry.description || "",
-            billNo: entry.billNo || "",
-            debit,
-            credit,
-            sourceType: entry.sourceType || "",
-            referenceType: entry.sourceType || "",
-            originModule: entry.originModule || "",
-            moduleScope: entry.moduleScope || "",
-            referenceId: sourceReferenceId,
-            invoiceId: entry.invoiceId || null,
-            invoiceModel: entry.invoiceModel || null,
-            paymentComponentId: entry.paymentComponentId || null,
-            customerId: entry.customerId || null,
-            supplierId: entry.supplierId || null,
-            partyId: entry.partyId || null,
-            isReversed: entry.isReversed === true,
-            isReversal: entry.isReversal === true,
-            reversalOf: entry.reversalOf || null,
-            paymentType: line.paymentType || "-",
-            accountName: account.name || "",
-            accountId: account._id,
-            accountModuleScope: account.moduleScope || MODULE_SCOPES.TRADING,
-            normalBalance: account.normalBalance || "debit",
-            createdAt: entry.createdAt,
-            lineIndex,
-          };
-        }),
+    const [balanceMap, orderedEntries] = await Promise.all([
+      getScopedBalanceMap({ userId, accounts: [account], moduleScope }),
+      readAccountEntries({ userId, accounts: [account], moduleScope }),
+    ]);
+    const totalEffect = orderedEntries.reduce(
+      (sum, entry) => sum + getEntryEffect(entry, account.normalBalance),
+      0,
     );
-
-    const balanceDirection = String(account.normalBalance || "debit").toLowerCase();
-    const orderedEntries = flatEntries.sort((left, right) => {
-      const dateDifference = new Date(left.date || 0).getTime() - new Date(right.date || 0).getTime();
-      if (dateDifference) return dateDifference;
-      const timeDifference = String(left.time || "").localeCompare(String(right.time || ""));
-      if (timeDifference) return timeDifference;
-      const createdDifference = new Date(left.createdAt || 0).getTime() - new Date(right.createdAt || 0).getTime();
-      if (createdDifference) return createdDifference;
-      const idDifference = String(left._id || "").localeCompare(String(right._id || ""));
-      if (idDifference) return idDifference;
-      return Number(left.lineIndex || 0) - Number(right.lineIndex || 0);
-    });
-    const getEffect = (entry) => balanceDirection === "credit"
-      ? Number(entry.credit || 0) - Number(entry.debit || 0)
-      : Number(entry.debit || 0) - Number(entry.credit || 0);
-    const totalEffect = orderedEntries.reduce((sum, entry) => sum + getEffect(entry), 0);
-    let runningBalance = Number((Number(scopedAccount?.balance || 0) - totalEffect).toFixed(2));
+    let runningBalance = Number(
+      ((balanceMap.get(String(account._id)) || 0) - totalEffect).toFixed(2),
+    );
     const entriesWithBalance = orderedEntries.map((entry) => {
-      runningBalance = Number((runningBalance + getEffect(entry)).toFixed(2));
-      const row = {
-        ...entry,
-        runningBalance: Number(runningBalance.toFixed(2)),
-      };
-      return row;
+      runningBalance = Number(
+        (runningBalance + getEntryEffect(entry, account.normalBalance)).toFixed(2),
+      );
+
+      return { ...entry, runningBalance };
     });
 
     let responseEntries = entriesWithBalance;

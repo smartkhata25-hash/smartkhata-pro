@@ -483,6 +483,8 @@
   "addSupplier": "سپلائر شامل کریں",
 
   "saleInvoice": "سیل انوائس",
+  "return.saleShort": "سیل ریفنڈ",
+  "return.purchaseShort": "خریداری واپسی",
   "invoice.saleShort": "سیل",
   "purchaseInvoice": "خریداری انوائس",
   "saleRefund": "سیل ریفنڈ",
@@ -1551,6 +1553,7 @@
 
   "ledger.allDates": "تمام تاریخیں",
 
+  "date.allTime": "تمام مدت",
   "date.today": "آج",
   "date.yesterday": "گزشتہ روز",
   "date.thisWeek": "یہ ہفتہ",
@@ -2106,7 +2109,6 @@
   "reports.marginPercent": "مارجن %",
   "common.noDataFound": "کوئی ڈیٹا موجود نہیں",
   "reports.profitSummary": "منافع خلاصہ",
-  "reports.financialOverview": "مالی جائزہ اور تفصیل",
   "reports.salesBreakdown": "سیلز تفصیل",
   "reports.expenseBreakdown": "اخراجات تفصیل",
   "reports.cogsBreakdown": "لاگت تفصیل",
@@ -3547,6 +3549,7 @@
   "travel.settings.removeLogo": "لوگو ہٹائیں",
   "travel.settings.showLogoOnPrint": "پرنٹس پر لوگو دکھائیں",
   "travel.settings.showLogoOnPdf": "PDF پر لوگو دکھائیں",
+  "travel.settings.showLogoOnVoucherPrint": "پرنٹ پر لوگو دکھائیں (رسیدیں اور واؤچر)",
   "travel.settings.brandingSaved": "ٹریول برانڈنگ سیٹنگز محفوظ ہو گئیں۔",
   "travel.settings.brandingLoadFailed": "ٹریول برانڈنگ سیٹنگز لوڈ نہیں ہو سکیں۔",
   "travel.settings.brandingSaveFailed": "ٹریول برانڈنگ سیٹنگز محفوظ نہیں ہو سکیں۔",
@@ -5386,6 +5389,9 @@
   "accounts.periodOpeningBalance": "مدت کا ابتدائی بیلنس",
   "accounts.periodClosingBalance": "مدت کا اختتامی بیلنس",
   "accounts.filteredTotals": "فلٹر شدہ میزان",
+  "accounts.receivedPaid": "وصول / ادا",
+  "accounts.checkingLatest": "آخری تصدیق شدہ ڈیٹا دکھایا جا رہا ہے۔ تازہ اندراج چیک ہو رہے ہیں...",
+  "accounts.staleData": "ان اعداد کی تصدیق نہیں ہو سکی، یہ پرانے ہو سکتے ہیں۔",
   "accounts.filteredTotalsNote": "رقم جمع/نکالنا فلٹر کے مطابق ہے، بیلنس اصل تاریخی ترتیب کے مطابق ہے۔",
   "accounts.ownerNote": "نوٹ (اختیاری)",
   "accounts.saveTransaction": "ٹرانزیکشن محفوظ کریں",

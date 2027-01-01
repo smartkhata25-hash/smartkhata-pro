@@ -21,9 +21,11 @@ import ProductDropdown from '../ProductDropdown';
 import CategoryDropdown from '../CategoryDropdown';
 
 import { t } from '../../i18n/i18n';
+import { useTradingLocal } from '../../offline/tradingData';
 
-const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
-  const summaryRequestIdRef = useRef(0);
+const ProfitSummaryModal = ({ isOpen, onClose }) => {
+  const local = useTradingLocal();
+  const drawerRequestIdRef = useRef(0);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTitle, setDrawerTitle] = useState('');
@@ -32,7 +34,7 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
   const [loading, setLoading] = useState(false);
 
   const [quickFilter, setQuickFilter] = useState('this_month');
-  const [summaryData, setSummaryData] = useState(data);
+  const [summaryResult, setSummaryResult] = useState({ key: '', data: null, failed: false });
 
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -42,6 +44,14 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
 
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  const awaitingCustomDates = quickFilter === 'custom' && (!startDate || !endDate);
+
+  // A result is shown only for the filters it was requested with.
+  const summaryKey = [quickFilter, startDate, endDate, selectedProduct, selectedCategory].join('|');
+  const currentSummary = summaryResult.key === summaryKey ? summaryResult : null;
+  const summaryData = currentSummary?.data || null;
+  const summaryFailed = Boolean(currentSummary?.failed);
 
   useEffect(() => {
     if (!isOpen) {
@@ -53,15 +63,11 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) {
-      return;
+    if (!isOpen || awaitingCustomDates) {
+      return undefined;
     }
 
-    if (quickFilter === 'custom' && (!startDate || !endDate)) {
-      return;
-    }
-
-    const requestId = ++summaryRequestIdRef.current;
+    let cancelled = false;
 
     const loadSummary = async () => {
       try {
@@ -73,22 +79,37 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
           categoryId: selectedCategory,
         });
 
-        if (requestId !== summaryRequestIdRef.current) {
+        if (cancelled) {
           return;
         }
 
-        setSummaryData(response?.data || null);
+        const data = response?.data || null;
+        setSummaryResult({ key: summaryKey, data, failed: !data });
       } catch (error) {
-        if (requestId !== summaryRequestIdRef.current) {
+        if (cancelled) {
           return;
         }
 
         console.error('Profit summary load failed:', error);
+        setSummaryResult({ key: summaryKey, data: null, failed: true });
       }
     };
 
     loadSummary();
-  }, [quickFilter, isOpen, selectedProduct, selectedCategory, startDate, endDate]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    quickFilter,
+    isOpen,
+    selectedProduct,
+    selectedCategory,
+    startDate,
+    endDate,
+    awaitingCustomDates,
+    summaryKey,
+  ]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -140,9 +161,14 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
     setDrawerData([]);
     setDrawerTitle('');
     setDrawerType('');
+
+    return () => {
+      // Ignore a detail request that belongs to the previous filters or a closed modal.
+      drawerRequestIdRef.current += 1;
+    };
   }, [quickFilter, selectedProduct, selectedCategory, startDate, endDate]);
 
-  if (!isOpen || !summaryData) {
+  if (!isOpen) {
     return null;
   }
 
@@ -157,9 +183,11 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
   });
 
   const openDrawer = async (type) => {
-    if (quickFilter === 'custom' && (!startDate || !endDate)) {
+    if (awaitingCustomDates) {
       return;
     }
+
+    const requestId = ++drawerRequestIdRef.current;
 
     try {
       setLoading(true);
@@ -196,15 +224,25 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
         response = await getProductProfitability(activeFilters);
       }
 
+      if (requestId !== drawerRequestIdRef.current) {
+        return;
+      }
+
       setDrawerData(Array.isArray(response?.data) ? response.data : []);
     } catch (error) {
+      if (requestId !== drawerRequestIdRef.current) {
+        return;
+      }
+
       console.error('Profit detail load failed:', error);
 
       setDrawerData([]);
 
       alert(t('alerts.detailLoadFailed'));
     } finally {
-      setLoading(false);
+      if (requestId === drawerRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -221,6 +259,8 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
     setDrawerType('');
   };
 
+  const emptyValue = awaitingCustomDates || summaryFailed ? '—' : '...';
+
   const Row = ({ label, value, color = 'text-gray-800', clickable = false, onClick }) => (
     <button
       type="button"
@@ -233,7 +273,7 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
       <span className="text-sm font-medium text-gray-600">{label}</span>
 
       <span className={`text-sm font-bold ${color}`}>
-        {Number(value || 0).toFixed(0)}
+        {summaryData ? Number(value || 0).toFixed(0) : emptyValue}
       </span>
     </button>
   );
@@ -340,11 +380,7 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
         <div className="profit-summary-modal bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-fadeIn">
           {/* ================= HEADER ================= */}
           <div className="profit-summary-header flex items-center justify-between px-6 py-4 border-b border-gray-200">
-            <div className="min-w-0">
-              <h2 className="text-lg font-bold text-gray-800">{t('reports.profitSummary')}</h2>
-
-              <p className="text-xs text-gray-500 mt-1">{t('reports.financialOverview')}</p>
-            </div>
+            <h2 className="min-w-0 text-lg font-bold text-gray-800">{t('reports.profitSummary')}</h2>
 
             <button
               type="button"
@@ -373,6 +409,8 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
               }}
               className="profit-summary-control w-full border rounded-lg px-3 py-2 text-sm outline-none"
             >
+              <option value="all_time">{t('date.allTime')}</option>
+
               <option value="today">{t('date.today')}</option>
 
               <option value="this_month">{t('date.thisMonth')}</option>
@@ -454,16 +492,22 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
 
           {/* ================= SUMMARY ROWS ================= */}
           <div className="profit-summary-rows p-6 space-y-1">
+            {summaryFailed && (
+              <p role="alert" className="pb-2 text-sm text-red-600">
+                {t(local ? 'common.needsInternet' : 'alerts.detailLoadFailed')}
+              </p>
+            )}
+
             <Row
               label={t('reports.totalSales')}
-              value={summaryData.totalSales}
+              value={summaryData?.totalSales}
               clickable
               onClick={() => openDrawer('sales')}
             />
 
             <Row
               label={t('reports.cogs')}
-              value={summaryData.cogs}
+              value={summaryData?.cogs}
               color="text-red-500"
               clickable
               onClick={() => openDrawer('cogs')}
@@ -471,7 +515,7 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
 
             <Row
               label={t('reports.grossProfit')}
-              value={summaryData.grossProfit}
+              value={summaryData?.grossProfit}
               color="text-blue-600"
             />
 
@@ -479,7 +523,7 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
               <>
                 <Row
                   label={t('reports.expenses')}
-                  value={summaryData.operatingExpenses}
+                  value={summaryData?.operatingExpenses}
                   color="text-orange-500"
                   clickable
                   onClick={() => openDrawer('expense')}
@@ -487,15 +531,15 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
 
                 <Row
                   label={t('reports.netProfit')}
-                  value={summaryData.netProfit}
-                  color={summaryData.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}
+                  value={summaryData?.netProfit}
+                  color={Number(summaryData?.netProfit || 0) >= 0 ? 'text-green-600' : 'text-red-600'}
                 />
               </>
             )}
 
             <Row
               label={t('reports.productProfitability')}
-              value={summaryData.netProfit}
+              value={summaryData?.netProfit}
               color="text-purple-600"
               clickable
               onClick={() => openDrawer('products')}
@@ -507,6 +551,7 @@ const ProfitSummaryModal = ({ isOpen, onClose, data }) => {
       <ProfitDetailDrawer
         isOpen={drawerOpen}
         onClose={() => {
+          drawerRequestIdRef.current += 1;
           setDrawerOpen(false);
           setDrawerData([]);
         }}

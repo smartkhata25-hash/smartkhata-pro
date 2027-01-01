@@ -109,6 +109,51 @@ export function loadTradingLedger(type, id, dates = false, asOfDate = '') {
   return task;
 }
 
+const accountPrefix = '["accounts",';
+const accountKey = (path, params) => JSON.stringify(['accounts', path, params]);
+const joinWindow = 3000;
+
+// Accounts use the same bounded memory, session isolation and revision checks as the ledgers above.
+// The cached copy is unverified until loadAccountData() confirms its revision.
+export function peekAccountData(path, params) {
+  ledgerSession();
+  const snapshot = snapshots.get(accountKey(path, params));
+  return snapshot?.expires > Date.now() ? snapshot : null;
+}
+
+// After a local change an answer that is still on its way may be older than that change, so nobody may join it.
+export function forgetPendingAccounts() {
+  for (const key of Array.from(pending.keys())) if (key.startsWith(accountPrefix)) pending.delete(key);
+}
+
+export function loadAccountData(path, params) {
+  const current = ledgerSession();
+  const key = accountKey(path, params);
+  const joined = pending.get(key);
+  if (joined && Date.now() - joined.startedAt < joinWindow) return joined;
+  const previous = peekAccountData(path, params);
+  const task = axios.get(process.env.REACT_APP_API_BASE_URL + '/api/accounts' + path, {
+    headers: { Authorization: 'Bearer ' + localStorage.getItem('token') },
+    params: { ...params, compact: 1, revision: previous?.revision },
+  }).then(({ data }) => {
+    if (ledgerSession() !== current) throw new Error('ledger.unverified');
+    // A server without revisions answers with the plain result, which is complete but not cacheable.
+    if (!data?.revision) return { rows: Array.isArray(data) ? data : [data] };
+    let result = mergeLedger(previous, data);
+    if (data.head) result = { ...result, head: data.head };
+    remember(key, result);
+    return result;
+  }).catch(error => {
+    if (ledgerSession() === current && [401, 403, 404].includes(error.response?.status)) snapshots.clear();
+    throw error;
+  }).finally(() => {
+    if (pending.get(key) === task) pending.delete(key);
+  });
+  task.startedAt = Date.now();
+  pending.set(key, task);
+  return task;
+}
+
 export function unpackLedger(rows, type) {
   let balance = 0;
   const occurrences = new Map();

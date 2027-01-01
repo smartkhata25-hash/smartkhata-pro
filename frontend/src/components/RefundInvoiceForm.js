@@ -17,6 +17,7 @@ import {
   updatePrintSettings,
   resetPrintSettings,
 } from '../services/printSettingService';
+import './TradingReturnMobile.css';
 import ProductDropdown from './ProductDropdown';
 import useFormPersist from '../hooks/useFormPersist';
 import AttachmentViewerModal from './AttachmentViewerModal';
@@ -1163,11 +1164,26 @@ const RefundInvoiceForm = ({
         </div>
       )}
 
-      <div className="refund-invoice-form p-2 md:p-4 bg-white rounded shadow-md">
-        <div className="flex justify-between items-center mb-4">
+      <div className="refund-invoice-form trading-return-form p-2 md:p-4 bg-white rounded shadow-md">
+        <div className="ret-head flex justify-between items-center mb-4">
           <h2 className="text-xl font-semibold">
-            {id ? `✏️ ${t('purchase.editRefund')}` : `🔁 ${t('purchase.newRefund')}`}
+            {id ? (
+              `✏️ ${t('purchase.editRefund')}`
+            ) : (
+              <>
+                <span className="md:hidden">{t('return.saleShort')}</span>
+                <span className="hidden md:inline">{`🔁 ${t('purchase.newRefund')}`}</span>
+              </>
+            )}
           </h2>
+
+          <input
+            className="md:hidden border rounded bg-gray-100"
+            aria-label={t('purchase.refundBillNo')}
+            placeholder={t('purchase.refundBillNo')}
+            value={linked ? t('saleRefund.automatic') : billNo}
+            readOnly
+          />
 
           <button
             type="button"
@@ -1190,8 +1206,8 @@ const RefundInvoiceForm = ({
           </p>
         )}
         <fieldset disabled={sourcePending || (direct && !linked)} style={{ minWidth: 0 }}>
-        <div className="grid grid-cols-4 gap-2 mb-4">
-          <div className="relative">
+        <div className="ret-fields grid grid-cols-4 gap-2 mb-4">
+          <div className="ret-party relative">
             <input
               type="text"
               className="border p-1 text-sm w-full"
@@ -1227,31 +1243,31 @@ const RefundInvoiceForm = ({
 
           <input
             type="date"
-            className="border p-1 text-sm"
+            className="ret-date border p-1 text-sm"
             value={invoiceDate}
             onChange={(e) => setInvoiceDate(e.target.value)}
           />
           <input
             type="time"
-            className="border p-1 text-sm"
+            className="ret-time border p-1 text-sm"
             value={invoiceTime}
             onChange={(e) => setInvoiceTime(e.target.value)}
           />
           <input
-            className="border p-1 text-sm bg-gray-100"
+            className="ret-bill border p-1 text-sm bg-gray-100"
             placeholder={t('purchase.refundBillNo')}
             value={linked ? t('saleRefund.automatic') : billNo}
             readOnly
           />
 
           <input
-            className="border p-1 text-sm"
+            className="ret-phone border p-1 text-sm"
             placeholder={t('phone')}
             value={customerPhone}
             onChange={(e) => setCustomerPhone(e.target.value)}
           />
           <select
-            className="border p-1 text-sm"
+            className="ret-method border p-1 text-sm"
             value={refundMethod}
             onChange={(e) => setRefundMethod(e.target.value)}
           >
@@ -1260,7 +1276,7 @@ const RefundInvoiceForm = ({
           </select>
           {refundMethod === 'cash' && (
             <select
-              className="border p-1 text-sm"
+              className="ret-paytype border p-1 text-sm"
               value={paymentType}
               onChange={(e) => setPaymentType(e.target.value)}
             >
@@ -1272,7 +1288,7 @@ const RefundInvoiceForm = ({
 
           {refundMethod === 'cash' && (
             <select
-              className="border p-1 text-sm"
+              className="ret-account border p-1 text-sm"
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
             >
@@ -1286,13 +1302,13 @@ const RefundInvoiceForm = ({
           )}
 
           <textarea
-            className="border p-1 col-span-2 text-sm"
+            className="ret-notes border p-1 col-span-2 text-sm"
             placeholder={t('description')}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
 
-          <div className="col-span-2">
+          <div className="ret-files col-span-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -1316,7 +1332,7 @@ const RefundInvoiceForm = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={attachments.length >= 3}
-              className={`px-3 py-2 rounded-lg text-sm shadow ${
+              className={`hidden md:inline-block px-3 py-2 rounded-lg text-sm shadow ${
                 attachments.length >= 3
                   ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                   : 'bg-blue-600 text-white hover:bg-blue-700'
@@ -1401,10 +1417,17 @@ const RefundInvoiceForm = ({
         {!isOpeningRefund && (
           <div
             ref={scrollRef}
-            className="border overflow-y-auto mb-4"
+            className="ret-table-box border overflow-y-auto mb-4"
             style={{ maxHeight: '50vh', minHeight: '300px' }}
           >
-            <table className="w-full text-sm">
+            <table
+              className="ret-table w-full text-sm"
+              style={{
+                '--qty-ch': Math.max(1, ...displayItems.map(row => String(row.quantity || '').length)),
+                '--rate-ch': Math.max(1, ...displayItems.map(row => String(row.price || '').length)),
+                '--total-ch': Math.max(1, ...displayItems.map(row => String(row.total || '').length)),
+              }}
+            >
               <thead className="sticky top-0 bg-gray-100">
                 <tr>
                   <th className="p-2 border">{t('item')}</th>
@@ -1500,16 +1523,35 @@ const RefundInvoiceForm = ({
           </div>
         )}
 
+        <div className="ret-total md:hidden">
+          <span>{t('total')}</span>
+          <strong>{formatMoneyDisplay(totalAmount)}</strong>
+        </div>
+
         {local && <p role="status" className="mb-2 text-sm">{t('sales.offlineReturnScope')}</p>}
         {localPreview.modal}
-        <div className="sticky bottom-0 bg-white border-t py-3 flex flex-col md:flex-row md:justify-between md:items-center gap-2 px-4">
+        <div className="ret-actions sticky bottom-0 bg-white border-t py-3 flex flex-col md:flex-row md:justify-between md:items-center gap-2 px-4">
+          <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={attachments.length >= 3}
+              title={`Add Files (${attachments.length}/3)`}
+              aria-label={`Add Files (${attachments.length}/3)`}
+              className={`ret-attach md:hidden rounded-lg ${
+                attachments.length >= 3 ? 'bg-gray-300 text-gray-500' : 'bg-blue-600 text-white'
+              }`}
+            >
+              📎 {attachments.length}/3
+            </button>
           {/* LEFT SIDE — Find + Print + PDF */}
-          <div className="flex flex-wrap items-center gap-2 order-2 md:order-none">
+          <div className="ret-group flex flex-wrap items-center gap-2 order-2 md:order-none">
             {canViewRefunds && (local || canLink) && (
               <button
                 type="button"
                 disabled={saveLoading}
                 onClick={() => setShowSearchModal(true)}
+                title={t('findInvoice')}
+                aria-label={t('findInvoice')}
                 className="flex items-center gap-1 px-2 md:px-4 py-1.5 md:py-2 rounded-lg md:rounded-xl
 bg-gradient-to-r from-blue-700 to-blue-500
 text-white
@@ -1525,6 +1567,8 @@ shadow-md hover:shadow-lg"
               <button
                 type="button"
                 onClick={() => setShowHistoryModal(true)}
+                title={t('sales.previous')}
+                aria-label={t('sales.previous')}
                 className="md:hidden flex items-center gap-2 px-3 py-2 rounded-xl
     bg-yellow-600 text-white text-sm font-semibold shadow"
               >
@@ -1554,6 +1598,8 @@ shadow-md hover:shadow-lg"
                   replace: true,
                   state: { autoPrint: true, returnTo: '/create-sale' },
                 });              }}
+              title={t('print')}
+              aria-label={t('print')}
               className="flex items-center gap-1 px-2 md:px-3 py-1.5 md:py-2 rounded-lg md:rounded-xl
 bg-gradient-to-r from-gray-800 to-gray-600
 text-white
@@ -1561,7 +1607,7 @@ hover:from-black hover:to-gray-700
 transition-all duration-300 text-xs md:text-sm font-semibold
 shadow-md hover:shadow-lg"
             >
-              🖨 <span>{t('print')}</span>
+              🖨 <span className="hidden md:inline">{t('print')}</span>
             </button>
             <button
               type="button"
@@ -1644,12 +1690,17 @@ text-white transition-all duration-300 text-xs md:text-sm font-semibold shadow-m
                 pdfLoading ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
               }`}
             >
-              {pdfLoading ? `⏳ ${t('pdf.preparing')}` : `📄 ${t('pdf.download')}`}
+              <span className="md:hidden">
+                {pdfLoading ? '⏳' : '📄'} {t('pdf')}
+              </span>
+              <span className="hidden md:inline">
+                {pdfLoading ? `⏳ ${t('pdf.preparing')}` : `📄 ${t('pdf.download')}`}
+              </span>
             </button>
           </div>
 
           {/* RIGHT SIDE — Save Buttons */}
-          <div className="flex flex-wrap gap-2 justify-end order-3 md:order-none">
+          <div className="ret-group flex flex-wrap gap-2 justify-end order-3 md:order-none">
             {loadedRefundId && canDeleteRefunds && (
               <button
                 type="button"
@@ -1668,7 +1719,7 @@ text-white transition-all duration-300 text-xs md:text-sm font-semibold shadow-m
                   type="button"
                   disabled={saveLoading}
                   onClick={() => handleSubmit('close')}
-                  className={`px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
+                  className={`ret-save px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
     bg-gradient-to-r from-emerald-700 to-green-600
     text-white
     transition-all duration-300 font-semibold
@@ -1686,7 +1737,7 @@ text-white transition-all duration-300 text-xs md:text-sm font-semibold shadow-m
                   type="button"
                   disabled={saveLoading}
                   onClick={() => handleSubmit('new')}
-                  className={`px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
+                  className={`ret-save px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
     bg-gradient-to-r from-blue-700 to-indigo-600
     text-white
     transition-all duration-300 font-semibold
@@ -1706,7 +1757,7 @@ text-white transition-all duration-300 text-xs md:text-sm font-semibold shadow-m
               type="button"
               disabled={editLoading || saveLoading}
               onClick={direct ? () => navigate(-1) : handleRevert}
-              className="px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
+              className="ret-clear px-3 md:px-5 py-1.5 md:py-2 rounded-lg md:rounded-xl text-xs md:text-sm
 bg-gradient-to-r from-gray-600 to-gray-500
 text-white
 hover:from-gray-700 hover:to-gray-600
@@ -1717,7 +1768,7 @@ disabled:opacity-60 disabled:cursor-not-allowed"
               {editLoading ? '⏳ Loading...' : direct ? t('saleRefund.back') : id ? t('common.revert') : t('clear')}
             </button>
             {/* 💰 Total Amount */}
-            <div className="flex items-center gap-2 text-xs md:text-sm font-semibold text-gray-700 order-1 md:order-none">
+            <div className="hidden md:flex items-center gap-2 text-xs md:text-sm font-semibold text-gray-700 order-1 md:order-none">
               <span>{t('total')}:</span>
               <span className="bg-gray-100 px-2 py-1 rounded">{formatMoneyDisplay(totalAmount)}</span>
             </div>

@@ -110,6 +110,7 @@ const getSavedDesktopSidebarVisibility = () => {
 const TravelRightPanel = lazy(() => import('../components/travel/layout/TravelRightPanel'));
 const TravelReminderCenter = lazy(() => import('../components/travel/reminders/TravelReminderCenter'));
 const WeavingRightPanel = lazy(() => import('../components/weaving/layout/WeavingRightPanel'));
+const ProfitSummaryModal = lazy(() => import('../components/profit/ProfitSummaryModal'));
 const Optional = ({ children }) => <ChunkBoundary><Suspense fallback={null}>{children}</Suspense></ChunkBoundary>;
 
 const MainLayout = () => {
@@ -149,6 +150,10 @@ const MainLayout = () => {
   const [mobileRightPanelLocation, setMobileRightPanelLocation] = useState(null);
   const mobileCloseRef = useRef(null);
   const mobileTriggerRef = useRef(null);
+
+  // One Profit Summary, shared by the sidebar Reports item and the Dashboard Net Profit card.
+  const [isProfitSummaryOpen, setIsProfitSummaryOpen] = useState(false);
+  const openProfitSummary = useCallback(() => setIsProfitSummaryOpen(true), []);
 
   const [dashboardAlerts, setDashboardAlerts] = useState({
     lowStock: 0,
@@ -542,6 +547,7 @@ const MainLayout = () => {
 
   useEffect(() => {
     setIsPayrollSidebarRevealed(false);
+    setIsProfitSummaryOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
@@ -641,6 +647,7 @@ const MainLayout = () => {
     dashboardSummaryLoading,
     fetchDashboardSummary,
     refreshDashboard,
+    openProfitSummary,
 
     dashboardAlerts,
     fetchDashboardAlerts,
@@ -766,6 +773,7 @@ const MainLayout = () => {
           <Sidebar
             isSidebarOpen={isSidebarOpen}
             setIsSidebarOpen={setIsSidebarOpen}
+            onOpenProfitSummary={openProfitSummary}
             isDesktopSidebarVisible={isDesktopSidebarVisible}
             setIsDesktopSidebarVisible={(visible) => {
               if (isWeavingPayrollWorkspace && !isMobile) {
@@ -865,6 +873,11 @@ const MainLayout = () => {
           </section>
         </div>,
         document.body
+      )}
+      {isProfitSummaryOpen && (
+        <Optional>
+          <ProfitSummaryModal isOpen onClose={() => setIsProfitSummaryOpen(false)} />
+        </Optional>
       )}
       {isWeavingWorkspace && <WeavingFeedbackModal />}
     </div>

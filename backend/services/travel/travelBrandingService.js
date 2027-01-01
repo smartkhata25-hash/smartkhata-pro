@@ -35,6 +35,11 @@ const isLogoEnabledForOutput = (header = {}, outputType = OUTPUT_TYPES.PRINT) =>
   return header.showLogo === true;
 };
 
+// Receipts and vouchers always carry the saved logo in a PDF. On paper it is opt-in, and a preview shows the paper.
+const isVoucherLogoEnabled = (header = {}, outputType = OUTPUT_TYPES.PRINT) =>
+  Boolean(header.logoKey) &&
+  (outputType === OUTPUT_TYPES.PDF || header.showLogoOnVoucherPrint === true);
+
 const assertUserOwnedLogoKey = (logoKey, userId) => {
   const expectedPrefix = `users/${String(userId)}/print-logos/`;
 
@@ -62,11 +67,12 @@ const resolveTravelBranding = async ({
   printSetting,
   fileLoader = getFileBuffer,
   requireLogo = true,
+  isLogoEnabled = isLogoEnabledForOutput,
 }) => {
   const resolvedSetting = printSetting || (await loadTravelPrintSetting(userId));
   const documentSetting = resolvedSetting.travelInvoice || {};
   const header = documentSetting.header || {};
-  const logoEnabled = isLogoEnabledForOutput(header, outputType);
+  const logoEnabled = isLogoEnabled(header, outputType);
   let logoDataUrl = "";
 
   if (logoEnabled) {
@@ -115,10 +121,19 @@ const resolveTravelBranding = async ({
   };
 };
 
+const resolveTravelVoucherBranding = (options) =>
+  resolveTravelBranding({
+    ...options,
+    requireLogo: false,
+    isLogoEnabled: isVoucherLogoEnabled,
+  });
+
 module.exports = {
   OUTPUT_TYPES,
   isLogoEnabledForOutput,
+  isVoucherLogoEnabled,
   loadTravelPrintSetting,
   resolveTravelBranding,
+  resolveTravelVoucherBranding,
   _test: { assertUserOwnedLogoKey },
 };

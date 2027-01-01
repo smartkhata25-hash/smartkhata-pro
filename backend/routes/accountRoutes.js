@@ -138,6 +138,15 @@ router.get(
   accountController.getBalanceSnapshot,
 );
 
+// Returns balances and transactions together, so both permissions are required.
+router.get(
+  "/ledger",
+  authenticate,
+  accountPermission(PERMISSIONS.ACCOUNTS.VIEW, PERMISSIONS.INSTALLMENTS_ACCOUNTS.VIEW),
+  accountPermission(PERMISSIONS.ACCOUNTS.VIEW_TRANSACTIONS, PERMISSIONS.INSTALLMENTS_ACCOUNTS.VIEW_TRANSACTIONS),
+  accountController.getAccountLedger,
+);
+
 router.get(
   "/:id/transactions",
   authenticate,

@@ -27,12 +27,18 @@ function ledgerPayload(ledger, context, previous) {
     row.partyId, row.customerId, row.supplierId,
     ...(row.billBookNo ? [Boolean(row.refundBlocked), row.billBookNo] : row.refundBlocked ? [true] : []),
   ]);
+  return deltaPayload(rows, context, previous);
+}
+
+// `head` carries values that change with any row (balances), so they never invalidate the unchanged rows.
+function deltaPayload(rows, context, previous, head) {
   const hashes = rows.map(row => digest(JSON.stringify(row)));
-  const revision = digest(JSON.stringify([context, hashes]));
+  const meta = head === undefined ? {} : { head };
+  const revision = digest(JSON.stringify(head === undefined ? [context, hashes] : [context, hashes, head]));
   if (previous === revision) return { revision };
   const prior = manifests.get(context + previous);
   if (!manifests.has(context + revision)) remember(context + revision, hashes);
-  if (!prior) return { revision, rows };
+  if (!prior) return { revision, ...meta, rows };
 
   // Splice the changed middle only. Balances are derived locally so a backdate does not
   // invalidate the unchanged suffix. Indexes refer to this exact authenticated revision.
@@ -41,7 +47,7 @@ function ledgerPayload(ledger, context, previous) {
   let suffix = 0;
   while (suffix < Math.min(prior.length, hashes.length) - prefix &&
     prior[prior.length - suffix - 1] === hashes[hashes.length - suffix - 1]) suffix++;
-  return { revision, base: previous, prefix, suffix, rows: rows.slice(prefix, rows.length - suffix) };
+  return { revision, ...meta, base: previous, prefix, suffix, rows: rows.slice(prefix, rows.length - suffix) };
 }
 
 async function sendCompact(req, res, payload) {
@@ -69,4 +75,4 @@ async function sendLedger(req, res, type, entity, ledger) {
   return sendCompact(req, res, result);
 }
 
-module.exports = { digest, ledgerPayload, sendCompact, sendLedger };
+module.exports = { deltaPayload, digest, ledgerPayload, sendCompact, sendLedger };

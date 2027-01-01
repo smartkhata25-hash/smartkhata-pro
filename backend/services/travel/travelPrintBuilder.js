@@ -2,7 +2,8 @@ const {
   extractBusinessTime,
   formatBusinessDate,
 } = require("../../utils/businessDate");
-const { formatMoney: formatMoneyValue } = require("../../utils/money");
+const { amountInWords } = require("../../utils/amountInWords");
+const { formatMoney: formatMoneyValue, roundMoney } = require("../../utils/money");
 const { formatReferencesForDisplay } = require("../../utils/referenceDisplay");
 const {
   formatStayNights,
@@ -1148,137 +1149,297 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
   };
 };
 
+const PAYMENT_ACCOUNT_CATEGORIES = new Set(["cash", "bank", "online", "cheque", "wallet"]);
+
+const VOUCHER_LINE_LABELS = Object.freeze({
+  receive_payment: "Customer Payment",
+  pay_bill: "Vendor Payment",
+  travel_receive_payment_adjustment: "Discount Allowed",
+  receive_payment_discount: "Discount Allowed",
+  travel_vendor_payment_adjustment: "Discount Received",
+  travel_refund: "Customer Refund",
+  refund_payment: "Customer Refund",
+  travel_vendor_return: "Vendor Return",
+  purchase_return_payment: "Vendor Refund",
+});
+
+const isPaymentAccount = (account) =>
+  account?.type === "Asset" && PAYMENT_ACCOUNT_CATEGORIES.has(account.category);
+
+// System account names are stored in lower case; names with any capital letter are left as they are.
+const getAccountTitle = (account) => {
+  const name = getDisplayName(account);
+
+  return name && name === name.toLowerCase() ? humanize(name) : name;
+};
+
+const describeVoucherLine = (line, journal, adjustmentType) => {
+  const { account } = line;
+
+  if (isPaymentAccount(account)) {
+    const isReceived = line.type === "debit";
+
+    if (account.category === "cash") return isReceived ? "Cash Received" : "Cash Paid";
+    if (line.paymentType === "cheque") return isReceived ? "Cheque Received" : "Cheque Payment";
+    return isReceived ? "Bank Receipt" : "Bank Payment";
+  }
+  if (
+    adjustmentType === "additional_charges" &&
+    /_payment_adjustment$/.test(journal.sourceType || "")
+  ) {
+    return "Additional Charges";
+  }
+  if (account?.code === "TRAVEL_PENALTY_INCOME") return "Cancellation Penalty";
+
+  return VOUCHER_LINE_LABELS[journal.sourceType] || "";
+};
+
+// Presents the saved journal lines as they are; nothing is added or netted here.
+const buildVoucherAccounting = (journals, currency, adjustmentType = "none") => {
+  const totals = { debit: 0, credit: 0 };
+  const rows = (journals || []).filter(Boolean).flatMap((journal) =>
+    (journal.lines || []).map((line) => {
+      const amount = safeNumber(line.amount);
+
+      totals[line.type] += amount;
+      return {
+        account: getAccountTitle(line.account) || "Account unavailable",
+        description: describeVoucherLine(line, journal, adjustmentType),
+        debit: line.type === "debit" ? formatMoney(amount, currency) : "",
+        credit: line.type === "credit" ? formatMoney(amount, currency) : "",
+      };
+    }),
+  );
+
+  return rows.length
+    ? {
+        rows,
+        totalDebit: formatMoney(roundMoney(totals.debit), currency),
+        totalCredit: formatMoney(roundMoney(totals.credit), currency),
+      }
+    : null;
+};
+
+const buildVoucherAmount = (label, value, currency) => {
+  const amount = roundMoney(value);
+
+  return {
+    label,
+    value: `${String(currency).toUpperCase() === "PKR" ? "Rs. " : ""}${formatMoney(amount, currency)}`,
+    words: amountInWords(amount, currency),
+  };
+};
+
+const withValue = (rows) => rows.filter(({ value }) => cleanText(value));
+
+const isSameReference = (left, right) =>
+  cleanText(left).toLowerCase() === cleanText(right).toLowerCase();
+
+const isInternalId = (value) => /^[a-f\d]{24}$/i.test(cleanText(value));
+
+// A source saved on credit may have been settled later, so the settlement entries decide the method.
+const getSettlementMethod = (journals, sourceType, savedMethod) => {
+  const methods = new Set(
+    (journals || [])
+      .filter((journal) => journal.sourceType === sourceType)
+      .flatMap((journal) => journal.lines || [])
+      .map((line) => line.paymentType)
+      .filter(Boolean),
+  );
+
+  return methods.size ? [...methods].map(humanize).join(", ") : humanize(savedMethod);
+};
+
 const buildTravelPaymentReceiptPrint = (payment, printSetting) => {
   const isVendor = payment.documentType === "vendor";
   const currency = payment.currency || "PKR";
+  const receiptNumber = isInternalId(payment.receiptNumber) ? "" : payment.receiptNumber;
+  const reference = [receiptNumber, payment.invoiceNo].some((number) =>
+    isSameReference(number, payment.referenceNo),
+  ) || isInternalId(payment.referenceNo)
+    ? ""
+    : payment.referenceNo;
+  const adjustmentAmount = safeNumber(payment.adjustmentAmount);
+  const isAdditional = payment.adjustmentType === "additional_charges";
+  const accounting = buildVoucherAccounting(payment.journals, currency, payment.adjustmentType);
+  const summary = [];
+
+  if (adjustmentAmount > 0) {
+    if (isAdditional && safeNumber(payment.principalAmount) > 0) {
+      summary.push({
+        label: "Payment Before Charges",
+        value: formatMoney(payment.principalAmount, currency),
+      });
+    }
+    summary.push({
+      label: isAdditional
+        ? "Additional Charges"
+        : isVendor
+          ? "Discount Received"
+          : "Discount Allowed",
+      value: formatMoney(adjustmentAmount, currency),
+    });
+    if (!isAdditional && safeNumber(payment.balanceAdjustmentAmount) > 0) {
+      summary.push({
+        label: "Total Balance Adjusted",
+        value: formatMoney(payment.balanceAdjustmentAmount, currency),
+      });
+    }
+  }
 
   return {
     ...buildSharedTravelPrintShell(printSetting),
-    documentTitle: isVendor
-      ? "Travel Vendor Payment Receipt"
-      : "Travel Customer Payment Receipt",
-    documentInfo: {
-      number: payment.receiptNumber || payment.referenceNo || "",
-      date: formatDate(payment.date),
-      time: payment.time || "",
-      relatedInvoice: payment.invoiceNo || "",
-    },
-    party: {
-      label: isVendor ? "Vendor" : "Customer",
-      name: getName(payment.party, isVendor ? "Vendor" : "Customer"),
-      phone: payment.party?.phone || "",
-      email: payment.party?.email || "",
-    },
-    payment: {
-      amount: formatMoney(payment.amount, currency),
-      principalAmount: formatMoney(payment.principalAmount ?? payment.amount, currency),
-      actualCashAmount: formatMoney(payment.actualCashAmount ?? payment.amount, currency),
-      adjustmentType: humanize(payment.adjustmentType || "none"),
-      adjustmentAmount:
-        safeNumber(payment.adjustmentAmount) > 0
-          ? formatMoney(payment.adjustmentAmount, currency)
-          : null,
-      balanceAdjustmentAmount: formatMoney(
-        payment.balanceAdjustmentAmount ?? payment.principalAmount ?? payment.amount,
-        currency,
-      ),
-      method: humanize(payment.paymentMethod),
-      account: getAccountLabel(payment.paymentAccount),
-      reference: payment.referenceNo || payment.receiptNumber || "",
-      notes: payment.notes || "",
-      handledBy: payment.handledBy || "",
-    },
+    documentTitle: isVendor ? "PAYMENT VOUCHER" : "PAYMENT RECEIPT",
+    leftInfo: withValue([
+      {
+        label: isVendor ? "Paid To" : "Received From",
+        value: getDisplayName(payment.party, isVendor ? "Vendor" : "Customer"),
+      },
+      { label: "Phone", value: payment.party?.phone },
+      { label: "Payment Method", value: humanize(payment.paymentMethod) },
+      {
+        label: "Payment Account",
+        value: accounting ? "" : getAccountTitle(payment.paymentAccount),
+      },
+    ]),
+    rightInfo: withValue([
+      { label: "Receipt No", value: receiptNumber },
+      { label: "Date", value: formatDate(payment.date) },
+      { label: "Invoice No", value: payment.invoiceNo },
+      { label: "Reference No", value: reference },
+    ]),
+    accounting,
+    summary,
+    amount: buildVoucherAmount(
+      isVendor ? "Paid Amount" : "Received Amount",
+      payment.actualCashAmount ?? payment.amount,
+      currency,
+    ),
+    remarks: String(payment.notes || "").trim(),
+    signatures: isVendor
+      ? ["Paid By", "Receiver Signature"]
+      : ["Received By", "Authorized Signature"],
   };
 };
 
-const buildTravelRefundPrint = (refund, printSetting) => {
+const buildTravelRefundPrint = (refund, printSetting, journals = []) => {
   const currency = refund.baseCurrency || refund.originalInvoiceId?.baseCurrency || "PKR";
   const customer = refund.customer || refund.customerPartyId || refund.customerId;
+  const accounting = buildVoucherAccounting(journals, currency);
+  const paidBack = safeNumber(refund.paidBackAmount);
+  const customerRefund = safeNumber(refund.customerRefundAmount);
+  const summary = [];
+
+  if (safeNumber(refund.penaltyAmount) > 0) {
+    summary.push(
+      { label: "Gross Refund", value: formatMoney(refund.grossRefundAmount, currency) },
+      { label: "Penalty", value: formatMoney(refund.penaltyAmount, currency) },
+    );
+  }
+  if (paidBack > 0 && roundMoney(paidBack) !== roundMoney(customerRefund)) {
+    summary.push({ label: "Customer Refund", value: formatMoney(customerRefund, currency) });
+  }
 
   return {
     ...buildSharedTravelPrintShell(printSetting),
-    documentTitle: "Travel Refund",
-    documentInfo: {
-      number: refund.refundNumber || "",
-      date: formatDate(refund.refundDate),
-      time: refund.refundTime || "",
-      originalInvoice:
-        refund.originalInvoiceNumber ||
-        refund.originalInvoiceId?.invoiceNumber ||
-        refund.originalInvoiceId?.bookingNumber ||
-        "",
+    documentTitle: "REFUND VOUCHER",
+    leftInfo: withValue([
+      { label: "Refund To", value: getDisplayName(customer, "Customer") },
+      { label: "Phone", value: customer?.phone },
+      {
+        label: "Payment Method",
+        value: getSettlementMethod(journals, "refund_payment", refund.paymentType),
+      },
+      { label: "Payment Account", value: accounting ? "" : getAccountTitle(refund.accountId) },
+    ]),
+    rightInfo: withValue([
+      { label: "Refund No", value: refund.refundNumber },
+      { label: "Date", value: formatDate(refund.refundDate) },
+      {
+        label: "Invoice No",
+        value:
+          refund.originalInvoiceNumber ||
+          refund.originalInvoiceId?.invoiceNumber ||
+          refund.originalInvoiceId?.bookingNumber,
+      },
+    ]),
+    details: {
+      columns: ["Service", "Original Amount", "Refund Amount"],
+      rows: (refund.refundItems || []).map((item) => {
+        const type = humanize(item.itemType || "service");
+        const title = cleanText(item.title) || type;
+
+        return [
+          isSameReference(title, type) ? title : `${title} (${type})`,
+          formatMoney(item.originalAmount, currency),
+          formatMoney(item.refundAmount, currency),
+        ];
+      }),
     },
-    customer: {
-      name: getName(customer, "Customer"),
-      phone: customer?.phone || "",
-      email: customer?.email || "",
-    },
-    items: (refund.refundItems || []).map((item, index) => ({
-      index: index + 1,
-      title: item.title || humanize(item.itemType || "service"),
-      type: humanize(item.itemType || "service"),
-      originalAmount: formatMoney(item.originalAmount, currency),
-      refundAmount: formatMoney(item.refundAmount, currency),
-    })),
-    totals: {
-      grossRefundAmount: formatMoney(refund.grossRefundAmount, currency),
-      penaltyAmount:
-        safeNumber(refund.penaltyAmount) > 0
-          ? formatMoney(refund.penaltyAmount, currency)
-          : null,
-      customerRefundAmount: formatMoney(refund.customerRefundAmount, currency),
-      paidBackAmount:
-        safeNumber(refund.paidBackAmount) > 0
-          ? formatMoney(refund.paidBackAmount, currency)
-          : null,
-    },
-    payment: {
-      method: humanize(refund.paymentType),
-      account: getAccountLabel(refund.accountId),
-    },
-    notes: refund.notes || "",
+    accounting,
+    summary,
+    amount: paidBack > 0
+      ? buildVoucherAmount("Amount Paid Back", paidBack, currency)
+      : buildVoucherAmount("Refund Amount", customerRefund, currency),
+    remarks: String(refund.notes || "").trim(),
+    signatures: ["Authorized Signature", "Customer Signature"],
   };
 };
 
-const buildTravelVendorReturnPrint = (vendorReturn, printSetting) => {
+const buildTravelVendorReturnPrint = (vendorReturn, printSetting, journals = []) => {
   const currency =
     vendorReturn.baseCurrency || vendorReturn.originalInvoiceId?.baseCurrency || "PKR";
   const vendor = vendorReturn.vendor || vendorReturn.vendorPartyId || vendorReturn.vendorId;
+  const accounting = buildVoucherAccounting(journals, currency);
+  const received = safeNumber(vendorReturn.amountReceivedNow);
+  const detailColumns = [
+    ["Service", cleanText(vendorReturn.serviceLabel) || "Travel service"],
+    ...(safeNumber(vendorReturn.originalCost) > 0
+      ? [["Original Cost", formatMoney(vendorReturn.originalCost, currency)]]
+      : []),
+    ...(safeNumber(vendorReturn.vendorPenaltyAmount) > 0
+      ? [["Vendor Penalty", formatMoney(vendorReturn.vendorPenaltyAmount, currency)]]
+      : []),
+    ["Return Amount", formatMoney(vendorReturn.vendorReturnAmount, currency)],
+  ];
 
   return {
     ...buildSharedTravelPrintShell(printSetting),
-    documentTitle: "Travel Vendor Return",
-    documentInfo: {
-      number: vendorReturn.returnNumber || "",
-      date: formatDate(vendorReturn.returnDate),
-      time: vendorReturn.returnTime || "",
-      originalInvoice:
-        vendorReturn.originalInvoiceNumber ||
-        vendorReturn.originalInvoiceId?.invoiceNumber ||
-        vendorReturn.originalInvoiceId?.bookingNumber ||
-        "",
+    documentTitle: "VENDOR RETURN VOUCHER",
+    leftInfo: withValue([
+      { label: "Vendor", value: getDisplayName(vendor, "Vendor") },
+      { label: "Phone", value: vendor?.phone },
+      {
+        label: "Payment Method",
+        value: getSettlementMethod(journals, "purchase_return_payment", vendorReturn.paymentType),
+      },
+      {
+        label: "Payment Account",
+        value: accounting ? "" : getAccountTitle(vendorReturn.accountId),
+      },
+    ]),
+    rightInfo: withValue([
+      { label: "Return No", value: vendorReturn.returnNumber },
+      { label: "Date", value: formatDate(vendorReturn.returnDate) },
+      {
+        label: "Invoice No",
+        value:
+          vendorReturn.originalInvoiceNumber ||
+          vendorReturn.originalInvoiceId?.invoiceNumber ||
+          vendorReturn.originalInvoiceId?.bookingNumber,
+      },
+    ]),
+    details: {
+      columns: detailColumns.map(([label]) => label),
+      rows: [detailColumns.map(([, value]) => value)],
     },
-    vendor: {
-      name: getName(vendor, "Vendor"),
-      phone: vendor?.phone || "",
-      email: vendor?.email || "",
-    },
-    service: {
-      label: vendorReturn.serviceLabel || "Travel service",
-      originalCost: formatMoney(vendorReturn.originalCost, currency),
-      vendorReturnAmount: formatMoney(vendorReturn.vendorReturnAmount, currency),
-      vendorPenaltyAmount:
-        safeNumber(vendorReturn.vendorPenaltyAmount) > 0
-          ? formatMoney(vendorReturn.vendorPenaltyAmount, currency)
-          : null,
-      amountReceivedNow:
-        safeNumber(vendorReturn.amountReceivedNow) > 0
-          ? formatMoney(vendorReturn.amountReceivedNow, currency)
-          : null,
-      paymentMethod: humanize(vendorReturn.paymentType),
-      paymentAccount: getAccountLabel(vendorReturn.accountId),
-    },
-    notes: vendorReturn.notes || "",
+    accounting,
+    summary: [],
+    amount: received > 0
+      ? buildVoucherAmount("Amount Received", received, currency)
+      : buildVoucherAmount("Vendor Return Amount", vendorReturn.vendorReturnAmount, currency),
+    remarks: String(vendorReturn.notes || "").trim(),
+    signatures: ["Authorized Signature", "Vendor Signature"],
   };
 };
 

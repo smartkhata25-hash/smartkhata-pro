@@ -8,6 +8,7 @@ import {
 } from '../services/purchaseReturnService';
 import purchaseInvoiceService from '../services/purchaseInvoiceService';
 import { useNavigate, useParams } from 'react-router-dom';
+import './TradingReturnMobile.css';
 import ProductDropdown from './ProductDropdown';
 import PurchaseInvoiceSearchModal from './PurchaseInvoiceSearchModal';
 import AttachmentViewerModal from './AttachmentViewerModal';
@@ -803,13 +804,28 @@ const PurchaseReturnForm = ({ token }) => {
   };
 
   return (
-    <div className="p-4 bg-white rounded shadow-md">
+    <div className="trading-return-form p-4 bg-white rounded shadow-md">
       {local && <p role="status" className="mb-2 text-sm">{t('purchase.offlineReturnScope')}</p>}
       {preview.modal}
-      <div className="flex justify-between items-center mb-4">
+      <div className="ret-head flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold">
-          {id ? `✏️ ${t('purchase.editReturn')}` : `🔁 ${t('purchase.newReturn')}`}
+          {id ? (
+            `✏️ ${t('purchase.editReturn')}`
+          ) : (
+            <>
+              <span className="md:hidden">{t('return.purchaseShort')}</span>
+              <span className="hidden md:inline">{`🔁 ${t('purchase.newReturn')}`}</span>
+            </>
+          )}
         </h2>
+
+        <input
+          className="md:hidden border rounded"
+          aria-label={t('purchase.returnBillNo')}
+          placeholder={t('purchase.returnBillNo')}
+          value={billNo}
+          onChange={(e) => setBillNo(e.target.value)}
+        />
 
         {selectedProductId && (
           <button
@@ -822,8 +838,8 @@ const PurchaseReturnForm = ({ token }) => {
         )}
       </div>
 
-      <div className="grid grid-cols-4 gap-2 mb-4 relative">
-        <div className="relative">
+      <div className="ret-fields grid grid-cols-4 gap-2 mb-4 relative">
+        <div className="ret-party relative">
           <input
             type="text"
             className="border p-1 text-sm w-full"
@@ -859,34 +875,34 @@ const PurchaseReturnForm = ({ token }) => {
 
         <input
           type="date"
-          className="border p-1 text-sm"
+          className="ret-date border p-1 text-sm"
           value={returnDate}
           onChange={(e) => setReturnDate(e.target.value)}
         />
 
         <input
           type="time"
-          className="border p-1 text-sm"
+          className="ret-time border p-1 text-sm"
           value={returnTime}
           onChange={(e) => setReturnTime(e.target.value)}
         />
 
         <input
-          className="border p-1 text-sm"
+          className="ret-bill border p-1 text-sm"
           placeholder={t('purchase.returnBillNo')}
           value={billNo}
           onChange={(e) => setBillNo(e.target.value)}
         />
 
         <input
-          className="border p-1 text-sm"
+          className="ret-phone border p-1 text-sm"
           placeholder={t('phone')}
           value={supplierPhone || ''}
           onChange={(e) => setSupplierPhone(e.target.value)}
         />
 
         <select
-          className="border p-1 text-sm"
+          className="ret-method border p-1 text-sm"
           value={returnMethod}
           onChange={(e) => setReturnMethod(e.target.value)}
         >
@@ -897,7 +913,7 @@ const PurchaseReturnForm = ({ token }) => {
         {returnMethod === 'cash' && (
           <>
             <select
-              className="border p-1 text-sm"
+              className="ret-paytype border p-1 text-sm"
               value={paymentType}
               onChange={(e) => setPaymentType(e.target.value)}
             >
@@ -907,7 +923,7 @@ const PurchaseReturnForm = ({ token }) => {
             </select>
 
             <select
-              className="border p-1 text-sm"
+              className="ret-account border p-1 text-sm"
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
             >
@@ -922,13 +938,13 @@ const PurchaseReturnForm = ({ token }) => {
         )}
 
         <textarea
-          className="border p-1 col-span-2 text-sm"
+          className="ret-notes border p-1 col-span-2 text-sm"
           placeholder={t('description')}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
         />
 
-        <div className="col-span-2">
+        <div className="ret-files col-span-2">
           <div className="flex items-center gap-2 flex-wrap">
             <input
               ref={fileInputRef}
@@ -953,7 +969,7 @@ const PurchaseReturnForm = ({ token }) => {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={attachments.length >= 3}
-              className={`px-3 py-2 rounded-lg text-sm shadow ${
+              className={`hidden md:inline-block px-3 py-2 rounded-lg text-sm shadow ${
                 attachments.length >= 3
                   ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                   : 'bg-blue-600 text-white hover:bg-blue-700'
@@ -1041,10 +1057,17 @@ const PurchaseReturnForm = ({ token }) => {
         >
           <div
             ref={scrollRef}
-            className="border overflow-y-auto"
+            className="ret-table-box border overflow-y-auto"
             style={{ maxHeight: '50vh', minHeight: '300px' }}
           >
-            <table className="w-full text-sm">
+            <table
+              className="ret-table w-full text-sm"
+              style={{
+                '--qty-ch': Math.max(1, ...items.map(row => String(row.quantity || '').length)),
+                '--rate-ch': Math.max(1, ...items.map(row => String(row.price || '').length)),
+                '--total-ch': Math.max(1, ...items.map(row => String(row.total || '').length)),
+              }}
+            >
               <thead className="sticky top-0 bg-gray-100">
                 <tr>
                   <th className="p-2 border">{t('item')}</th>
@@ -1178,12 +1201,17 @@ const PurchaseReturnForm = ({ token }) => {
         </div>
       )}
 
-      <div className="sticky bottom-0 bg-white border-t py-3 flex justify-between items-center">
-        <div className="font-semibold text-lg">
+      <div className="ret-total md:hidden">
+        <span>{t('total')}</span>
+        <strong>{formatMoneyDisplay(totalAmount)}</strong>
+      </div>
+
+      <div className="ret-actions sticky bottom-0 bg-white border-t py-3 flex justify-between items-center">
+        <div className="hidden md:block font-semibold text-lg">
           {t('total')}: {formatMoneyDisplay(totalAmount)}
         </div>
 
-        <div className="flex gap-2">
+        <div className="ret-group flex gap-2">
           {loadedReturnId && canDeletePurchaseReturns && (
             <button
               type="button"
@@ -1201,17 +1229,17 @@ const PurchaseReturnForm = ({ token }) => {
               <button
                 type="button"
                 onClick={() => handleSubmit('close')}
-                className="btn btn-success"
+                className="ret-save btn btn-success"
               >
                 💾 {id ? t('updateClose') : t('saveClose')}
               </button>
 
-              <button type="button" onClick={() => handleSubmit('new')} className="btn btn-primary">
+              <button type="button" onClick={() => handleSubmit('new')} className="ret-save btn btn-primary">
                 💾 {t('saveNew')}
               </button>
             </>
           )}
-          <button onClick={handleRevert} className="btn btn-warning">
+          <button onClick={handleRevert} className="ret-clear btn btn-warning">
             {id ? `↩️ ${t('common.revert')}` : `🧹 ${t('clear')}`}
           </button>
 
@@ -1219,11 +1247,26 @@ const PurchaseReturnForm = ({ token }) => {
             <button
               type="button"
               onClick={() => setShowSearchModal(true)}
+              title={t('purchase.findInvoice')}
+              aria-label={t('purchase.findInvoice')}
               className="btn btn-secondary"
             >
-              🔍 {t('purchase.findInvoice')}
+              🔍<span className="hidden md:inline"> {t('purchase.findInvoice')}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={attachments.length >= 3}
+            title={`Add Files (${attachments.length}/3)`}
+            aria-label={`Add Files (${attachments.length}/3)`}
+            className={`ret-attach md:hidden rounded-lg ${
+              attachments.length >= 3 ? 'bg-gray-300 text-gray-500' : 'bg-blue-600 text-white'
+            }`}
+          >
+            📎 {attachments.length}/3
+          </button>
         </div>
       </div>
       {canViewPurchaseReturns && showSearchModal && (

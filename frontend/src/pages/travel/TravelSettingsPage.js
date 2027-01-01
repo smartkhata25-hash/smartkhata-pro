@@ -161,7 +161,10 @@ const TravelSettingsPage = () => {
     try {
       setBrandingLoading(true);
       setError('');
-      const header = { ...normalizedBrandingHeader, [field]: checked };
+      const header =
+        field === 'showLogoOnVoucherPrint'
+          ? { [field]: checked }
+          : { ...normalizedBrandingHeader, [field]: checked };
       const saved = await updatePrintSettings('travelInvoice', { header });
       setBranding(saved);
     } catch (saveError) {
@@ -344,6 +347,7 @@ const TravelSettingsPage = () => {
             {[
               ['showLogoOnPrint', 'travel.settings.showLogoOnPrint'],
               ['showLogoOnPdf', 'travel.settings.showLogoOnPdf'],
+              ['showLogoOnVoucherPrint', 'travel.settings.showLogoOnVoucherPrint'],
             ].map(([field, labelKey]) => (
               <label
                 key={field}

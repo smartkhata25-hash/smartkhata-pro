@@ -62,7 +62,7 @@ export default function RefundPage() {
     fetchSalesHistory(selectedCustomerId, selectedProductId);
   }, [selectedCustomerId, selectedProductId, fetchSalesHistory]);
   return (
-    <div className="w-full max-w-full overflow-x-hidden px-2 md:px-4">
+    <div className="w-full max-w-full overflow-x-hidden px-0 md:px-4">
       <div className="grid grid-cols-12 gap-2 md:gap-4">
         {/* 🟨 LEFT SIDE – Sales History Panel */}
         <div className="hidden md:block col-span-1 border rounded p-2 bg-gray-50 min-h-[600px]">

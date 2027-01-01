@@ -1,0 +1,222 @@
+/* Mobile-only layout for Sale Refund and Purchase Return. Desktop and print are not affected. */
+@media screen and (max-width: 767px) {
+  .trading-return-form {
+    padding: 4px 5px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .trading-return-form button[hidden] {
+    display: none !important;
+  }
+
+  /* Row 1: heading, bill number, header actions */
+  .trading-return-form .ret-head {
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .trading-return-form .ret-head h2 {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .trading-return-form .ret-head input {
+    flex: 1 1 60px;
+    width: 0;
+    min-width: 60px;
+    height: 32px !important;
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+  .trading-return-form .ret-head button {
+    flex: none;
+    height: 32px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  /* Party + Phone / Date + Time + Type / payment / Description */
+  .trading-return-form .ret-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .trading-return-form .ret-fields > * {
+    min-width: 0;
+  }
+  .trading-return-form .ret-fields input,
+  .trading-return-form .ret-fields select {
+    height: 34px !important;
+    padding: 2px 5px;
+    font-size: 12px;
+  }
+  .trading-return-form .ret-party {
+    order: 1;
+    flex: 1 1 calc(62% - 4px);
+  }
+  .trading-return-form .ret-party input {
+    width: 100%;
+    font-size: 13px;
+  }
+  .trading-return-form .ret-party ul {
+    z-index: 30;
+  }
+  .trading-return-form .ret-phone {
+    order: 2;
+    flex: 0 0 38%;
+  }
+  .trading-return-form .ret-fields input.ret-date {
+    order: 3;
+    flex: 0 0 104px;
+    width: 104px;
+    text-indent: 0;
+    padding: 2px 3px;
+  }
+  .trading-return-form .ret-fields input.ret-time {
+    order: 4;
+    flex: 0 0 90px;
+    width: 90px;
+    padding: 2px 3px;
+  }
+  .trading-return-form .ret-date::-webkit-calendar-picker-indicator,
+  .trading-return-form .ret-time::-webkit-calendar-picker-indicator {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    padding: 0;
+  }
+  .trading-return-form .ret-method {
+    order: 5;
+    flex: 1 1 0;
+  }
+  .trading-return-form .ret-paytype {
+    order: 6;
+    flex: 0 0 36%;
+  }
+  .trading-return-form .ret-account {
+    order: 7;
+    flex: 1 1 0;
+  }
+  .trading-return-form .ret-fields .ret-bill {
+    display: none;
+  }
+  .trading-return-form .ret-notes {
+    order: 8;
+    flex: 0 0 100%;
+    height: 34px;
+    min-height: 34px;
+    padding: 6px;
+    font-size: 12px;
+    resize: vertical;
+  }
+  .trading-return-form .ret-files {
+    order: 9;
+    flex: 0 0 100%;
+  }
+  .trading-return-form .ret-files:not(:has(.text-xs)) {
+    display: none;
+  }
+
+  /* Items: Item | Qty | Rate | Total, with the header above the scrolling rows */
+  .trading-return-form .ret-table-box {
+    isolation: isolate;
+    min-height: 220px !important;
+    overflow-x: auto;
+    margin-bottom: 0;
+  }
+  .trading-return-form .ret-table {
+    --ret-qty: max(clamp(40px, 12vw, 70px), calc(var(--qty-ch, 1) * 1ch + 8px));
+    --ret-rate: max(clamp(62px, 19vw, 130px), calc(var(--rate-ch, 1) * 1ch + 8px));
+    --ret-total: max(clamp(70px, 21vw, 150px), calc(var(--total-ch, 1) * 1ch + 8px));
+    table-layout: fixed;
+    min-width: calc(110px + var(--ret-qty) + var(--ret-rate) + var(--ret-total));
+    font-size: 12px;
+  }
+  .trading-return-form .ret-table thead {
+    z-index: 10;
+  }
+  .trading-return-form .ret-table th,
+  .trading-return-form .ret-table td {
+    padding: 1px;
+  }
+  .trading-return-form .ret-table th {
+    padding: 5px 1px;
+  }
+  .trading-return-form .ret-table th:nth-child(2) {
+    width: var(--ret-qty);
+  }
+  .trading-return-form .ret-table th:nth-child(3) {
+    width: var(--ret-rate);
+  }
+  .trading-return-form .ret-table th:nth-child(4) {
+    width: var(--ret-total);
+  }
+  .trading-return-form .ret-table input {
+    width: 100%;
+    min-width: 0;
+    height: 30px !important;
+    padding: 2px;
+    font-size: 12px;
+  }
+
+  .trading-return-form .ret-total {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 4px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #f3f4f6;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .trading-return-form .ret-total strong {
+    font-size: 17px;
+  }
+
+  /* Row 1: save buttons. Row 2: the other actions. */
+  .trading-return-form .ret-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 3px 4px;
+    margin-top: 4px;
+    padding: 6px 0;
+  }
+  .trading-return-form .ret-actions::after {
+    content: '';
+    order: 2;
+    flex-basis: 100%;
+  }
+  .trading-return-form .ret-group {
+    display: contents;
+  }
+  .trading-return-form .ret-actions button {
+    display: flex;
+    order: 3;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: auto;
+    min-width: 38px;
+    height: 40px;
+    margin: 0;
+    padding: 0 3px !important;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  .trading-return-form .ret-actions button:not(.ret-save):not(.ret-clear) {
+    order: 4;
+  }
+  .trading-return-form .ret-actions button.ret-attach {
+    order: 5;
+  }
+  .trading-return-form .ret-actions button.ret-save {
+    order: 1;
+    height: 44px;
+    font-weight: 700;
+  }
+}

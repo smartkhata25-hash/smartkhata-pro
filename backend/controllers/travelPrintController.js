@@ -27,6 +27,7 @@ const {
 const {
   OUTPUT_TYPES,
   resolveTravelBranding,
+  resolveTravelVoucherBranding,
 } = require("../services/travel/travelBrandingService");
 const { renderTravelInvoiceHtml } = require("../templates/travelInvoiceTemplate");
 const {
@@ -46,11 +47,21 @@ const sendHtml = (res, html) => {
   return res.send(html);
 };
 
-const sendPdf = async ({ res, html, filePrefix, documentNumber }) => {
-  const pdfBuffer = await generatePdfFromHtml(html, {
-    waitForImages: true,
-    requireImages: true,
-  });
+// The A5 page comes from the document's own @page rule; an unreadable logo is dropped instead of failing the PDF.
+const VOUCHER_PDF_OPTIONS = Object.freeze({
+  mediaType: "print",
+  waitForImages: true,
+  allowBrokenImages: true,
+});
+
+const sendPdf = async ({
+  res,
+  html,
+  filePrefix,
+  documentNumber,
+  pdfOptions = { waitForImages: true, requireImages: true },
+}) => {
+  const pdfBuffer = await generatePdfFromHtml(html, pdfOptions);
 
   res.set({
     "Content-Type": "application/pdf",
@@ -87,6 +98,32 @@ exports.getTravelBranding = async (req, res) => {
 
 const getPaymentLine = (journal, lineType) =>
   (journal.lines || []).find((line) => line.type === lineType) || {};
+
+const AUTO_PAYMENT_DESCRIPTION = /^Travel (?:Receive|Vendor) Payment\b/i;
+
+// Saved remarks only: descriptions generated at posting time are not remarks.
+const getPaymentRemarks = (payment) => {
+  const notes = String(payment?.notes || "").trim();
+  const description = String(payment?.description || "").trim();
+
+  return notes || (AUTO_PAYMENT_DESCRIPTION.test(description) ? "" : description);
+};
+
+// One query per document for the active entries of a saved source, with their accounts.
+const findVoucherJournals = ({ userId, referenceId, originModule, match }) =>
+  JournalEntry.find({
+    createdBy: userId,
+    referenceId,
+    originModule,
+    isDeleted: false,
+    isReversed: { $ne: true },
+    isReversal: { $ne: true },
+    ...match,
+  })
+    .select("sourceType lines")
+    .populate("lines.account", "name code category type")
+    .sort({ date: 1, time: 1, _id: 1 })
+    .lean();
 
 const getTravelBookingDocument = async ({
   req,
@@ -169,7 +206,7 @@ const getPaymentReceiptDocument = async ({
     },
   })
     .select(
-      "date time description billNo originModule referenceId paymentComponentId customerId supplierId partyId lines",
+      "date time description billNo sourceType originModule referenceId paymentComponentId customerId supplierId partyId lines",
     )
     .populate("customerId", "name phone email moduleScope")
     .populate("supplierId", "name phone email travelVendorType moduleScope")
@@ -184,9 +221,11 @@ const getPaymentReceiptDocument = async ({
   }
 
   const paymentLine = getPaymentLine(journal, isVendor ? "credit" : "debit");
-  const [standalonePayment, invoice] = await Promise.all([
+  const isStandalone =
     journal.originModule ===
-    (isVendor ? TRAVEL_VENDOR_PAYMENT_ORIGIN : TRAVEL_RECEIVE_PAYMENT_ORIGIN)
+    (isVendor ? TRAVEL_VENDOR_PAYMENT_ORIGIN : TRAVEL_RECEIVE_PAYMENT_ORIGIN);
+  const [standalonePayment, invoice, adjustmentJournals, { printSetting }] = await Promise.all([
+    isStandalone
       ? (isVendor ? PayBill : ReceivePayment)
           .findOne({
             _id: journal.referenceId,
@@ -229,6 +268,21 @@ const getPaymentReceiptDocument = async ({
           .populate("vendorPayments.accountId", "name code category type")
           .lean()
       : null,
+    isStandalone
+      ? findVoucherJournals({
+          userId,
+          referenceId: journal.referenceId,
+          originModule: journal.originModule,
+          match: {
+            sourceType: {
+              $in: isVendor
+                ? ["travel_vendor_payment_adjustment"]
+                : ["travel_receive_payment_adjustment", "receive_payment_discount"],
+            },
+          },
+        })
+      : [],
+    resolveTravelVoucherBranding({ userId, outputType }),
   ]);
 
   const invoicePaymentComponent = invoice && journal.paymentComponentId
@@ -263,21 +317,23 @@ const getPaymentReceiptDocument = async ({
     (isVendor ? invoice?.vendorPaymentType : invoice?.paymentType) ||
     paymentLine.paymentType ||
     "";
-  const documentNumber =
+  const receiptNumber =
     standalonePayment?.billNo ||
     journal.billNo ||
     invoice?.invoiceNumber ||
     invoice?.bookingNumber ||
-    id;
-  const { printSetting } = await resolveTravelBranding({ userId, outputType });
+    "";
+  const legacyDiscount =
+    Number(standalonePayment?.adjustmentAmount || 0) > 0
+      ? 0
+      : Number(standalonePayment?.discountAmount || 0);
   const built = buildTravelPaymentReceiptPrint(
     {
       documentType,
-      receiptNumber: documentNumber,
-      referenceNo:
-        standalonePayment?.reference || standalonePayment?.billNo || journal.billNo || "",
+      receiptNumber,
+      referenceNo: standalonePayment?.reference || "",
       date: standalonePayment?.date || journal.date,
-      time: standalonePayment?.time || journal.time || "",
+      journals: [journal, ...adjustmentJournals],
       party,
       invoiceNo: invoice?.invoiceNumber || invoice?.bookingNumber || "",
       paymentMethod,
@@ -289,12 +345,12 @@ const getPaymentReceiptDocument = async ({
       actualCashAmount: Number(
         standalonePayment?.actualCashAmount || paymentLine.amount || standalonePayment?.finalAmount || standalonePayment?.amount || 0,
       ),
-      adjustmentType: standalonePayment?.adjustmentType || "none",
-      adjustmentAmount: Number(standalonePayment?.adjustmentAmount || 0),
+      adjustmentType: legacyDiscount > 0 ? "discount" : standalonePayment?.adjustmentType || "none",
+      adjustmentAmount: legacyDiscount || Number(standalonePayment?.adjustmentAmount || 0),
       balanceAdjustmentAmount: Number(
         standalonePayment?.balanceAdjustmentAmount ?? standalonePayment?.amount ?? paymentLine.amount ?? 0,
       ),
-      notes: standalonePayment?.notes || standalonePayment?.description || journal.description || "",
+      notes: getPaymentRemarks(standalonePayment),
       currency: invoice?.baseCurrency || "PKR",
     },
     printSetting,
@@ -302,7 +358,7 @@ const getPaymentReceiptDocument = async ({
 
   return {
     html: renderTravelPaymentReceiptHtml(built, { autoPrint }),
-    documentNumber,
+    documentNumber: receiptNumber || id,
   };
 };
 
@@ -339,8 +395,22 @@ const getTravelRefundDocument = async ({
     });
   }
 
-  const { printSetting } = await resolveTravelBranding({ userId, outputType });
-  const built = buildTravelRefundPrint(refund, printSetting);
+  // Vendor recovery entries are internal and stay out of this customer document.
+  const [{ printSetting }, journals] = await Promise.all([
+    resolveTravelVoucherBranding({ userId, outputType }),
+    findVoucherJournals({
+      userId,
+      referenceId: refund._id,
+      originModule: "travel_refund",
+      match: {
+        $or: [
+          ...(refund.customerJournalEntryId ? [{ _id: refund.customerJournalEntryId }] : []),
+          { sourceType: "refund_payment" },
+        ],
+      },
+    }),
+  ]);
+  const built = buildTravelRefundPrint(refund, printSetting, journals);
 
   return {
     html: renderTravelRefundHtml(built, { autoPrint }),
@@ -379,8 +449,16 @@ const getTravelVendorReturnDocument = async ({
     });
   }
 
-  const { printSetting } = await resolveTravelBranding({ userId, outputType });
-  const built = buildTravelVendorReturnPrint(vendorReturn, printSetting);
+  const [{ printSetting }, journals] = await Promise.all([
+    resolveTravelVoucherBranding({ userId, outputType }),
+    findVoucherJournals({
+      userId,
+      referenceId: vendorReturn._id,
+      originModule: "travel_vendor_return",
+      match: { sourceType: { $in: ["travel_vendor_return", "purchase_return_payment"] } },
+    }),
+  ]);
+  const built = buildTravelVendorReturnPrint(vendorReturn, printSetting, journals);
 
   return {
     html: renderTravelVendorReturnHtml(built, { autoPrint }),
@@ -471,6 +549,7 @@ exports.generateTravelReceivePaymentReceiptPdf = async (req, res) => {
       html,
       filePrefix: "TravelReceivePaymentReceipt",
       documentNumber,
+      pdfOptions: VOUCHER_PDF_OPTIONS,
     });
   } catch (error) {
     return sendError(res, error, "Travel receive payment receipt PDF failed");
@@ -518,6 +597,7 @@ exports.generateTravelVendorPaymentReceiptPdf = async (req, res) => {
       html,
       filePrefix: "TravelVendorPaymentReceipt",
       documentNumber,
+      pdfOptions: VOUCHER_PDF_OPTIONS,
     });
   } catch (error) {
     return sendError(res, error, "Travel vendor payment receipt PDF failed");
@@ -560,6 +640,7 @@ exports.generateTravelRefundPdf = async (req, res) => {
       html,
       filePrefix: "TravelRefund",
       documentNumber,
+      pdfOptions: VOUCHER_PDF_OPTIONS,
     });
   } catch (error) {
     return sendError(res, error, "Travel refund PDF failed");
@@ -602,6 +683,7 @@ exports.generateTravelVendorReturnPdf = async (req, res) => {
       html,
       filePrefix: "TravelVendorReturn",
       documentNumber,
+      pdfOptions: VOUCHER_PDF_OPTIONS,
     });
   } catch (error) {
     return sendError(res, error, "Travel vendor return PDF failed");

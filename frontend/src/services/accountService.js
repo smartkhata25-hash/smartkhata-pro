@@ -2,6 +2,8 @@ import axios from 'axios';
 
 import { clearTravelCacheDomain, TRAVEL_CACHE_DOMAINS } from '../utils/travelMasterCache';
 import { invalidateInstallmentsAccountData } from '../utils/installmentsMasterCache';
+import { isOwner } from '../utils/permissionHelper';
+import { forgetPendingAccounts, loadAccountData, peekAccountData } from './tradingLedgerCache';
 
 const BASE_URL = process.env.REACT_APP_API_BASE_URL;
 const API_URL = `${BASE_URL}/api/accounts`;
@@ -104,6 +106,9 @@ const setCachedAccounts = (accounts, options = {}) => {
 };
 
 export const clearAccountsCache = () => {
+  // Kept revisions are always re-verified by the server; only answers still in flight could be outdated.
+  forgetPendingAccounts();
+
   Object.keys(localStorage)
     .filter(
       (key) =>
@@ -143,16 +148,39 @@ export const getAccounts = async (forceRefreshOrOptions = false, maybeOptions = 
     }
   }
 
-  const res = await axios.get(API_URL, authHeaders(params));
-  if (options.requireValidResponse && !Array.isArray(res.data)) {
+  // Always verified by the server; unchanged accounts are not downloaded again.
+  const { rows, revision } = await loadAccountData('', params);
+  const valid = Boolean(revision) || rows.every((account) => account?._id);
+  if (options.requireValidResponse && !valid) {
     throw new Error('Account list response is unavailable.');
   }
-  const data = Array.isArray(res.data) ? res.data : [];
+  const data = valid ? [...rows] : [];
 
   setCachedAccounts(data, options);
 
   return data;
 };
+
+// The last verified list of this session, for display while it is checked again. Staff wait for the check, because
+// their permission may have been withdrawn on another device.
+export const getCachedAccountList = (moduleScope) =>
+  isOwner() ? peekAccountData('', { moduleScope: normalizeModuleScope(moduleScope) })?.rows || null : null;
+
+const ledgerParams = ({ moduleScope, view, accountId }) => ({
+  moduleScope: normalizeModuleScope(moduleScope),
+  view,
+  ...(accountId ? { accountId } : {}),
+});
+
+// Accounts of the Cash or Bank view with the complete history of one account, or of all when none is selected.
+export const getAccountLedger = async (options) => {
+  const result = await loadAccountData('/ledger', ledgerParams(options));
+  if (!result.head) throw new Error('ledger.unverified');
+  return result;
+};
+
+export const getCachedAccountLedger = (options) =>
+  isOwner() ? peekAccountData('/ledger', ledgerParams(options)) : null;
 
 export const getValidPaymentAccounts = async (forceRefreshOrOptions = false, maybeOptions = {}) => {
   const options = {
@@ -352,39 +380,15 @@ export const updateOwnerTransaction = async (id, data, options = {}) => {
   return res.data;
 };
 
-export const getCashSummary = async (options = {}) => {
-  const normalizedOptions = normalizeOptions(options);
-  const res = await axios.get(
-    `${API_URL}/cash-summary`,
-    authHeaders({ moduleScope: normalizedOptions.moduleScope })
-  );
+const getSummary = async (path, options) => {
+  const { moduleScope } = normalizeOptions(options);
+  const { rows } = await loadAccountData(path, { moduleScope });
 
-  return res.data;
+  return rows[0];
 };
 
-export const getBankSummary = async (options = {}) => {
-  const normalizedOptions = normalizeOptions(options);
-  const res = await axios.get(
-    `${API_URL}/bank-summary`,
-    authHeaders({ moduleScope: normalizedOptions.moduleScope })
-  );
+export const getCashSummary = (options = {}) => getSummary('/cash-summary', options);
 
-  return res.data;
-};
-
-export const getAccountTransactions = async (accountId, params = {}) => {
-  if (!accountId) return [];
-
-  const normalizedParams = {
-    ...params,
-    moduleScope: normalizeModuleScope(params.moduleScope),
-  };
-  const res = await axios.get(
-    `${API_URL}/${accountId}/transactions`,
-    authHeaders(normalizedParams)
-  );
-
-  return Array.isArray(res.data) ? res.data : [];
-};
+export const getBankSummary = (options = {}) => getSummary('/bank-summary', options);
 
 export const getAllAccounts = getAccounts;

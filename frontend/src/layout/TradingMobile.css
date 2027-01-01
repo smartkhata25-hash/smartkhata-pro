@@ -109,14 +109,81 @@
     min-width: 100%;
   }
 
-  .trading-product-table__table th:first-child,
-  .trading-product-table__table td:first-child {
+  /* Item code disabled: the original mobile layout. */
+  .trading-product-table__table:not(.pt-coded) th:first-child,
+  .trading-product-table__table:not(.pt-coded) td:first-child {
     width: 180px !important;
     min-width: 180px;
     max-width: 220px;
   }
 
-  .trading-product-table__table td:first-child span {
+  .trading-product-table__table:not(.pt-coded) td:first-child span {
     overflow-wrap: anywhere;
+  }
+
+  /*
+   * Item code enabled: Code, Product, Cost, Price and Stock fill the screen;
+   * Actions sits just outside it and is reached by scrolling the table.
+   */
+  .trading-product-table__table.pt-coded {
+    --pt-actions: 56px;
+    width: calc(100% + var(--pt-actions));
+    font-size: 12px;
+  }
+
+  .trading-product-table__table.pt-coded th,
+  .trading-product-table__table.pt-coded td {
+    padding: 6px 2px;
+  }
+
+  .trading-product-table__table.pt-coded .pt-code {
+    width: clamp(36px, 10.5vw, 40px);
+    text-align: center;
+  }
+
+  /* Codes longer than the column wrap, so the full value stays visible. */
+  .trading-product-table__table.pt-coded .pt-code__text {
+    display: inline-block;
+    width: max-content;
+    max-width: 52px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Product takes whatever the other columns leave. */
+  .trading-product-table__table.pt-coded .pt-name {
+    width: auto;
+  }
+
+  .trading-product-table__table.pt-coded .pt-name__content {
+    min-width: 96px;
+    gap: 3px;
+    text-align: start;
+  }
+
+  .trading-product-table__table.pt-coded .pt-name__content > img,
+  .trading-product-table__table.pt-coded .pt-name__content > span:first-child:not(:last-child) {
+    flex: none;
+  }
+
+  .trading-product-table__table.pt-coded .pt-name__content > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .trading-product-table__table.pt-coded .pt-fit {
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  .trading-product-table__table.pt-coded .pt-money {
+    width: clamp(54px, 16.5vw, 65px);
+  }
+
+  .trading-product-table__table.pt-coded .pt-stock {
+    width: clamp(42px, 12vw, 50px);
+  }
+
+  .trading-product-table__table.pt-coded .pt-fit:last-child {
+    width: var(--pt-actions);
   }
 }

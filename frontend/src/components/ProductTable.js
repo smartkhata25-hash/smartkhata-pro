@@ -430,7 +430,7 @@ const ProductTable = ({ codeSettings, products, localInventory = false, syncStat
           minHeight: 0,
         }}
       >
-        <table className="trading-product-table__table w-full border text-sm">
+        <table className={`trading-product-table__table w-full border text-sm${!localInventory && codeSettings?.enabled ? ' pt-coded' : ''}`}>
           <thead
             style={{
               position: 'sticky',
@@ -440,20 +440,20 @@ const ProductTable = ({ codeSettings, products, localInventory = false, syncStat
             }}
           >
             <tr className="bg-gray-100 text-center">
-              {!localInventory && codeSettings?.enabled && <th className="border p-2 no-print">Code</th>}
-              <th className="border p-2 w-[380px]">{t('inventory.product')}</th>
+              {!localInventory && codeSettings?.enabled && <th className="pt-code border p-2 no-print">Code</th>}
+              <th className="pt-name border p-2 w-[380px]">{t('inventory.product')}</th>
 
               {!isMobile && <th className="border p-2 w-36">{t('inventory.category')}</th>}
               {!isMobile && <th className="border p-2 w-24">{t('inventory.rack')}</th>}
               {!isMobile && <th className="border p-2">{t('common.description')}</th>}
               {!isMobile && <th className="border p-2">{t('inventory.unit')}</th>}
-              {canViewProductCost && <th className="border p-2">{t('inventory.cost')}</th>}
+              {canViewProductCost && <th className="pt-fit pt-money border p-2">{t('inventory.cost')}</th>}
 
-              <th className="border p-2">{t('price')}</th>
+              <th className="pt-fit pt-money border p-2">{t('price')}</th>
 
-              <th className={`border p-2 ${isMobile ? 'w-12' : 'w-24'}`}>{t('inventory.stock')}</th>
+              <th className={`pt-fit pt-stock border p-2 ${isMobile ? 'w-12' : 'w-24'}`}>{t('inventory.stock')}</th>
 
-              <th className="border p-2 no-print w-20">{t('common.actions')}</th>
+              <th className="pt-fit border p-2 no-print w-20">{t('common.actions')}</th>
             </tr>
           </thead>
 
@@ -481,9 +481,9 @@ const ProductTable = ({ codeSettings, products, localInventory = false, syncStat
                   }
                 }}
               >
-                {!localInventory && codeSettings?.enabled && <td className="border p-2 no-print">{p.itemCode}</td>}
-                <td className={`border p-2 ${isMobile ? 'w-2/4' : 'w-[340px]'}`}>
-                  <div className="flex items-center gap-2">
+                {!localInventory && codeSettings?.enabled && <td className="pt-code border p-2 no-print"><span className="pt-code__text">{p.itemCode}</span></td>}
+                <td className={`pt-name border p-2 ${isMobile ? 'w-2/4' : 'w-[340px]'}`}>
+                  <div className="pt-name__content flex items-center gap-2">
                     {p.image?.url ? (
                       <img
                         src={p.image.url}
@@ -533,16 +533,16 @@ const ProductTable = ({ codeSettings, products, localInventory = false, syncStat
                 {!isMobile && <td className="border p-2 w-24">{p.rackNo || '-'}</td>}
                 {!isMobile && <td className="border p-2">{p.description || '-'}</td>}
                 {!isMobile && <td className="border p-2">{p.unit}</td>}
-                {canViewProductCost && <td className="border p-2">{p.unitCost}</td>}
-                <td className="border p-2">{p.salePrice}</td>
+                {canViewProductCost && <td className="pt-fit pt-money border p-2">{p.unitCost}</td>}
+                <td className="pt-fit pt-money border p-2">{p.salePrice}</td>
                 <td
-                  className={`border p-2 ${isMobile ? 'w-12' : 'w-24'}`}
+                  className={`pt-fit pt-stock border p-2 ${isMobile ? 'w-12' : 'w-24'}`}
                   style={unverifiedStock ? { color: '#9ca3af' } : undefined}
                   title={unverifiedStock ? t('inventory.unverifiedStock') : undefined}
                 >
                   {p.stock}
                 </td>
-                <td className="border p-2 no-print w-20">
+                <td className="pt-fit border p-2 no-print w-20">
                   <div className="flex justify-center gap-2">
                     {isMobile ? (
                       <>

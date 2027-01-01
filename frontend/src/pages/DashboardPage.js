@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 
-import ProfitSummaryModal from '../components/profit/ProfitSummaryModal';
 import { t } from '../i18n/i18n';
 import PermissionGuard from '../components/PermissionGuard';
 import { hasPermission } from '../utils/permissionHelper';
@@ -19,8 +18,13 @@ const DashboardPage = () => {
   const navigate = useNavigate();
   const local = useTradingLocal();
 
-  const { dashboardSummary, dashboardSummaryLoading, fetchDashboardSummary, refreshDashboard } =
-    useOutletContext();
+  const {
+    dashboardSummary,
+    dashboardSummaryLoading,
+    fetchDashboardSummary,
+    refreshDashboard,
+    openProfitSummary,
+  } = useOutletContext();
 
   const canViewSummaryCards = hasPermission('dashboard.summary_cards');
 
@@ -32,8 +36,6 @@ const DashboardPage = () => {
     }
   });
 
-  const [showProfitModal, setShowProfitModal] = useState(false);
-  const [profitData, setProfitData] = useState(null);
   const [currentAccountBalances, setCurrentAccountBalances] = useState({
     totalCash: null,
     totalBank: null,
@@ -320,10 +322,7 @@ font-medium h-[36px]"
             title={t('netProfit')}
             value={local ? null : summary.netProfit}
             accent={Number(summary.netProfit || 0) >= 0 ? 'bg-green-500' : 'bg-red-500'}
-            onClick={() => {
-              setProfitData(summary);
-              setShowProfitModal(true);
-            }}
+            onClick={openProfitSummary}
           />
         </div>
       )}
@@ -406,12 +405,6 @@ font-medium h-[36px]"
           />
         </div>
       </div>
-
-      <ProfitSummaryModal
-        isOpen={showProfitModal}
-        onClose={() => setShowProfitModal(false)}
-        data={profitData}
-      />
     </div>
   );
 };

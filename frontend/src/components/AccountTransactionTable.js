@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { formatWeavingDate } from '../utils/weaving/dateDisplay';
 import { FaFilePdf, FaPrint } from 'react-icons/fa';
+import WindowedRows from './WindowedRows';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 import { buildTravelRouteState } from '../utils/travelContext';
@@ -22,6 +24,19 @@ import {
   resolveTransactionSource,
   TRANSACTION_SOURCE_REASONS,
 } from '../utils/transactionSourceResolver';
+
+const MOBILE_WIDTH = 768;
+const MOBILE_PRINT_HOLD = 60 * 1000;
+
+const getRowKey = (txn, index) =>
+  `${txn._id || txn.referenceId || index}-${txn.accountId || ''}-${txn.lineIndex ?? ''}-${txn.date || ''}-${txn.time || ''}-${txn.debit || 0}-${txn.credit || 0}`;
+
+// Mobile cards only: dd/mm/yy of the business date.
+const formatCompactDate = (date) => {
+  if (!date || Number.isNaN(new Date(date).getTime())) return '-';
+  const [year, month, day] = getBusinessDateInputValue(date).split('-');
+  return `${day}/${month}/${year.slice(-2)}`;
+};
 
 const AccountTransactionTable = ({
   transactions = [],
@@ -44,6 +59,51 @@ const AccountTransactionTable = ({
   const [startDate, setStartDate] = useState(accountFilters.get('accountFrom') || '');
   const [endDate, setEndDate] = useState(accountFilters.get('accountTo') || '');
   const [navigationFeedback, setNavigationFeedback] = useState(null);
+  const [isMobile, setIsMobile] = useState(window.innerWidth < MOBILE_WIDTH);
+  const [printing, setPrinting] = useState(false);
+
+  // One cash account needs no account or payment-type label on every row; a combined list still names the account.
+  const showSource = !isCashView || Boolean(selectedAccount?.isCombined);
+  const showPaymentType = !isCashView;
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < MOBILE_WIDTH);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // The screen renders only nearby rows; print and PDF always receive the complete filtered list.
+  useEffect(() => {
+    let timer;
+    const beforePrint = () => {
+      clearTimeout(timer);
+      flushSync(() => setPrinting(true));
+    };
+    const afterPrint = () => {
+      // Mobile browsers may report the end before the preview has read the page.
+      timer = setTimeout(() => setPrinting(false), window.innerWidth < MOBILE_WIDTH ? MOBILE_PRINT_HOLD : 0);
+    };
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
+    };
+  }, []);
+
+  // Same module, same page: only the last part of the address changes. The selected account belongs to the page being
+  // left, so it is not carried over.
+  const openAccountView = (view) => {
+    if (view === (isCashView ? 'cash' : 'bank')) return;
+    const scope = new URLSearchParams(location.search).get('moduleScope');
+    navigate(location.pathname.replace(/\/(cash|bank)$/, `/${view}`) + (scope ? `?moduleScope=${encodeURIComponent(scope)}` : ''));
+  };
+
+  const printTransactions = () => {
+    flushSync(() => setPrinting(true));
+    window.print();
+  };
 
   const getSafeNumber = (value) => {
     const number = Number(value);
@@ -192,6 +252,7 @@ const AccountTransactionTable = ({
         const searchableText = [
           txn.description,
           txn.billNo,
+          txn.counterpartyName,
           txn.accountName,
           txn.paymentType,
           txn.referenceType,
@@ -214,8 +275,7 @@ const AccountTransactionTable = ({
       result = result.filter((txn) => getSafeNumber(txn.credit) > 0);
     }
 
-    result.sort(compareAccountTransactionsChronologically);
-
+    // Already chronological: filtering keeps the order of transactionsWithBalances.
     return result;
   }, [periodTransactions, searchText, typeFilter]);
 
@@ -241,6 +301,8 @@ const AccountTransactionTable = ({
     );
   }, [filtered, isInstallmentsScoped]);
 
+  // Date, time, bill number, received/paid and description, plus the optional labels.
+  const leadingColumns = 5 + (showSource ? 1 : 0) + (showPaymentType ? 1 : 0);
   const normalBalance = selectedAccount?.normalBalance || 'debit';
   const priorPeriodTransactions = startDate
     ? transactionsWithBalances.filter((transaction) => {
@@ -355,78 +417,155 @@ const AccountTransactionTable = ({
   };
 
   const renderMobileTransactionCard = (txn, index) => {
-    const rowKey = `${txn._id || txn.referenceId || index}-${txn.date || ''}-${
-      txn.time || ''
-    }-${txn.debit || 0}-${txn.credit || 0}`;
-
     const resolution = resolveTransaction(txn);
     const isClickable = Boolean(resolution.route || resolution.reason);
+    const billNo = displayBillNo(txn.billNo);
+    const description = displayDescription(txn.description);
+    const name = txn.counterpartyName || '';
+    const title = !name || description.toLowerCase().includes(name.toLowerCase())
+      ? description
+      : description === '-' ? name : `${description} — ${name}`;
+    const badges = [
+      showSource && selectedAccount?.isCombined ? txn.accountName : '',
+      showPaymentType && txn.paymentType !== '-' ? txn.paymentType : '',
+    ].filter(Boolean);
 
     return (
+      <div key={getRowKey(txn, index)} className="pb-2">
       <article
-        key={rowKey}
         onClick={() => {
           if (isClickable) {
             handleTransactionClick(txn);
           }
         }}
-        className={`w-full min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-gradient-to-br from-white via-white to-slate-50 p-3 shadow-sm ${
+        className={`w-full min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-gradient-to-br from-white via-white to-slate-50 p-2.5 shadow-sm ${
           isClickable ? 'cursor-pointer transition active:bg-blue-50' : ''
         }`}
       >
-        <div className="flex min-w-0 items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="break-words text-sm font-extrabold leading-5 text-slate-950">
-              {displayBillNo(txn.billNo) || displayDescription(txn.description)}
-            </p>
-
-            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
-              {isWeavingScoped ? formatWeavingDate(txn.date) : formatBusinessDateForDisplay(txn.date)}
-              {txn.time ? ` - ${txn.time}` : ''}
-            </p>
-          </div>
-
-          <span className="shrink-0 rounded-full border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 shadow-sm">
-            {txn.paymentType || '-'}
-          </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          {billNo && (
+            <p className="min-w-0 break-words text-sm font-extrabold leading-5 text-slate-950">{billNo}</p>
+          )}
+          {badges.map((badge) => (
+            <span key={badge} className="min-w-0 break-words rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700">
+              {badge}
+            </span>
+          ))}
+          <p className="ml-auto shrink-0 text-[11px] font-semibold text-slate-500">
+            {formatCompactDate(txn.date)}
+            {txn.time ? ` - ${txn.time}` : ''}
+          </p>
         </div>
 
-        <p className="mt-2 break-words text-xs font-medium leading-5 text-slate-600">
-          {displayDescription(txn.description)}
-        </p>
+        <p className="mt-1 break-words text-[13px] font-semibold leading-5 text-slate-700">{title}</p>
 
-        <div className="mt-2 grid min-w-0 grid-cols-3 gap-2">
-          <div className="min-w-0 rounded-lg border border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-100/70 p-2">
+        <div className="mt-2 grid min-w-0 grid-cols-3 gap-1.5">
+          <div className="min-w-0 rounded-lg border border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-100/70 px-1.5 py-1">
             <p className="break-words text-[9px] font-extrabold uppercase leading-4 text-emerald-700">
               {moneyInLabel}
             </p>
 
-            <p className="mt-0.5 break-words text-sm font-extrabold text-emerald-700">
+            <p className="break-words text-[clamp(11px,3.5vw,14px)] font-extrabold leading-5 text-emerald-700">
               {getSafeNumber(txn.debit) > 0 ? displayMoney(txn.debit) : '-'}
             </p>
           </div>
 
-          <div className="min-w-0 rounded-lg border border-rose-100 bg-gradient-to-br from-rose-50 to-red-100/70 p-2">
+          <div className="min-w-0 rounded-lg border border-rose-100 bg-gradient-to-br from-rose-50 to-red-100/70 px-1.5 py-1">
             <p className="break-words text-[9px] font-extrabold uppercase leading-4 text-rose-700">
               {moneyOutLabel}
             </p>
 
-            <p className="mt-0.5 break-words text-sm font-extrabold text-rose-700">
+            <p className="break-words text-[clamp(11px,3.5vw,14px)] font-extrabold leading-5 text-rose-700">
               {getSafeNumber(txn.credit) > 0 ? displayMoney(txn.credit) : '-'}
             </p>
           </div>
 
-          <div className="min-w-0 rounded-lg border border-blue-100 bg-gradient-to-br from-blue-50 to-slate-100/70 p-2">
+          <div className="min-w-0 rounded-lg border border-blue-100 bg-gradient-to-br from-blue-50 to-slate-100/70 px-1.5 py-1">
             <p className="break-words text-[9px] font-extrabold uppercase leading-4 text-blue-700">
               {t('accounts.balance')}
             </p>
 
-            <p className={`mt-0.5 break-words text-sm font-extrabold ${getBalanceTextClass(txn.runningBalance)}`}>
+            <p className={`break-words text-[clamp(11px,3.5vw,14px)] font-extrabold leading-5 ${getBalanceTextClass(txn.runningBalance)}`}>
               {displayMoney(txn.runningBalance)}
             </p>
           </div>
         </div>
       </article>
+      </div>
+    );
+  };
+
+  const renderDesktopRow = (txn, index) => {
+    const resolution = resolveTransaction(txn);
+    const isClickable = Boolean(resolution.route || resolution.reason);
+
+    return (
+      <tr
+        key={getRowKey(txn, index)}
+        onClick={() => {
+          if (isClickable) {
+            handleTransactionClick(txn);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (isClickable && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            handleTransactionClick(txn);
+          }
+        }}
+        tabIndex={isClickable ? 0 : undefined}
+        role={isClickable ? 'button' : undefined}
+        title={isClickable ? 'Open related entry' : undefined}
+        className={`border-b border-slate-200 transition ${
+          index % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
+        } ${
+          isClickable
+            ? 'cursor-pointer hover:bg-blue-50 focus:bg-blue-50 focus:outline-none'
+            : 'hover:bg-sky-50/60'
+        }`}
+      >
+        <td className={`${cellClass} whitespace-nowrap`}>
+          {isWeavingScoped ? formatWeavingDate(txn.date) : formatBusinessDateForDisplay(txn.date)}
+        </td>
+
+        <td className={cellClass}>{txn.time || '-'}</td>
+
+        <td className={cellClass}>
+          <span
+            className={
+              isClickable && txn.billNo
+                ? 'font-semibold text-blue-700 underline underline-offset-2'
+                : ''
+            }
+          >
+            {displayBillNo(txn.billNo) || '-'}
+          </span>
+        </td>
+
+        {showSource && <td className={cellClass}>{txn.accountName || '-'}</td>}
+
+        {showPaymentType && <td className={cellClass}>
+          <span className="inline-flex rounded-full border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+            {txn.paymentType || '-'}
+          </span>
+        </td>}
+
+        <td className={`${cellClass} font-semibold`}>{txn.counterpartyName || '-'}</td>
+
+        <td className={cellClass}>{displayDescription(txn.description)}</td>
+
+        <td className={`${cellClass} whitespace-nowrap ${moneyAlignClass}`}>
+          {renderClickableAmount(txn, txn.debit, 'in')}
+        </td>
+
+        <td className={`${cellClass} whitespace-nowrap ${moneyAlignClass}`}>
+          {renderClickableAmount(txn, txn.credit, 'out')}
+        </td>
+
+        <td className={`${cellClass} whitespace-nowrap ${moneyAlignClass} font-extrabold ${getBalanceTextClass(txn.runningBalance)}`}>
+          {displayMoney(txn.runningBalance)}
+        </td>
+      </tr>
     );
   };
 
@@ -451,9 +590,10 @@ const AccountTransactionTable = ({
       {/* ================= SUMMARY ================= */}
       <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[300px_minmax(0,1fr)]">
         <div className={accountInfoCardClass}>
+          <div className="flex min-w-0 items-center gap-2">
           {accounts.length > 1 ? (
             <select
-              className="h-9 w-full min-w-0 rounded-lg border border-cyan-200 bg-white px-3 text-sm font-semibold leading-normal text-slate-800 outline-none shadow-sm focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
+              className="h-9 w-full min-w-0 flex-1 rounded-lg border border-cyan-200 bg-white px-3 text-sm font-semibold leading-normal text-slate-800 outline-none shadow-sm focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
               value={selectedAccount?._id || ''}
               onChange={onAccountChange}
             >
@@ -464,10 +604,30 @@ const AccountTransactionTable = ({
               ))}
             </select>
           ) : (
-            <div className="break-words text-sm font-extrabold text-slate-900">
+            <div className="min-w-0 flex-1 break-words text-sm font-extrabold text-slate-900">
               {getAccountDisplayName(selectedAccount)}
             </div>
           )}
+          {(isCashView || isBankView) && (
+            <div className="flex shrink-0 gap-1 print:hidden">
+              {[['cash', 'Cash', isCashView], ['bank', 'Bank', isBankView]].map(([view, label, active]) => (
+                <button
+                  key={view}
+                  type="button"
+                  onClick={() => openAccountView(view)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`h-8 whitespace-nowrap rounded-lg border px-2.5 text-xs font-bold shadow-sm transition ${
+                    active
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          </div>
 
           {selectedAccount ? (
             isTravelScoped ? (
@@ -641,7 +801,7 @@ const AccountTransactionTable = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={printTransactions}
               title={t('common.print')}
               aria-label={t('common.print')}
               className="flex h-9 w-full items-center justify-center rounded-lg border border-indigo-600 bg-gradient-to-br from-indigo-500 to-indigo-700 text-sm text-white shadow-sm transition active:scale-95"
@@ -651,7 +811,7 @@ const AccountTransactionTable = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={printTransactions}
               title={t('common.pdf')}
               aria-label={t('common.pdf')}
               className="flex h-9 w-full items-center justify-center rounded-lg border border-rose-600 bg-gradient-to-br from-rose-500 to-red-700 text-sm text-white shadow-sm transition active:scale-95"
@@ -725,7 +885,7 @@ const AccountTransactionTable = ({
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={printTransactions}
             title={t('common.print')}
             aria-label={t('common.print')}
             className="flex h-10 w-10 items-center justify-center rounded-lg border border-indigo-600 bg-gradient-to-br from-indigo-500 to-indigo-700 text-base text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
@@ -735,7 +895,7 @@ const AccountTransactionTable = ({
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={printTransactions}
             title={t('common.pdf')}
             aria-label={t('common.pdf')}
             className="flex h-10 w-10 items-center justify-center rounded-lg border border-rose-600 bg-gradient-to-br from-rose-500 to-red-700 text-base text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
@@ -772,100 +932,37 @@ const AccountTransactionTable = ({
       ) : (
         <>
           {/* ================= DESKTOP TABLE ================= */}
-          <div className="hidden min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:flex md:flex-col print:block print:h-auto print:overflow-visible">
+          {(!isMobile || printing) && <div className="hidden min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:flex md:flex-col print:block print:h-auto print:overflow-visible">
             <div className="min-h-0 flex-1 overflow-auto print:h-auto print:overflow-visible">
-              <table className="w-full min-w-[1200px] border-collapse text-sm print:min-w-0 print:text-[9px]">
+              <table className={`w-full table-fixed border-collapse text-sm print:min-w-0 print:text-[9px] ${showSource ? 'min-w-[1280px]' : 'min-w-[1080px]'}`}>
+                <colgroup>
+                  {(showSource
+                    ? ['9%', '6%', '9%', '11%', ...(showPaymentType ? ['8%'] : []), '14%', null, '9.5%', '9.5%', '10%']
+                    : ['10.5%', '7%', '10%', '19%', null, '11%', '11%', '11.5%']
+                  ).map((width, index) => <col key={index} style={width ? { width } : undefined} />)}
+                </colgroup>
                 <thead className="sticky top-0 z-20 bg-gradient-to-r from-slate-100 via-sky-50 to-slate-100">
                   <tr>
                     <th className={headerClass}>{t('date')}</th>
                     <th className={headerClass}>{t('time')}</th>
                     <th className={headerClass}>{t('billNo')}</th>
-                    <th className={headerClass}>{t('ledger.source')}</th>
-                    <th className={headerClass}>{t('ledger.paymentType')}</th>
-                    <th className={`${headerClass} min-w-[280px]`}>{t('description')}</th>
-                    <th className={`${headerClass} text-right`}>{moneyInLabel}</th>
-                    <th className={`${headerClass} text-right`}>{moneyOutLabel}</th>
-                    <th className={`${headerClass} text-right`}>{t('accounts.balance')}</th>
+                    {showSource && <th className={headerClass}>{t('ledger.source')}</th>}
+                    {showPaymentType && <th className={headerClass}>{t('ledger.paymentType')}</th>}
+                    <th className={headerClass}>{t('accounts.receivedPaid')}</th>
+                    <th className={headerClass}>{t('description')}</th>
+                    <th className={`${headerClass} ${moneyAlignClass}`}>{moneyInLabel}</th>
+                    <th className={`${headerClass} ${moneyAlignClass}`}>{moneyOutLabel}</th>
+                    <th className={`${headerClass} ${moneyAlignClass}`}>{t('accounts.balance')}</th>
                   </tr>
                 </thead>
 
-                <tbody>
-                  {filtered.map((txn, index) => {
-                    const rowKey = `${
-                      txn._id || txn.referenceId || index
-                    }-${txn.date || ''}-${txn.time || ''}-${txn.debit || 0}-${txn.credit || 0}`;
-
-                    const resolution = resolveTransaction(txn);
-                    const isClickable = Boolean(resolution.route || resolution.reason);
-
-                    return (
-                      <tr
-                        key={rowKey}
-                        onClick={() => {
-                          if (isClickable) {
-                            handleTransactionClick(txn);
-                          }
-                        }}
-                        onKeyDown={(event) => {
-                          if (isClickable && (event.key === 'Enter' || event.key === ' ')) {
-                            event.preventDefault();
-                            handleTransactionClick(txn);
-                          }
-                        }}
-                        tabIndex={isClickable ? 0 : undefined}
-                        role={isClickable ? 'button' : undefined}
-                        title={isClickable ? 'Open related entry' : undefined}
-                        className={`border-b border-slate-200 transition ${
-                          index % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
-                        } ${
-                          isClickable
-                            ? 'cursor-pointer hover:bg-blue-50 focus:bg-blue-50 focus:outline-none'
-                            : 'hover:bg-sky-50/60'
-                        }`}
-                      >
-                        <td className={cellClass}>
-                          {isWeavingScoped ? formatWeavingDate(txn.date) : formatBusinessDateForDisplay(txn.date)}
-                        </td>
-
-                        <td className={cellClass}>{txn.time || '-'}</td>
-
-                        <td className={cellClass}>
-                          <span
-                            className={
-                              isClickable && txn.billNo
-                                ? 'font-semibold text-blue-700 underline underline-offset-2'
-                                : ''
-                            }
-                          >
-                            {displayBillNo(txn.billNo) || '-'}
-                          </span>
-                        </td>
-
-                        <td className={cellClass}>{txn.accountName || '-'}</td>
-
-                        <td className={cellClass}>
-                          <span className="inline-flex rounded-full border border-slate-200 bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
-                            {txn.paymentType || '-'}
-                          </span>
-                        </td>
-
-                        <td className={cellClass}>{displayDescription(txn.description)}</td>
-
-                        <td className={`${cellClass} whitespace-nowrap text-right`}>
-                          {renderClickableAmount(txn, txn.debit, 'in')}
-                        </td>
-
-                        <td className={`${cellClass} whitespace-nowrap text-right`}>
-                          {renderClickableAmount(txn, txn.credit, 'out')}
-                        </td>
-
-                        <td className={`${cellClass} whitespace-nowrap text-right font-extrabold ${getBalanceTextClass(txn.runningBalance)}`}>
-                          {displayMoney(txn.runningBalance)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
+                <WindowedRows
+                  as="tbody"
+                  rows={filtered}
+                  renderRow={renderDesktopRow}
+                  colSpan={leadingColumns + 3}
+                  showAll={printing}
+                />
 
                 <tfoot className="sticky bottom-0 z-10">
                   <tr className="bg-gradient-to-r from-slate-100 via-blue-50 to-slate-100">
@@ -882,7 +979,7 @@ const AccountTransactionTable = ({
                     </td>
 
                     <td
-                      colSpan={3}
+                      colSpan={leadingColumns - 3}
                       className="border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold text-slate-800"
                     >
                       {isInstallmentsScoped
@@ -890,25 +987,25 @@ const AccountTransactionTable = ({
                         : t('accounts.filteredTotals')}
                     </td>
 
-                    <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold text-emerald-700">
+                    <td className={`whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 font-extrabold text-emerald-700 ${moneyAlignClass}`}>
                       {displayMoney(summary.moneyIn)}
                     </td>
 
-                    <td className="whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold text-rose-700">
+                    <td className={`whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 font-extrabold text-rose-700 ${moneyAlignClass}`}>
                       {displayMoney(summary.moneyOut)}
                     </td>
 
-                    <td className={`whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 text-right font-extrabold ${getBalanceTextClass(periodClosingBalance)}`}>
+                    <td className={`whitespace-nowrap border-t-2 border-slate-300 px-3 py-2 font-extrabold ${moneyAlignClass} ${getBalanceTextClass(periodClosingBalance)}`}>
                       {displayMoney(periodClosingBalance)}
                     </td>
                   </tr>
                 </tfoot>
               </table>
             </div>
-          </div>
+          </div>}
 
           {/* ================= MOBILE CARDS ================= */}
-          <div className="min-w-0 space-y-2 md:hidden">
+          {isMobile && <div className="min-w-0 space-y-2 md:hidden print:hidden">
             <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-sky-100 bg-gradient-to-r from-sky-50 to-cyan-50 px-3 py-2">
               <p className="min-w-0 text-[11px] font-semibold text-slate-600">
                 Showing <span className="font-extrabold text-slate-900">{filtered.length}</span> of{' '}
@@ -928,8 +1025,8 @@ const AccountTransactionTable = ({
               </div>
             </div>
 
-            {filtered.map(renderMobileTransactionCard)}
-          </div>
+            <WindowedRows rows={filtered} renderRow={renderMobileTransactionCard} estimate={124} />
+          </div>}
         </>
       )}
       {navigationFeedback && (
@@ -951,9 +1048,12 @@ const AccountTransactionTable = ({
   );
 };
 
-const headerClass =
-  'border border-slate-200 bg-transparent px-3 py-2.5 text-left font-extrabold text-slate-700 whitespace-nowrap';
+// Money In, Money Out and Balance: centered on screen, right-aligned in print and PDF as before.
+const moneyAlignClass = 'text-center print:text-right';
 
-const cellClass = 'border-x border-slate-200 px-3 py-2 text-slate-700';
+const headerClass =
+  'border border-slate-200 bg-transparent px-3 py-2.5 text-left font-extrabold leading-tight text-slate-700';
+
+const cellClass = 'break-words border-x border-slate-200 px-3 py-2 text-slate-700';
 
 export default AccountTransactionTable;

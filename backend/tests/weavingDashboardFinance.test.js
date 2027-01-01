@@ -133,14 +133,16 @@ test("Weaving account API returns cumulative opening and movement balances in te
   t.mock.method(JournalEntry, "find", (filter) => findFixture(journals.filter((row) => matches(filter, row))));
   t.mock.method(JournalEntry, "aggregate", async (stages) => {
     assert.equal(stages[0].$match.date, undefined);
-    const lines = journals.filter((row) => matches(stages[0].$match, row))
-      .flatMap((row) => row.lines)
-      .filter((line) => matches(stages[2].$match, { lines: line }));
-    return [cash, bank].map((account) => ({
-      _id: account._id,
-      debit: lines.filter((line) => line.account.equals(account._id)).reduce((sum, line) => sum + line.amount, 0),
-      credit: 0,
-    }));
+    const totals = (scopeFilter) => {
+      const lines = journals.filter((row) => matches(stages[0].$match, row) && matches(scopeFilter, row))
+        .flatMap((row) => row.lines);
+      return [cash, bank].map((account) => ({
+        _id: account._id,
+        debit: lines.filter((line) => line.account.equals(account._id)).reduce((sum, line) => sum + line.amount, 0),
+        credit: 0,
+      }));
+    };
+    return [{ scoped: totals(stages.at(-1).$facet.scoped[0].$match), company: totals({}) }];
   });
   const response = { status: (status) => { response.code = status; return response; },
     json: (rows) => { response.rows = rows; } };

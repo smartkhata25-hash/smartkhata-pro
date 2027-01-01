@@ -25,6 +25,7 @@ const Sidebar = ({
   setIsSidebarOpen,
   isDesktopSidebarVisible,
   setIsDesktopSidebarVisible,
+  onOpenProfitSummary,
 }) => {
   const location = useLocation();
 
@@ -32,6 +33,13 @@ const Sidebar = ({
   const isRTL = document.documentElement.dir === 'rtl';
 
   const showTradingShortcuts = isModuleEnabled(user, MODULE_KEYS.TRADING);
+
+  // Profit figures stay limited to users who can already see them; others keep the Cash Flow link.
+  const canViewProfitSummary = canAccess({
+    anyPermissions: ['reports.profit', 'dashboard.summary_cards'],
+    moduleKey: MODULE_KEYS.TRADING,
+    user,
+  });
 
   const isTravelWorkspace = isTravelContext(location);
   const isWeavingWorkspace = isWeavingContext(location);
@@ -278,7 +286,15 @@ const Sidebar = ({
 
         <SidebarItem to="/import" label={t('import.data')} setIsSidebarOpen={setIsSidebarOpen} />
 
-        <SidebarItem to="/cashflow" label={t('reports')} setIsSidebarOpen={setIsSidebarOpen} />
+        {canViewProfitSummary ? (
+          <SidebarAction
+            label={t('reports')}
+            onClick={onOpenProfitSummary}
+            setIsSidebarOpen={setIsSidebarOpen}
+          />
+        ) : (
+          <SidebarItem to="/cashflow" label={t('reports')} setIsSidebarOpen={setIsSidebarOpen} />
+        )}
       </div>
 
       {user?.role === 'admin' && (
@@ -337,6 +353,28 @@ const SidebarItem = ({
     <span className="min-w-0 truncate">{label}</span>
     {onlineOnly && <span className="ms-auto text-[10px] font-medium opacity-80">{t('common.onlineOnly')}</span>}
   </NavLink>
+  );
+};
+
+const SidebarAction = ({ label, onClick, setIsSidebarOpen }) => {
+  const onlineOnly = useContext(TradingMode);
+
+  return (
+    <button
+      type="button"
+      title={onlineOnly ? t('common.needsInternet') : undefined}
+      onClick={() => {
+        if (window.innerWidth <= 768) {
+          setIsSidebarOpen(false);
+        }
+        onClick();
+      }}
+      className={`group flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-start text-sm font-semibold
+      text-slate-300 transition-all duration-200 hover:bg-slate-700 ${onlineOnly ? 'opacity-50' : ''}`}
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      {onlineOnly && <span className="ms-auto text-[10px] font-medium opacity-80">{t('common.onlineOnly')}</span>}
+    </button>
   );
 };
 

@@ -33,6 +33,8 @@ const headerSettingSchema = new mongoose.Schema({
   showLogo: { type: Boolean, default: false },
   showLogoOnPrint: { type: Boolean },
   showLogoOnPdf: { type: Boolean },
+  // Travel receipts and vouchers only; independent of the switches above.
+  showLogoOnVoucherPrint: { type: Boolean, default: false },
   logoKey: { type: String, default: "" },
 
   // Optional Hide/Show Controls

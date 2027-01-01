@@ -13,9 +13,12 @@ import {
   FaUser,
 } from 'react-icons/fa';
 import InstallmentsDialog from '../components/installments/InstallmentsDialog';
+import AccountSyncNotice from '../components/AccountSyncNotice';
+import useAccountRevalidation from '../hooks/useAccountRevalidation';
 
 import {
   getAccounts,
+  getCachedAccountList,
   createAccount,
   updateAccount,
   deleteAccount,
@@ -245,12 +248,23 @@ const ChartOfAccountsPage = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // 'ready' only after the server verified the displayed balances.
+  const [syncStatus, setSyncStatus] = useState('ready');
+  const loadSequence = useRef(0);
   const [transferForm, setTransferForm] = useState(buildEmptyTransferForm);
   const [adjustmentForm, setAdjustmentForm] = useState(buildEmptyAdjustmentForm);
 
   const fetchAccounts = useCallback(async () => {
+    loadSequence.current += 1;
+    const sequence = loadSequence.current;
+    const superseded = () => loadSequence.current !== sequence;
+    const cached = local ? null : getCachedAccountList(pageModuleScope);
+
     try {
-      setLoading(true);
+      // The last verified list appears at once, marked as being checked.
+      if (cached) setAccounts(cached);
+      setSyncStatus(cached ? 'checking' : 'ready');
+      setLoading(!cached);
 
       let data;
       if (local) {
@@ -261,14 +275,25 @@ const ChartOfAccountsPage = () => {
         data = [...rows.values()].map((account) => ({ ...account, _id: account.id }));
       } else data = await getAccounts(true, { moduleScope: pageModuleScope });
 
+      if (superseded()) return;
       setAccounts(Array.isArray(data) ? data : []);
+      setSyncStatus('ready');
     } catch (err) {
+      if (superseded()) return;
+      if ([401, 403].includes(err.response?.status)) { setAccounts([]); setSyncStatus('ready'); }
+      else if (!local) setSyncStatus('stale');
       if (local) { setAccounts([]); setError(err.message); }
       else console.error(t('alerts.accountsFetchError'), err);
     } finally {
-      setLoading(false);
+      if (!superseded()) setLoading(false);
     }
   }, [pageModuleScope, local]);
+
+  const revalidate = useCallback((identityChanged) => {
+    if (identityChanged) setAccounts([]);
+    fetchAccounts();
+  }, [fetchAccounts]);
+  useAccountRevalidation(revalidate);
 
   useEffect(() => {
     setForm(buildEmptyForm(pageModuleScope));
@@ -278,6 +303,7 @@ const ChartOfAccountsPage = () => {
     setShowAdjustmentForm(false);
     setShowOwnerForm(false);
     setManualEdit(null);
+    setAccounts([]);
     fetchAccounts();
   }, [fetchAccounts, pageModuleScope]);
 
@@ -494,6 +520,12 @@ const ChartOfAccountsPage = () => {
   };
 
   const handleEdit = (account) => {
+    // The form is filled with the opening balance, so it must come from a verified list.
+    if (syncStatus !== 'ready') {
+      setError(t(syncStatus === 'stale' ? 'accounts.staleData' : 'accounts.checkingLatest'));
+      return;
+    }
+
     setForm({
       name: account.name || '',
       type: account.type || 'Asset',
@@ -1386,6 +1418,7 @@ const ChartOfAccountsPage = () => {
       </section>
 
       {/* ACCOUNT LIST */}
+      {!loading && syncStatus !== 'ready' && <div className="mt-3"><AccountSyncNotice status={syncStatus} onRetry={fetchAccounts} /></div>}
       <section className="mt-3 min-h-0 flex-1 overflow-hidden">
         {loading ? (
           <div className="rounded-lg border border-slate-200 bg-white py-12 text-center text-sm font-semibold text-slate-500">

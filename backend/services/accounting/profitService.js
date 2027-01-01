@@ -59,6 +59,11 @@ const getTradingJournalFilter = () => ({
 });
 
 const buildDateFilter = ({ filterType, startDate, endDate }) => {
+  // All Time has no date restriction, even if a stale custom range is sent.
+  if (filterType === "all_time") {
+    return {};
+  }
+
   return buildBusinessPresetDateRange({
     dateFilter: filterType,
     fromDate: startDate,

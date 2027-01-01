@@ -23,6 +23,8 @@ import {
 } from '../services/invoiceFormOptionsService';
 
 import InvoiceTable from './InvoiceTable';
+import './InvoiceForm.css';
+import { FaEye, FaFilePdf, FaPaperclip, FaPrint, FaSearch } from 'react-icons/fa';
 import QuotationDrawer from './QuotationDrawer';
 import { useLocation } from 'react-router-dom';
 import InvoiceSearchModal from './InvoiceSearchModal';
@@ -1887,15 +1889,18 @@ const InvoiceForm = ({
           if (savedSaleId && event.target.closest('tbody button, [role="option"], li')) saleEditDirty.current = true;
         }}
         onSubmit={(e) => handleSubmit(e)}
-        className="max-w-6xl mx-auto p-2 md:p-3 bg-white rounded shadow space-y-2 text-xs md:text-sm"
+        className="sale-invoice-form max-w-6xl mx-auto p-2 md:p-3 bg-white rounded shadow space-y-2 text-xs md:text-sm"
       >
         <InvoiceCorrectionNotice correction={correction} />
         {localPreview.modal}
         <div ref={printRef} id="print-section">
           {/* 🧾 Header */}
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-3">
-            <div>
-              <h2 className="text-2xl font-bold">{t('saleInvoice')}</h2>
+          <div className="si-head flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-3">
+            <div className="si-title">
+              <h2 className="text-2xl font-bold">
+                <span className="md:hidden">{t('invoice.saleShort')}</span>
+                <span className="hidden md:inline">{t('saleInvoice')}</span>
+              </h2>
               {activeQuotationNo && (
                 <p className="mt-1 text-xs font-medium text-blue-700">
                   {t('quotation.editing')} {activeQuotationNo}
@@ -1903,8 +1908,8 @@ const InvoiceForm = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 md:gap-2">
-              <div className="flex items-center gap-2">
+            <div className="si-controls flex flex-wrap items-center gap-1 md:gap-2">
+              <div className="si-meta flex items-center gap-2">
                 <input
                   type="text"
                   aria-label={showBook ? t('book.systemLabel') : undefined}
@@ -1912,13 +1917,14 @@ const InvoiceForm = ({
                   title={showBook ? t('book.systemLabel') : undefined}
                   value={(local ? localBill : billNo) || 'Auto'}
                   readOnly
-                  className={showBook ? "border px-2 py-1 h-8 w-24 text-sm bg-gray-100" : "border px-2 py-1 h-8 w-full text-sm bg-gray-100"}
+                  className={showBook ? "si-bill border px-2 py-1 h-8 w-24 text-sm bg-gray-100" : "si-bill border px-2 py-1 h-8 w-full text-sm bg-gray-100"}
+                  style={{ '--bill-ch': String((local ? localBill : billNo) || 'Auto').length }}
                 />
 
                 {showBook && (
                   <input type="text" dir="ltr" maxLength={40} value={billBookNo}
                     placeholder={t('book.label')} aria-label={t('book.label')} title={t('book.label')}
-                    className="border px-2 py-1 h-8 w-28 text-sm rounded"
+                    className="si-extra border px-2 py-1 h-8 w-28 text-sm rounded"
                     onChange={event => {
                       setBillBookNo(event.target.value);
                       setBookEdited(true);
@@ -1926,26 +1932,30 @@ const InvoiceForm = ({
                     onBlur={() => setBillBookNo(value => value.trim())}
                   />
                 )}
-                {duplicateBook && <span role="status" className="text-xs text-amber-700">{t('book.duplicate')}</span>}
+                {duplicateBook && <span role="status" className="si-extra text-xs text-amber-700">{t('book.duplicate')}</span>}
                 {canViewCost && (
-                  <label className="flex items-center gap-1 text-xs">
+                  <label className="si-hide-cost flex items-center gap-1 text-xs">
                     <input
                       type="checkbox"
                       checked={hideCost}
                       onChange={(e) => setHideCost(e.target.checked)}
                     />
-                    Hide Cost
+                    <span>
+                      Hide<span className="hidden md:inline"> Cost</span>
+                    </span>
                   </label>
                 )}
 
                 {canStartRefund && (
-                  <SaleRefundButton
-                    disabled={deleteLoading || editLoading || saveLoading}
-                    onClick={() => {
-                      if (saleEditDirty.current && !window.confirm(t('saleRefund.unsaved'))) return;
-                      navigate(refundPath(savedSaleId));
-                    }}
-                  />
+                  <span className="si-extra">
+                    <SaleRefundButton
+                      disabled={deleteLoading || editLoading || saveLoading}
+                      onClick={() => {
+                        if (saleEditDirty.current && !window.confirm(t('saleRefund.unsaved'))) return;
+                        navigate(refundPath(savedSaleId));
+                      }}
+                    />
+                  </span>
                 )}
                 {editingInvoiceFromAPI?._id && canDeleteSales && (
                   <button
@@ -1953,7 +1963,7 @@ const InvoiceForm = ({
                     onClick={handleDeleteInvoice}
                     disabled={deleteLoading}
                     title="Delete Invoice"
-                    className="w-8 h-8 flex items-center justify-center rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="si-extra w-8 h-8 flex items-center justify-center rounded bg-red-500 text-white hover:bg-red-600 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     ✕
                   </button>
@@ -2023,7 +2033,7 @@ const InvoiceForm = ({
           </div>
 
           {/* 🔹 All 5 fields in ONE ROW */}
-          <div className="grid grid-cols-12 md:grid-cols-12 gap-2 items-start">
+          <div className="si-fields grid grid-cols-12 md:grid-cols-12 gap-2 items-start">
             <div className="col-span-4 relative">
               <input
                 ref={customerInputRef}
@@ -2169,13 +2179,13 @@ const InvoiceForm = ({
           )}
 
           {/* Totals + Buttons */}
-          <div className="bg-gray-100 p-3 md:p-4 rounded mt-4 text-xs md:text-sm">
-            <div className="grid grid-cols-12 gap-3 md:gap-6 items-start">
+          <div className="si-summary bg-gray-100 p-3 md:p-4 rounded mt-4 text-xs md:text-sm">
+            <div className="si-summary-grid grid grid-cols-12 gap-3 md:gap-6 items-start">
               {/* 🔹 LEFT SIDE */}
-              <div className="col-span-8 flex flex-col gap-2">
+              <div className="si-left col-span-8 flex flex-col gap-2">
                 {/* Discount / Payment / Attachment */}
                 {!isOpeningInvoice && (
-                  <div className="flex gap-3 items-center flex-wrap">
+                  <div className="si-payment flex gap-3 items-center flex-wrap">
                     {/* Discount % */}
                     <input
                       ref={discountPercentRef}
@@ -2256,14 +2266,14 @@ const InvoiceForm = ({
                     )}
 
                     {/* Attachment + Preview + Remove */}
-                    <div className="flex items-center gap-2">
+                    <div className="si-files flex items-center gap-2">
                       <input
                         type="file"
                         ref={fileInputRef}
                         onChange={handleFileChange}
                         multiple
                         accept="image/jpeg,image/jpg,image/png,image/webp,application/pdf"
-                        className="border px-2 py-0 text-sm h-8 w-28 relative z-10"
+                        className="si-file-input border px-2 py-0 text-sm h-8 w-28 relative z-10"
                       />
 
                       {existingAttachments.length > 0 && (
@@ -2341,14 +2351,14 @@ const InvoiceForm = ({
                 )}
 
                 {/* Buttons */}
-                <div className="flex flex-wrap gap-2 md:gap-3 no-print mt-6 md:mt-8">
+                <div className="si-actions flex flex-wrap gap-2 md:gap-3 no-print mt-6 md:mt-8">
                   {((editingInvoiceFromAPI && canEditSales) ||
                     (!editingInvoiceFromAPI && canCreateSales)) && (
                     <>
                       <button
                         type="submit"
                         disabled={saveLoading}
-                        className={`text-white px-3 py-1.5 md:px-4 md:py-2 rounded text-xs md:text-sm ${
+                        className={`si-primary text-white px-3 py-1.5 md:px-4 md:py-2 rounded text-xs md:text-sm ${
                           saveLoading ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600'
                         }`}
                       >
@@ -2363,7 +2373,7 @@ const InvoiceForm = ({
                         type="button"
                         disabled={saveLoading}
                         onClick={(e) => handleSubmit(e, 'new')}
-                        className={`text-white px-3 py-1.5 md:px-4 md:py-2 rounded text-xs md:text-sm ${
+                        className={`si-primary text-white px-3 py-1.5 md:px-4 md:py-2 rounded text-xs md:text-sm ${
                           saveLoading ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600'
                         }`}
                       >
@@ -2380,7 +2390,7 @@ const InvoiceForm = ({
                     {editingInvoiceFromAPI ? t('common.revert') : t('clear')}
                   </button>
 
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="si-print-group flex items-center gap-2 flex-wrap">
                     {/* 👁️ PREVIEW */}
                     {canPrintSales && (
                       <>
@@ -2393,13 +2403,16 @@ const InvoiceForm = ({
                             // Preview shows the saved document, so the number is the authoritative saved one.
                             await showSavedDocument(await handleSubmit(e, 'preview'), 'preview');
                           }}
+                          title={t('preview')}
+                          aria-label={t('preview')}
                           className={`text-white px-4 py-2 rounded text-sm shadow-md ${
                             saveLoading
                               ? 'bg-gray-400 cursor-not-allowed'
                               : 'bg-gray-600 hover:bg-gray-700'
                           }`}
                         >
-                          {saveLoading ? '⏳ Saving...' : `👁️ ${t('preview')}`}
+                          <span className="md:hidden">{saveLoading ? '⏳' : <FaEye aria-hidden="true" />}</span>
+                          <span className="hidden md:inline">{saveLoading ? '⏳ Saving...' : `👁️ ${t('preview')}`}</span>
                         </button>
 
                         {/* 🖨️ PRINT */}
@@ -2412,13 +2425,16 @@ const InvoiceForm = ({
                             // Print opens the saved document, never a copy captured before the save.
                             await showSavedDocument(await handleSubmit(e, 'print'), 'print');
                           }}
+                          title={t('print')}
+                          aria-label={t('print')}
                           className={`text-white px-4 py-2 rounded text-sm shadow-md ${
                             saveLoading
                               ? 'bg-gray-400 cursor-not-allowed'
                               : 'bg-purple-600 hover:bg-purple-700'
                           }`}
                         >
-                          {saveLoading ? '⏳ Saving...' : `🖨️ ${t('print')}`}
+                          <span className="md:hidden">{saveLoading ? '⏳' : <FaPrint aria-hidden="true" />}</span>
+                          <span className="hidden md:inline">{saveLoading ? '⏳ Saving...' : `🖨️ ${t('print')}`}</span>
                         </button>
                         {/* 📄 PDF */}
                         <button
@@ -2435,13 +2451,17 @@ const InvoiceForm = ({
                               setPdfLoading(false);
                             }
                           }}
+                          title={t('pdf.download')}
+                          aria-label={t('pdf.download')}
                           className={`text-white px-4 py-2 rounded text-sm shadow-md ${
                             pdfLoading
                               ? 'bg-gray-400 cursor-not-allowed'
                               : 'bg-blue-600 hover:bg-blue-700'
                           }`}
                         >
-                          {pdfLoading ? `⏳ ${t('pdf.preparing')}` : `📄 ${t('pdf.download')}`}
+                          <span className="md:hidden">{pdfLoading ? '⏳' : <FaFilePdf aria-hidden="true" />}</span>
+                          <span className="md:hidden">{t('pdf')}</span>
+                          <span className="hidden md:inline">{pdfLoading ? `⏳ ${t('pdf.preparing')}` : `📄 ${t('pdf.download')}`}</span>
                         </button>
                       </>
                     )}
@@ -2450,6 +2470,8 @@ const InvoiceForm = ({
                   <button
                     type="button"
                     onClick={() => setShowSearchModal(true)}
+                    title={t('findInvoice')}
+                    aria-label={t('findInvoice')}
                     className="
     flex items-center gap-2
     px-4 py-2
@@ -2462,7 +2484,11 @@ const InvoiceForm = ({
     shadow-sm hover:shadow-md
   "
                   >
-                    🔍 <span>{t('findInvoice')}</span>
+                    <span className="md:hidden">
+                      <FaSearch aria-hidden="true" />
+                    </span>
+                    <span className="hidden md:inline">🔍</span>{' '}
+                    <span className="hidden md:inline">{t('findInvoice')}</span>
                   </button>
 
                   {!editingInvoiceFromAPI &&
@@ -2472,7 +2498,7 @@ const InvoiceForm = ({
                         type="button"
                         disabled={quotationSaving}
                         onClick={handleSaveQuotation}
-                        className={`rounded px-3 py-1.5 text-xs text-white md:px-4 md:py-2 md:text-sm ${
+                        className={`si-primary rounded px-3 py-1.5 text-xs text-white md:px-4 md:py-2 md:text-sm ${
                           quotationSaving
                             ? 'cursor-not-allowed bg-gray-400'
                             : 'bg-amber-600 hover:bg-amber-700'
@@ -2485,36 +2511,51 @@ const InvoiceForm = ({
                             : t('quotation.save')}
                       </button>
                     )}
+
+                  {/* Mobile attachment button; desktop keeps the file input */}
+                  {!isOpeningInvoice && (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      title={`Add Files (${existingAttachments.length + attachments.length})`}
+                      aria-label={`Add Files (${existingAttachments.length + attachments.length})`}
+                      className="md:hidden bg-blue-600 text-white rounded"
+                    >
+                      <FaPaperclip aria-hidden="true" />
+                      {existingAttachments.length + attachments.length}
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* 🔹 RIGHT SIDE – Totals */}
-              <div className="col-span-4 text-right space-y-1">
+              <div className="si-totals col-span-4 text-right space-y-1">
                 <p>
-                  {t('total')}: {formatMoneyDisplay(totalAmount)}
+                  {t('total')}: <span className="si-value">{formatMoneyDisplay(totalAmount)}</span>
                 </p>
                 <p>
-                  {t('discount')}: {formatMoneyDisplay(finalDiscount)}
+                  {t('discount')}: <span className="si-value">{formatMoneyDisplay(finalDiscount)}</span>
                 </p>
                 <p className="text-xl font-bold">
-                  {t('netTotal')}: {formatMoneyDisplay(grandTotal)}
+                  {t('netTotal')}: <span className="si-value">{formatMoneyDisplay(grandTotal)}</span>
                 </p>
                 <p>
-                  {t('paid')}: {formatMoneyDisplay(numericPaidAmount)}
+                  {t('paid')}: <span className="si-value">{formatMoneyDisplay(numericPaidAmount)}</span>
                 </p>
                 <p className="text-red-600 font-semibold">
-                  {t('remaining')}: {formatMoneyDisplay(grandTotal - numericPaidAmount)}
+                  {t('remaining')}: <span className="si-value">{formatMoneyDisplay(grandTotal - numericPaidAmount)}</span>
                 </p>
                 {printSettings?.sales?.settings?.showCustomerTotalBalance !== false && (
                   <p className="text-blue-600 font-semibold">
-                    {t('customerTotalBalance')}:{' '}
-                    {formatMoneyDisplay(editingInvoiceFromAPI
+                    <span className="md:hidden">{t('invoice.totalBalanceShort')}</span>
+                    <span className="hidden md:inline">{t('customerTotalBalance')}</span>:{' '}
+                    <span className="si-value">{formatMoneyDisplay(editingInvoiceFromAPI
                       ? customerBalance -
                         ((editingInvoiceFromAPI.totalAmount || 0) -
                           (editingInvoiceFromAPI.paidAmount || 0)) +
                         (grandTotal - numericPaidAmount)
                       : customerBalance + (grandTotal - numericPaidAmount)
-                    )}
+                    )}</span>
                   </p>
                 )}
               </div>
@@ -2523,7 +2564,7 @@ const InvoiceForm = ({
 
           {/* Footer Text */}
           <div
-            className="mt-4 text-center italic text-sm text-gray-500 cursor-pointer"
+            className="si-footer mt-4 text-center italic text-sm text-gray-500 cursor-pointer"
             onDoubleClick={(e) => toggleEditable(e, setFooterText)}
           >
             {footerText}

@@ -115,7 +115,7 @@ export default function SalesPage() {
   }, [selectedCustomerId, selectedProductId, fetchSalesHistory]);
 
   return (
-    <div className="w-full px-2 md:px-4">
+    <div className="w-full px-0 md:px-4">
       <div className="grid grid-cols-12 gap-2 md:gap-4">
         {/* 🔹 Show button when panel hidden */}
         {!showHistory && (

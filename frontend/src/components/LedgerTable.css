@@ -70,3 +70,73 @@
   background: transparent;
   line-height: 0;
 }
+
+/* Mobile only: compact, centred ledger that fits the essential columns. */
+@media (max-width: 768px) {
+  .ledger-column-toggles {
+    margin-bottom: 4px !important;
+    line-height: 1.5;
+  }
+  .ledger-column-toggles label {
+    margin-right: 8px !important;
+    font-size: 11px !important;
+  }
+  .ledger-scroll .ledger-unified.ledger-mobile {
+    font-size: 11px;
+    border-radius: 0;
+    overscroll-behavior-x: contain;
+  }
+  .ledger-scroll .ledger-unified.ledger-mobile th,
+  .ledger-scroll .ledger-unified.ledger-mobile td {
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 4px 2px;
+    font-size: 11px;
+    text-align: center !important;
+    vertical-align: middle;
+  }
+  .ledger-scroll .ledger-unified.ledger-mobile td.col-billNo {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
+  }
+  .ledger-scroll {
+    overscroll-behavior-x: contain;
+  }
+
+  .page-body > div:has(.ledger-summary-card) {
+    gap: 4px !important;
+    padding: 4px 8px !important;
+  }
+  div:has(> .ledger-summary-card) {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px !important;
+    width: 100%;
+  }
+  .card.ledger-summary-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 0 !important;
+    margin: 0;
+    padding: 4px !important;
+    text-align: center;
+  }
+  .ledger-summary-card > div:first-child {
+    font-size: 11px !important;
+  }
+  .ledger-summary-card > div:nth-child(2) {
+    max-width: 100%;
+    font-size: 13px !important;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+  }
+  .ledger-summary-card > div:nth-child(3) {
+    width: fit-content;
+    margin-top: 2px !important;
+  }
+}

@@ -59,10 +59,10 @@ const CustomerLedgerHeader = ({
           display: 'flex',
           flexDirection: isMobile ? 'column' : 'row',
           alignItems: isMobile ? 'stretch' : 'center',
-          gap: isMobile ? 8 : 16,
+          gap: isMobile ? 5 : 16,
           background: '#eef2ff',
           borderRadius: 14,
-          padding: isMobile ? '6px 8px' : '8px 14px',
+          padding: isMobile ? '4px 6px' : '8px 14px',
           border: '1px solid #c7d2fe',
         }}
       >
@@ -602,7 +602,7 @@ const CustomerLedgerHeader = ({
         >
           {/* SAME CARDS — untouched */}
           <div
-            className="card"
+            className="card ledger-summary-card"
             style={{
               minWidth: isMobile ? '30%' : 130,
               flex: isMobile ? '1 1 30%' : 'none',
@@ -610,7 +610,7 @@ const CustomerLedgerHeader = ({
             }}
           >
             <div style={{ color: '#16a34a', fontWeight: 600, fontSize: isMobile ? 11 : 14 }}>
-              {t('ledger.totalDebit')}
+              {t('ledger.totalIn')}
             </div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
               {formatMoneyDisplay(totalMoneyIn)}
@@ -618,21 +618,21 @@ const CustomerLedgerHeader = ({
           </div>
 
           <div
-            className="card"
+            className="card ledger-summary-card"
             style={{
               minWidth: isMobile ? '30%' : 130,
               flex: isMobile ? '1 1 30%' : 'none',
               padding: isMobile ? '6px 8px' : undefined,
             }}
           >
-            <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('ledger.totalCredit')}</div>
+            <div style={{ color: '#dc2626', fontWeight: 600 }}>{t('ledger.totalOut')}</div>
             <div style={{ fontWeight: 800, fontSize: isMobile ? 13 : 16 }}>
               {formatMoneyDisplay(totalMoneyOut)}
             </div>
           </div>
 
           <div
-            className="card"
+            className="card ledger-summary-card"
             style={{
               minWidth: isMobile ? '30%' : 140,
               flex: isMobile ? '1 1 30%' : 'none',

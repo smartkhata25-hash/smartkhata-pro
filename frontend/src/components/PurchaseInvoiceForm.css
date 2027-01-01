@@ -1,0 +1,174 @@
+/* Mobile-only Purchase Invoice layout. Desktop (768px and wider) and print are not affected. */
+@media screen and (max-width: 767px) {
+  .purchase-invoice-form {
+    margin: 0;
+    padding: 4px 5px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .purchase-invoice-form .pi-shell,
+  .purchase-invoice-form .pi-summary-grid {
+    gap: 0;
+  }
+  .purchase-invoice-form .pi-heading {
+    margin-bottom: 6px;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .purchase-invoice-form .pi-heading h2 {
+    font-size: 16px;
+  }
+  .purchase-invoice-form .pi-heading > div {
+    gap: 4px;
+  }
+  .purchase-invoice-form .pi-heading button {
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+
+  /* Supplier + Phone, then Bill No + Date + Time */
+  .purchase-invoice-form .pi-fields {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .purchase-invoice-form .pi-fields > div {
+    grid-column: span 2;
+    min-width: 0;
+  }
+  .purchase-invoice-form .pi-fields > div:nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+  .purchase-invoice-form .pi-fields input {
+    height: 34px !important;
+    padding: 2px 6px;
+    font-size: 13px;
+  }
+  .purchase-invoice-form .pi-fields input[type='date'] {
+    width: 100%;
+    min-width: 0;
+    padding: 2px 3px;
+    text-indent: 0;
+    font-size: 12px;
+  }
+  .purchase-invoice-form .pi-fields input[type='date']::-webkit-calendar-picker-indicator {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+  }
+
+  /* Items: # | Item | Qty | Cost | Amount */
+  .purchase-invoice-form .pi-items {
+    --pi-qty: max(clamp(34px, 10vw, 64px), calc(var(--qty-ch, 1) * 1ch + 8px));
+    --pi-cost: max(clamp(50px, 16vw, 110px), calc(var(--cost-ch, 1) * 1ch + 8px));
+    --pi-amount: max(clamp(66px, 21vw, 150px), calc(var(--amount-ch, 1) * 1ch + 10px));
+    table-layout: fixed;
+    min-width: calc(20px + 110px + var(--pi-qty) + var(--pi-cost) + var(--pi-amount));
+    font-size: 12.5px;
+  }
+  .purchase-invoice-form .pi-items th,
+  .purchase-invoice-form .pi-items td {
+    padding: 0 1px;
+    text-align: center;
+    vertical-align: middle;
+  }
+  .purchase-invoice-form .pi-items th {
+    padding: 5px 1px;
+  }
+  .purchase-invoice-form .pi-items .pi-index {
+    width: 20px;
+  }
+  .purchase-invoice-form .pi-items .pi-item {
+    width: auto;
+  }
+  .purchase-invoice-form .pi-items .pi-qty {
+    width: var(--pi-qty);
+  }
+  .purchase-invoice-form .pi-items .pi-cost {
+    width: var(--pi-cost);
+  }
+  .purchase-invoice-form .pi-items .pi-amount {
+    width: var(--pi-amount);
+  }
+  .purchase-invoice-form .pi-items .pi-sale-price {
+    display: none;
+  }
+  .purchase-invoice-form .pi-items input {
+    height: 30px !important;
+    min-width: 0;
+    font-size: 12.5px;
+  }
+  .purchase-invoice-form .pi-items td.pi-item input {
+    padding: 2px 3px;
+    text-align: start;
+  }
+
+  /* Payment fields (left) | totals (right), actions across the bottom */
+  .purchase-invoice-form .pi-summary {
+    margin-top: 6px;
+    padding: 6px;
+  }
+  .purchase-invoice-form .pi-summary-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 8px;
+  }
+  .purchase-invoice-form .pi-left {
+    display: contents;
+  }
+  .purchase-invoice-form .pi-payment {
+    grid-column: 1;
+    grid-row: 1;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 4px;
+    min-width: 0;
+  }
+  .purchase-invoice-form .pi-payment > input,
+  .purchase-invoice-form .pi-payment > select {
+    width: 100%;
+    min-width: 0;
+  }
+  .purchase-invoice-form .pi-totals {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .purchase-invoice-form .pi-totals .text-lg {
+    font-size: 14px;
+  }
+
+  .purchase-invoice-form .pi-actions {
+    grid-column: 1 / -1;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .purchase-invoice-form .pi-actions > button {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 40px;
+    height: 40px;
+    padding: 0 4px;
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .purchase-invoice-form .pi-actions > button.pi-save {
+    flex: 1 1 calc(50% - 3px);
+    height: 44px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .purchase-invoice-form .pi-actions > button.pi-update {
+    flex-basis: 100%;
+  }
+  .purchase-invoice-form .pi-count {
+    margin-inline-start: 2px;
+    font-size: 11px;
+  }
+}

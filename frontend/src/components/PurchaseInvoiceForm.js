@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom';
 import purchaseInvoiceService from '../services/purchaseInvoiceService';
 import { localInvoiceOptions, renderSavedLocalInvoice, saveLocalInvoice, useTradingLocal, useInvoiceCorrection, submitInvoiceCorrection, InvoiceCorrectionNotice, useLocalInvoicePreview } from '../offline/tradingData';
 import InvoiceTable from './InvoiceTable';
+import './PurchaseInvoiceForm.css';
 import useFormPersist from '../hooks/useFormPersist';
 import SupplierForm from './SupplierForm';
 import PurchaseInvoiceSearchModal from './PurchaseInvoiceSearchModal';
@@ -1313,14 +1314,14 @@ const PurchaseInvoiceForm = () => {
           </div>
         </div>
       )}
-      <form onSubmit={handleSubmit} className="max-w-7xl mx-auto p-6 bg-white rounded shadow">
+      <form onSubmit={handleSubmit} className="purchase-invoice-form max-w-7xl mx-auto p-6 bg-white rounded shadow">
         <InvoiceCorrectionNotice correction={correction} />
         {localPreview.modal}
-        <div className="grid grid-cols-12 gap-6">
+        <div className="pi-shell grid grid-cols-12 gap-6">
           {/* 🧾 Main Invoice Section */}
           <div className={showHistory ? 'col-span-12 md:col-span-10' : 'col-span-12'}>
             <div id="print-section">
-              <div className="flex justify-between items-center mb-4">
+              <div className="pi-heading flex justify-between items-center mb-4">
                 <h2 className="text-xl font-semibold">
                   📦
                   <span className="md:hidden">Purchase</span>
@@ -1361,13 +1362,20 @@ const PurchaseInvoiceForm = () => {
                     }}
                     className="bg-blue-600 text-white px-3 py-1 rounded text-sm"
                   >
-                    {showHistory ? t('hide') : t('sales.previous')}
+                    {showHistory ? (
+                      t('hide')
+                    ) : (
+                      <>
+                        <span className="md:hidden">{t('purchase.previous')}</span>
+                        <span className="hidden md:inline">{t('sales.previous')}</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
 
               {/* 🔹 All 5 fields in ONE ROW – Sales Style */}
-              <div className="grid grid-cols-12 gap-2 items-start mb-4">
+              <div className="pi-fields grid grid-cols-12 gap-2 items-start mb-4">
                 {/* Supplier Name – wide */}
                 <div className="col-span-4 relative">
                   <input
@@ -1524,12 +1532,12 @@ const PurchaseInvoiceForm = () => {
               )}
 
               {/* 🔹 Totals + Buttons – Sales Style */}
-              <div className="bg-gray-100 p-4 rounded mt-6">
-                <div className="grid grid-cols-12 gap-6 items-start">
+              <div className="pi-summary bg-gray-100 p-4 rounded mt-6">
+                <div className="pi-summary-grid grid grid-cols-12 gap-6 items-start">
                   {/* LEFT SIDE */}
-                  <div className="col-span-8 flex flex-col gap-4">
+                  <div className="pi-left col-span-8 flex flex-col gap-4">
                     {/* TOP ROW — Discount / Paid / File */}
-                    <div className="flex gap-3 items-center flex-wrap">
+                    <div className="pi-payment flex gap-3 items-center flex-wrap">
                       <input
                         type="text"
                         inputMode="decimal"
@@ -1625,7 +1633,7 @@ const PurchaseInvoiceForm = () => {
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
                           disabled={attachments.length >= 3}
-                          className={`px-3 py-1.5 rounded-lg text-sm shadow ${
+                          className={`hidden md:inline-block px-3 py-1.5 rounded-lg text-sm shadow ${
                             attachments.length >= 3
                               ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                               : 'bg-blue-600 text-white hover:bg-blue-700'
@@ -1684,14 +1692,14 @@ const PurchaseInvoiceForm = () => {
                     </div>
 
                     {/* SECOND ROW — Buttons */}
-                    <div className="flex flex-wrap gap-3 mt-2 md:mt-8">
+                    <div className="pi-actions flex flex-wrap gap-3 mt-2 md:mt-8">
                       {isEdit && canEditPurchases ? (
                         <>
                         <button
                           type="button"
                           onClick={handleUpdate}
                           disabled={saveLoading}
-                          className={`text-white px-4 py-2 rounded ${
+                          className={`pi-save pi-update text-white px-4 py-2 rounded ${
                             saveLoading
                               ? 'bg-gray-400 cursor-not-allowed'
                               : 'bg-orange-600 hover:bg-orange-700'
@@ -1720,7 +1728,7 @@ const PurchaseInvoiceForm = () => {
                               type="button"
                               onClick={handleSaveAndClose}
                               disabled={saveLoading}
-                              className={`text-white px-2 py-1 md:px-4 md:py-2 text-xs md:text-sm rounded ${
+                              className={`pi-save text-white px-2 py-1 md:px-4 md:py-2 text-xs md:text-sm rounded ${
                                 saveLoading
                                   ? 'bg-gray-400 cursor-not-allowed'
                                   : 'bg-green-600 hover:bg-green-700'
@@ -1740,7 +1748,7 @@ const PurchaseInvoiceForm = () => {
                               type="button"
                               onClick={handleSaveAndNew}
                               disabled={saveLoading}
-                              className={`text-white px-2 py-1 md:px-4 md:py-2 text-xs md:text-sm rounded ${
+                              className={`pi-save text-white px-2 py-1 md:px-4 md:py-2 text-xs md:text-sm rounded ${
                                 saveLoading
                                   ? 'bg-gray-400 cursor-not-allowed'
                                   : 'bg-blue-600 hover:bg-blue-700'
@@ -1762,6 +1770,8 @@ const PurchaseInvoiceForm = () => {
                       <button
                         type="button"
                         onClick={handleClear}
+                        title={isEdit ? t('common.revert') : t('clear')}
+                        aria-label={isEdit ? t('common.revert') : t('clear')}
                         className="bg-gray-500 text-white px-2 py-1 md:px-4 md:py-2 rounded"
                       >
                         <span className="md:hidden">🧹</span>
@@ -1773,6 +1783,8 @@ const PurchaseInvoiceForm = () => {
                       <button
                         type="button"
                         disabled={printLoading || saveLoading}
+                        title={t('print')}
+                        aria-label={t('print')}
                         onClick={async () => {
                           if (printLoading || saveLoading) return;
 
@@ -1812,6 +1824,8 @@ const PurchaseInvoiceForm = () => {
                         type="button"
                         disabled={pdfLoading}
                         onClick={handleDownloadPDF}
+                        title={t('pdf')}
+                        aria-label={t('pdf')}
                         className={`text-white px-2 py-1 md:px-4 md:py-2 rounded ${
                           pdfLoading ? 'bg-gray-400 cursor-not-allowed' : 'bg-indigo-600'
                         }`}
@@ -1819,11 +1833,27 @@ const PurchaseInvoiceForm = () => {
                         <span className="md:hidden">📄</span>
                         <span className="hidden md:inline">📄 {t('pdf')}</span>
                       </button>
+
+                      {/* Mobile attachment button; desktop keeps the full "Add Files" button */}
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={attachments.length >= 3}
+                        title={`Add Files (${attachments.length}/3)`}
+                        aria-label={`Add Files (${attachments.length}/3)`}
+                        className={`md:hidden rounded ${
+                          attachments.length >= 3
+                            ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                            : 'bg-blue-600 text-white'
+                        }`}
+                      >
+                        📎<span className="pi-count">{attachments.length}/3</span>
+                      </button>
                     </div>
                   </div>
 
                   {/* RIGHT SIDE — Totals */}
-                  <div className="col-span-4 text-right space-y-1 text-sm">
+                  <div className="pi-totals col-span-4 text-right space-y-1 text-sm">
                     <p>
                       {t('total')}: {formatMoneyDisplay(totalAmount)}
                     </p>
@@ -1867,7 +1897,7 @@ const PurchaseInvoiceForm = () => {
         <div className="fixed bottom-24 left-1/2 z-50 w-[94%] max-w-md -translate-x-1/2 pointer-events-none md:hidden">
           <div className="bg-white border rounded-lg shadow-xl p-3 pointer-events-auto">
             <div className="flex justify-between items-center mb-2">
-              <h3 className="font-semibold text-sm">{t('sales.previous')}</h3>
+              <h3 className="font-semibold text-sm">{t('purchase.previous')}</h3>
 
               <button
                 type="button"

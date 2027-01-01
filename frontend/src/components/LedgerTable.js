@@ -62,6 +62,34 @@ const columnWidths = {
   debit: 130, credit: 130, balance: 130, days: 52, attachment: 110, actions: 134,
 };
 
+const MOBILE_QUERY = '(max-width: 768px)';
+const ESSENTIAL_COLUMNS = ['date', 'billNo', 'debit', 'credit', 'balance'];
+const mobileWidths = {
+  date: 54, time: 60, billNo: 52, book: 66, source: 96, via: 70, description: 150,
+  debit: 58, credit: 58, balance: 58, days: 40, attachment: 88, actions: 112,
+};
+
+// Approximate width of an 11px bold amount, so that no figure gets clipped.
+const amountWidth = value => {
+  const text = formatMoneyDisplay(value);
+  const punctuation = text.replace(/[^.,]/g, '').length;
+  return Math.ceil((text.length - punctuation) * 6.6 + punctuation * 3.2 + 8);
+};
+
+// The five essential columns fill the screen; all other columns scroll after them.
+const fitMobileWidths = (columns, natural, available) => {
+  const sum = list => list.reduce((total, col) => total + natural[col], 0);
+  const essential = columns.filter(col => ESSENTIAL_COLUMNS.includes(col));
+  const core = sum(essential);
+  const extra = sum(columns) - core;
+  const target = core + extra <= available ? available - extra : Math.max(core, available);
+  const result = { ...natural };
+  essential.forEach(col => { result[col] = (natural[col] * target) / core; });
+  return result;
+};
+
+const isMobileScreen = () => Boolean(window.matchMedia?.(MOBILE_QUERY).matches);
+
 const LedgerTable = ({
   ledgerData = [],
   search = '',
@@ -90,6 +118,9 @@ const LedgerTable = ({
     return saved ? JSON.parse(saved) : visibleColumns;
   });
 
+  const [isMobile, setIsMobile] = useState(isMobileScreen);
+  const [bodyWidth, setBodyWidth] = useState(0);
+
   /* 🔍 Filter Ledger */
   const labels = columnLabels();
   const order = tradingColumns ? [...ALL_COLUMNS] : ALL_COLUMNS;
@@ -100,8 +131,6 @@ const LedgerTable = ({
   const isTrading = Boolean(tradingColumns);
   const allowRefund = isTrading && onSaleRefund && hasPermission('refunds.create') && hasPermission('sales.view');
   const activeColumns = order.filter(shown);
-  const widths = { ...columnWidths, date: isTrading ? 94 : 110 };
-  const tableWidth = activeColumns.reduce((sum, col) => sum + widths[col], 0);
   const filteredData = useMemo(() => {
     const s = search.toLowerCase().trim();
     if (!s && isTrading) return ledgerData;
@@ -186,6 +215,41 @@ const LedgerTable = ({
     return sum;
   }, { debit: 0, credit: 0 }), [ledgerData]);
 
+  let widths = { ...columnWidths, date: isTrading ? 94 : 110 };
+  if (isMobile) {
+    labels.debit = t('ledger.in');
+    labels.credit = t('ledger.out');
+    const natural = { ...mobileWidths };
+    const widen = (col, value) => { natural[col] = Math.max(natural[col], amountWidth(value)); };
+    ledgerData.forEach(row => {
+      widen('debit', row.credit);
+      widen('credit', row.debit);
+      widen('balance', row.balance);
+    });
+    widen('debit', totals.credit);
+    widen('credit', totals.debit);
+    widen('balance', openingBalance);
+    widths = fitMobileWidths(activeColumns, natural, bodyWidth || window.innerWidth - 16);
+  }
+  const tableWidth = Math.floor(activeColumns.reduce((sum, col) => sum + widths[col], 0));
+
+  useLayoutEffect(() => {
+    const query = window.matchMedia?.(MOBILE_QUERY);
+    const body = bodyScrollRef.current;
+    const measure = () => {
+      setIsMobile(isMobileScreen());
+      if (body) setBodyWidth(body.clientWidth);
+    };
+    measure();
+    query?.addEventListener?.('change', measure);
+    const observer = body && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    observer?.observe(body);
+    return () => {
+      query?.removeEventListener?.('change', measure);
+      observer?.disconnect();
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const body = bodyScrollRef.current;
     if (!body) return undefined;
@@ -216,7 +280,7 @@ const LedgerTable = ({
       }}
     >
       {/* 👁️ TEMP COLUMN TOGGLE (TESTING) */}
-      <div style={{ marginBottom: 8 }}>
+      <div className="ledger-column-toggles" style={{ marginBottom: 8 }}>
         {tradingColumns?.message && <span role="status">{t(tradingColumns.message)} </span>}
         {order.map((col) => {
           if (col !== 'book' && col !== 'days' && !COLUMN_CONFIG[col]?.hideable) return null;
@@ -258,7 +322,10 @@ const LedgerTable = ({
         } : undefined}
         style={{ overflowAnchor: windowed ? 'none' : undefined }}
       >
-        <table className="table ledger-fixed-layout ledger-unified w-full" style={{ minWidth: tableWidth }}>
+        <table
+          className={`table ledger-fixed-layout ledger-unified w-full${isMobile ? ' ledger-mobile' : ''}`}
+          style={isMobile ? { width: tableWidth, minWidth: tableWidth } : { minWidth: tableWidth }}
+        >
           <colgroup>
             {activeColumns.map(col => <col key={col} style={{ width: widths[col] }} />)}
           </colgroup>
@@ -299,7 +366,7 @@ const LedgerTable = ({
                       }
 
                       const fullDate = formatBusinessDateForDisplay(e.date);
-                      const day = isTrading && fullDate !== '-' ? e.dateKey || getBusinessDateInputValue(e.date) : '';
+                      const day = (isTrading || isMobile) && fullDate !== '-' ? e.dateKey || getBusinessDateInputValue(e.date) : '';
                       return (
                         <td key={col} className="col-date" title={isTrading ? fullDate : undefined}>
                           {day

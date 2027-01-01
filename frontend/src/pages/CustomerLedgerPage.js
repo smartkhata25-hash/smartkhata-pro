@@ -406,7 +406,7 @@ export default function CustomerLedgerPage() {
       headerCards={
         <>
           <div
-            className="card"
+            className="card ledger-summary-card"
             style={{
               minWidth: window.innerWidth < 768 ? 92 : 150,
               minHeight: window.innerWidth < 768 ? 44 : 90,
@@ -422,7 +422,7 @@ export default function CustomerLedgerPage() {
                 fontSize: window.innerWidth < 768 ? 12 : 14,
               }}
             >
-              {t('ledger.totalDebit')}
+              {t('ledger.totalIn')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
               {(online && (loading || trading.status)) || (local && !localLedgerState) ? '—' : formatMoneyDisplay(totalMoneyIn)}
@@ -430,7 +430,7 @@ export default function CustomerLedgerPage() {
           </div>
 
           <div
-            className="card"
+            className="card ledger-summary-card"
             style={{
               minWidth: window.innerWidth < 768 ? 92 : 150,
               minHeight: window.innerWidth < 768 ? 44 : 90,
@@ -446,7 +446,7 @@ export default function CustomerLedgerPage() {
                 fontSize: window.innerWidth < 768 ? 12 : 14,
               }}
             >
-              {t('ledger.totalCredit')}
+              {t('ledger.totalOut')}
             </div>
             <div style={{ fontSize: window.innerWidth < 768 ? 14 : 18, fontWeight: 800 }}>
               {(online && (loading || trading.status)) || (local && !localLedgerState) ? '—' : formatMoneyDisplay(totalMoneyOut)}
@@ -454,7 +454,7 @@ export default function CustomerLedgerPage() {
           </div>
 
           <div
-            className="card"
+            className="card ledger-summary-card"
             style={{
               minWidth: window.innerWidth < 768 ? 96 : 160,
               minHeight: window.innerWidth < 768 ? 44 : 90,
@@ -502,9 +502,9 @@ export default function CustomerLedgerPage() {
             justifyContent: 'center',
             background: '#eef2ff',
             borderRadius: 14,
-            padding: window.innerWidth < 768 ? '6px 8px' : '8px 14px',
-            minHeight: window.innerWidth < 768 ? 70 : 90,
-            gap: 6,
+            padding: window.innerWidth < 768 ? '4px 6px' : '8px 14px',
+            minHeight: window.innerWidth < 768 ? 0 : 90,
+            gap: window.innerWidth < 768 ? 4 : 6,
             border: '1px solid #c7d2fe',
           }}
         >

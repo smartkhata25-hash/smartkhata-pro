@@ -213,38 +213,51 @@ const InvoiceTable = ({
     }
   };
 
+  // Lets the mobile invoice layouts widen numeric columns so that no digit is clipped.
+  const longest = format => Math.max(1, ...items.map(row => String(format(row)).length));
+  const columnSizes = {
+    '--qty-ch': longest(row => row.quantity || ''),
+    '--cost-ch': longest(row =>
+      mode === 'purchase' ? (row.rate ? roundMoney(row.rate) : '') : formatMoneyDisplay(row.cost)
+    ),
+    '--rate-ch': longest(row => row.rate || ''),
+    '--amount-ch': longest(row => (row.amount ? formatMoneyDisplay(roundMoney(row.amount)) : '')),
+  };
+
   return (
     <div className="overflow-x-auto mt-2" style={{ WebkitOverflowScrolling: 'touch' }}>
-      <div className="max-h-[35vh] md:max-h-[50vh] overflow-y-auto border rounded">
-        <table className="w-full border text-xs md:text-sm leading-none">
-          <thead className="bg-gray-100 sticky top-0">
+      {/* isolate keeps the header's z-index local to this scroll box */}
+      <div className="isolate max-h-[35vh] md:max-h-[50vh] overflow-y-auto border rounded">
+        <table className={`pi-items${hideCost ? ' pi-no-cost' : ''} w-full border text-xs md:text-sm leading-none`} style={columnSizes}>
+          {/* Above the positioned item-search wrappers in the rows, which would otherwise paint over it */}
+          <thead className="bg-gray-100 sticky top-0 z-10">
             <tr>
-              <th className="border px-2 py-1 md:p-1">#</th>
+              <th className="pi-index border px-2 py-1 md:p-1">#</th>
 
-              <th className="border px-2 py-1 md:p-1 w-[35%]">{t('item')}</th>
+              <th className="pi-item border px-2 py-1 md:p-1 w-[35%]">{t('item')}</th>
 
               <th className="border px-2 py-1 md:p-1 hidden md:table-cell">{t('description')}</th>
 
               {/* 🔥 PURCHASE MODE */}
               {mode === 'purchase' ? (
                 <>
-                  <th className="border px-2 py-1 md:p-1">{t('qty')}</th>
+                  <th className="pi-qty border px-2 py-1 md:p-1">{t('qty')}</th>
 
-                  {!hideCost && <th className="border px-2 py-1 md:p-1">Cost</th>}
+                  {!hideCost && <th className="pi-cost border px-2 py-1 md:p-1">Cost</th>}
 
-                  <th className="border px-2 py-1 md:p-1">{t('amount')}</th>
+                  <th className="pi-amount border px-2 py-1 md:p-1">{t('amount')}</th>
 
-                  <th className="border px-2 py-1 md:p-1">Sale Price</th>
+                  <th className="pi-sale-price border px-2 py-1 md:p-1">Sale Price</th>
                 </>
               ) : (
                 <>
-                  {!hideCost && <th className="border px-2 py-1 md:p-1">{t('cost')}</th>}
+                  {!hideCost && <th className="pi-cost border px-2 py-1 md:p-1">{t('cost')}</th>}
 
-                  <th className="border px-2 py-1 md:p-1">{t('qty')}</th>
+                  <th className="pi-qty border px-2 py-1 md:p-1">{t('qty')}</th>
 
-                  <th className="border px-2 py-1 md:p-1">{t('rate')}</th>
+                  <th className="pi-rate border px-2 py-1 md:p-1">{t('rate')}</th>
 
-                  <th className="border px-2 py-1 md:p-1">
+                  <th className="pi-amount border px-2 py-1 md:p-1">
                     <div className="flex items-center justify-between">
                       <span>{t('amount')}</span>
                     </div>
@@ -260,7 +273,7 @@ const InvoiceTable = ({
                 <td className="border px-1 py-0 md:p-0 text-center">{index + 1}</td>
 
                 {/* ✅ Item */}
-                <td className="border px-1 py-0 md:p-0">
+                <td className="pi-item border px-1 py-0 md:p-0">
                   <ProductDropdown
                     inputRef={(el) => (itemRefs.current[index] = el)}
                     onGridKeyDown={(e) => handleArrowNavigation(e, index, 'item')}
@@ -391,7 +404,7 @@ const InvoiceTable = ({
                     </td>
 
                     {/* Sale Price */}
-                    <td className="border p-0">
+                    <td className="pi-sale-price border p-0">
                       <input
                         ref={(el) => (rateRefs.current[index] = el)}
                         onKeyDown={(e) => handleArrowNavigation(e, index, 'rate')}
@@ -412,7 +425,7 @@ const InvoiceTable = ({
                   <>
                     {/* Cost */}
                     {!hideCost && (
-                      <td className="border px-2 py-1 md:p-1 text-center">
+                      <td className="pi-cost border px-2 py-1 md:p-1 text-center">
                         {formatMoneyDisplay(item.cost)}
                       </td>
                     )}

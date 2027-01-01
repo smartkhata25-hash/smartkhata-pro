@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import React, { useEffect, useRef, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
 import {
@@ -33,13 +34,6 @@ const money = (value) =>
   `Rs. ${formatMoneyDisplay(value)}`;
 
 const ledgerAmount = formatMoneyDisplay;
-
-const ledgerDate = (value) => {
-  const raw = String(value || '').slice(0, 10);
-  const parts = raw.split('-');
-
-  return parts.length === 3 ? `${parts[2]}-${parts[1]}` : raw || '-';
-};
 
 const ledgerType = (value) => {
   const type = String(value || '');
@@ -469,7 +463,7 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
                     }`}
                   >
                     <td className="whitespace-nowrap border-r border-slate-200 px-3 py-2 text-center">
-                      {ledgerDate(row.date)}
+                      {formatWeavingDate(row.date)}
                     </td>
 
                     <td className="whitespace-nowrap border-r border-slate-200 px-3 py-2 font-semibold text-slate-800">
@@ -532,7 +526,7 @@ export default function WeavingPartyLedgerPanel({ party, onBack, onEdit, fullPag
         <WeavingRecordDetailModal
           title="Journal Entry Details"
           fields={[
-            ['Date', String(journalDetail.date || '').slice(0, 10)],
+            ['Date', formatWeavingDate(journalDetail.date)],
             ['Description', formatReferenceText(journalDetail.description)],
             ['Source', journalDetail.originModule || journalDetail.sourceType],
             ['Reference', formatDocumentReference(journalDetail.billNo || journalDetail.referenceId)],

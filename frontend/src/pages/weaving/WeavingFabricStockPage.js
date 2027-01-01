@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { FaChevronRight, FaExchangeAlt, FaHistory, FaSpinner } from 'react-icons/fa';
 import { FabricTransferModal, StockHistoryModal } from '../../components/weaving/StockControlModals';
 import FabricStockHistoryDrawer, { fabricBucketKey, gradeLabel, stockUnits } from '../../components/weaving/FabricStockHistoryDrawer';
@@ -19,8 +19,9 @@ const column = 'border-b border-r border-slate-200 px-3 py-3 align-middle';
 
 export default function WeavingFabricStockPage() {
   const [params, setParams] = useSearchParams();
-  const [grade, setGrade] = useState('');
-  const [selection, setSelection] = useState(null);
+  const { state } = useLocation();
+  const [grade, setGrade] = useState(() => state?.stockSelection?.filterKey?.split('|')[0] || '');
+  const [selection, setSelection] = useState(() => state?.stockSelection || null);
   const [detailPage, setDetailPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [detailRetry, setDetailRetry] = useState(0);
@@ -30,6 +31,7 @@ export default function WeavingFabricStockPage() {
   const [modal, setModal] = useState('');
   const [meta, setMeta] = useState(null);
   const [history, setHistory] = useState([]);
+  const [historySource, setHistorySource] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
   const summaryCache = useRef(new Map());
   const detailCache = useRef(new Map());
@@ -99,12 +101,14 @@ export default function WeavingFabricStockPage() {
     }
   }, [transferRequested, canTransfer, openTransfer]);
 
-  const openHistory = async () => {
+  const openHistory = async (adjustmentId) => {
     if (actionPending.current) return;
     actionPending.current = true;
     setBusyAction(true);
     try {
-      setHistory(await getStockControlHistory('fabric'));
+      const rows = await getStockControlHistory('fabric', adjustmentId);
+      setHistory(rows);
+      setHistorySource(adjustmentId || null);
       setModal('history');
     } catch (error) {
       showWeavingError(error, 'Unable to load transfer history.');
@@ -131,7 +135,7 @@ export default function WeavingFabricStockPage() {
   };
   const historyChanged = async () => {
     invalidateStock();
-    setHistory(await getStockControlHistory('fabric'));
+    setHistory(await getStockControlHistory('fabric', historySource || undefined));
   };
   const chooseStock = (view) => {
     setDetailPage(1);
@@ -158,7 +162,7 @@ export default function WeavingFabricStockPage() {
       <header className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-2xl font-black text-slate-900">{t('weaving.fabricStock.title')}</h1>
         {canTransfer && <button type="button" onClick={openTransfer} disabled={busyAction} className={`${action} bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50`}><FaExchangeAlt />{t('weaving.stock.transferFabric')}</button>}
-        <button type="button" onClick={openHistory} disabled={busyAction} className={`${action} border bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50`}><FaHistory />{t('weaving.stock.history')}</button>
+        <button type="button" onClick={() => openHistory()} disabled={busyAction} className={`${action} border bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50`}><FaHistory />{t('weaving.stock.history')}</button>
         {canViewProduction && <button type="button" onClick={() => setProductionOpen(true)} className={`${action} border border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100`}>{t('weaving.partyProduction.title')}</button>}
       </header>
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -201,9 +205,9 @@ export default function WeavingFabricStockPage() {
       </section>
     </div>
     {productionOpen && canViewProduction && <PartyWiseProductionModal onClose={() => setProductionOpen(false)} />}
-    {detailKey && <FabricStockHistoryDrawer selection={selection} total={drawerTotal} page={detailPage} onPage={setDetailPage} result={detailState?.data} error={detailState?.error} loading={!detailState} onRetry={() => setDetailRetry((current) => current + 1)} onClose={closeDrawer} />}
+    {detailKey && !modal && <FabricStockHistoryDrawer selection={selection} total={drawerTotal} page={detailPage} onPage={setDetailPage} result={detailState?.data} error={detailState?.error} loading={!detailState} onRetry={() => setDetailRetry((current) => current + 1)} onClose={closeDrawer} onChanged={invalidateStock} onOpenTransfer={openHistory} canReverse={canReverse} />}
     {modal === 'transfer' && <FabricTransferModal rows={data.rows} meta={meta} onClose={closeAction} onDone={completed} />}
-    {modal === 'history' && <StockHistoryModal rows={history} canReverse={canReverse} onClose={closeAction} onChanged={historyChanged} />}
+    {modal === 'history' && <StockHistoryModal rows={history} initialDetail={historySource ? history[0] : null} canReverse={canReverse} onClose={closeAction} onChanged={async () => { await historyChanged(); if (historySource) closeAction(); }} />}
     </div>
   );
 }

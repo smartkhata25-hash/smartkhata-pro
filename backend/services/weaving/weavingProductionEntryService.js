@@ -121,6 +121,7 @@ const voidEntry = (userId, actorId, entryId, reason) => withTransaction(async (s
 
 const list = (userId, query = {}) => {
   const filter = { userId, status: query.includeVoid === "true" ? { $in: ["posted", "void"] } : "posted" };
+  if (typeof query.entryId === "string") filter._id = query.entryId;
   if (query.productionMode) filter.productionMode = query.productionMode;
   if (query.date) filter.date = query.date;
   if (query.from || query.to) filter.date = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };

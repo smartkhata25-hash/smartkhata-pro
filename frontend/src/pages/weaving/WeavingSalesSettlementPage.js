@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatDocumentReference, formatReferenceText } from '../../utils/referenceDisplay';
 import WeavingSaleSaveOutput, { useSaleSaveOutput, savedSaleOutputUrl } from '../../components/weaving/WeavingSaleSaveOutput';
@@ -312,20 +313,28 @@ export default function WeavingSalesSettlementPage() {
     load();
   }, [load]);
 
+  // Latest handler for the source link, so the effect below reruns only when the URL changes.
+  const openSourceInvoice = useRef(null);
+  openSourceInvoice.current = (row) => {
+    setTab('invoices');
+    if (params.get('editSource') === '1' && can.edit && row.status === 'posted') {
+      editInvoice(row);
+      return;
+    }
+
+    setModal({
+      type: 'invoice',
+      row,
+    });
+  };
+
   useEffect(() => {
     const invoiceId = params.get('invoiceId');
 
     if (!invoiceId) return;
 
     getSalesInvoiceById(invoiceId)
-      .then((row) => {
-        setTab('invoices');
-
-        setModal({
-          type: 'invoice',
-          row,
-        });
-      })
+      .then((row) => openSourceInvoice.current(row))
       .catch((error) =>
         setNotice({
           error: true,
@@ -353,6 +362,22 @@ export default function WeavingSalesSettlementPage() {
       });
     }
   };
+
+  const stockSourceOpened = useRef('');
+  useEffect(() => {
+    const sourceId = params.get('sourceId');
+    const source = params.get('stockSource');
+    if (!sourceId || stockSourceOpened.current === sourceId) return;
+    const isKacchi = source === 'kacchi';
+    const rows = isKacchi ? data.kacchis : source === 'recovery' ? data.receipts : [];
+    const row = rows.find((entry) => String(entry._id) === sourceId);
+    if (!row) return;
+    stockSourceOpened.current = sourceId;
+    setTab(isKacchi ? 'kacchi' : 'pakki');
+    if (isKacchi && params.get('editSource') === '1' && can.edit && row.status === 'confirmed') {
+      setModal({ type: 'kacchi', current: row });
+    } else setModal({ type: isKacchi ? 'kacchi-view' : 'receipt-view', row });
+  }, [params, data.kacchis, data.receipts, can.edit]);
 
   const pakkiFor = (row) =>
     data.pakkis.find((pakki) => String(pakki._id) === String(row.sourcePakkiId || row.pakkiId));
@@ -614,7 +639,7 @@ export default function WeavingSalesSettlementPage() {
             }
             render={(row) => (
               <tr key={row._id}>
-                <td className="px-3 py-3">{row.dispatchDate}</td>
+                <td className="px-3 py-3">{formatWeavingDate(row.dispatchDate)}</td>
 
                 <td className="px-3 py-3 font-bold text-slate-900">{formatDocumentReference(row.kacchiNo)}</td>
 
@@ -746,7 +771,7 @@ export default function WeavingSalesSettlementPage() {
 
                 return (
                   <tr key={row._id}>
-                    <td className="px-3 py-3">{row.pakkiDate}</td>
+                    <td className="px-3 py-3">{formatWeavingDate(row.pakkiDate)}</td>
 
                     <td className="px-3 py-3">
                       <b className="text-slate-900">{formatDocumentReference(row.pakkiNo)}</b>
@@ -939,7 +964,7 @@ export default function WeavingSalesSettlementPage() {
             rows={visibleInvoices}
             render={(row) => {
               const shortDate = row.invoiceDate
-                ? row.invoiceDate.split('-').slice(1).reverse().join('-')
+                ? formatWeavingDate(row.invoiceDate)
                 : '—';
 
               const saleType =
@@ -1108,7 +1133,6 @@ export default function WeavingSalesSettlementPage() {
               'Meter',
               'KG',
               'Pieces',
-              t('weaving.sales.status'),
               t('weaving.sales.actions'),
             ]}
             rows={data.receipts}
@@ -1120,7 +1144,10 @@ export default function WeavingSalesSettlementPage() {
             }
             render={(row) => (
               <tr key={row._id}>
-                <td className="px-3 py-3">{row.receiptDate}</td>
+                <td className="px-3 py-3">
+                  {formatWeavingDate(row.receiptDate)}
+                  {row.status && row.status !== 'posted' && <div><Status value={row.status} /></div>}
+                </td>
 
                 <td className="px-3 py-3">{row.partyId?.name}</td>
 
@@ -1131,10 +1158,6 @@ export default function WeavingSalesSettlementPage() {
                 <td className="px-3 py-3 text-center">{money(row.receivedKg)}</td>
 
                 <td className="px-3 py-3 text-center">{money(row.pieceCount)}</td>
-
-                <td className="px-3 py-3">
-                  <Status value={row.status} />
-                </td>
 
                 <td className="px-3 py-2">
                   {can.reverse && row.status === 'posted' && (
@@ -2252,7 +2275,7 @@ const PakkiModal = ({
           <>
             <div className="grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
-                [t('weaving.sales.dispatchDate'), kacchi.dispatchDate],
+                [t('weaving.sales.dispatchDate'), formatWeavingDate(kacchi.dispatchDate)],
 
                 [t('weaving.sales.party'), kacchi.partyId?.name],
 
@@ -2434,7 +2457,7 @@ const InvoiceModal = ({ invoice, accounts, onClose, onEdit, onPrint, onVoid, pak
           values={[
             [t('weaving.sales.invoiceNo'), formatDocumentReference(invoice.invoiceNo)],
 
-            [t('weaving.sales.date'), invoice.invoiceDate],
+            [t('weaving.sales.date'), formatWeavingDate(invoice.invoiceDate)],
 
             [t('weaving.sales.party'), invoice.partyName],
 
@@ -2568,7 +2591,7 @@ const RecordView = ({ kind, row, onClose, onEdit, onPrint }) => (
     <div className="space-y-3 p-4">
       <DetailGrid
         values={[
-          [t('weaving.sales.date'), row.dispatchDate || row.pakkiDate || row.receiptDate],
+          [t('weaving.sales.date'), formatWeavingDate(row.dispatchDate || row.pakkiDate || row.receiptDate)],
 
           [t('weaving.sales.party'), row.partyId?.name || '—'],
 
@@ -2586,7 +2609,7 @@ const RecordView = ({ kind, row, onClose, onEdit, onPrint }) => (
 
           [t('weaving.salesPro.grossKg'), money(row.totalKg ?? row.grossKg ?? row.receivedKg)],
 
-          [t('weaving.sales.status'), <Status value={row.status} />],
+          ...(row.status && row.status !== 'posted' ? [[t('weaving.sales.status'), <Status value={row.status} />]] : []),
         ]}
       />
 

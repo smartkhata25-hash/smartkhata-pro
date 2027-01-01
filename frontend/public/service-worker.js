@@ -11,8 +11,8 @@ function publicAsset(url) {
     /^static\/(js|css|media)\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.(js|css|png|jpg|jpeg|webp|svg|ttf|woff2?)$/.test(url.pathname.slice(scope.pathname.length));
 }
 
-async function publicFetch(url) {
-  const response = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error' });
+async function publicFetch(url, cache = 'no-store') {
+  const response = await fetch(url, { credentials: 'omit', cache, redirect: 'error' });
   if (!response.ok) throw new Error('Public shell unavailable.');
   return response;
 }
@@ -38,10 +38,15 @@ async function update() {
     .filter((url) => publicAsset(new URL(url)));
   if (!urls.length) throw new Error('Public shell manifest invalid.');
   const candidate = await caches.open(version);
+  const kept = previous && await caches.has(previous) ? await caches.open(previous) : null;
   try {
     await candidate.put(indexKey, index);
     for (const url of urls) {
-      const response = await publicFetch(url);
+      // A content-hashed name never changes its bytes, so an already saved copy is reused.
+      const hashed = /\.[a-f0-9]{8,}\./.test(new URL(url).pathname);
+      const saved = hashed && kept && await kept.match(url);
+      if (saved) { await candidate.put(url, saved); continue; }
+      const response = await publicFetch(url, hashed ? 'default' : 'no-store');
       if (/^text\/html/i.test(response.headers.get('Content-Type') || '')) throw new Error('Public asset invalid.');
       await candidate.put(url, response);
     }

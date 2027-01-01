@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatWeavingCount } from '../../utils/weaving/numberDisplay';
@@ -29,7 +30,6 @@ import {
   voidAdvanceLoan,
 } from '../../services/employeeService';
 import {
-  formatBusinessDateForDisplay,
   getBusinessDateInputValue,
   getBusinessTimeInputValue,
 } from '../../utils/localDateTime';
@@ -96,7 +96,7 @@ const getPlanLabel = (entry) => {
         ? t('weaving.employeeFinance.monthly')
         : t('weaving.employeeFinance.everyCycle'),
       money(plan.installmentAmount),
-      cycle ? formatBusinessDateForDisplay(cycle.dueDate) : plan.firstCycleKey,
+      cycle ? formatWeavingDate(cycle.dueDate) : plan.firstCycleKey,
     ]
       .filter(Boolean)
       .join(' | ');
@@ -107,7 +107,7 @@ const getPlanLabel = (entry) => {
     plan.frequency === 'one_time'
       ? t('weaving.employeeFinance.oneTime')
       : t('weaving.employeeFinance.carryForward'),
-    cycle ? formatBusinessDateForDisplay(cycle.dueDate) : plan.targetCycleKey,
+    cycle ? formatWeavingDate(cycle.dueDate) : plan.targetCycleKey,
   ]
     .filter(Boolean)
     .join(' | ');
@@ -156,11 +156,11 @@ const RecoveryStartSelector = ({ value, minimumDate, onChange }) => {
   return <Field label={t('weaving.employeeFinance.recoveryStart')}>
     <div className="flex items-center gap-2">
       <button type="button" disabled={!canPrevious} onClick={() => onChange(getPreviousWeavingPayrollCycleKey(selected))} className="h-10 rounded-lg border border-slate-200 px-3 text-sm font-black text-slate-700 disabled:opacity-40">{t('common.previous')}</button>
-      <div className="min-w-0 flex-1 rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-center text-sm font-black text-cyan-800">{formatBusinessDateForDisplay(selected.dueDate)}</div>
+      <div className="min-w-0 flex-1 rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-center text-sm font-black text-cyan-800">{formatWeavingDate(selected.dueDate)}</div>
       <button type="button" onClick={() => onChange(getNextWeavingPayrollCycleKey(selected))} className="h-10 rounded-lg border border-slate-200 px-3 text-sm font-black text-slate-700">{t('common.next')}</button>
     </div>
     <select value={selected.key} onChange={(event) => onChange(event.target.value)} className={`${baseInputClass} mt-2`}>
-      {options.map((cycle) => <option key={cycle.key} value={cycle.key}>{formatBusinessDateForDisplay(cycle.dueDate)}</option>)}
+      {options.map((cycle) => <option key={cycle.key} value={cycle.key}>{formatWeavingDate(cycle.dueDate)}</option>)}
     </select>
   </Field>;
 };
@@ -451,7 +451,7 @@ const FinanceModal = ({
                     </p>
                     <p>
                       {t('weaving.employeeFinance.firstPayDate')}:{' '}
-                      {selectedCycle ? formatBusinessDateForDisplay(selectedCycle.dueDate) : '-'}
+                      {selectedCycle ? formatWeavingDate(selectedCycle.dueDate) : '-'}
                     </p>
                   </div>
                 </>
@@ -1074,7 +1074,7 @@ const WeavingEmployeeFinancePage = () => {
                           : t('weaving.employeeFinance.advance')}
                       </td>
                       <td className="border-x border-slate-200 px-3 py-2.5 font-semibold text-slate-600">
-                        {formatBusinessDateForDisplay(entry.date)}
+                        {formatWeavingDate(entry.date)}
                       </td>
                       <td className="border-x border-slate-200 px-3 py-2.5 font-black text-slate-900">
                         {money(entry.amount)}

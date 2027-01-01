@@ -5,7 +5,7 @@ const service = require("../services/weaving/weavingFoldingService");
 const aggregateService = require("../services/weaving/weavingProductionEntryService");
 const uid = (req) => req.user?.id || req.userId;
 const fail = (res, error, message) => res.status(error.statusCode || 500).json({ message: error.message || message });
-exports.meta = async (req,res) => { try { return res.json({ data: await service.meta(uid(req)) }); } catch(error) { return fail(res,error,"Failed to load Folding setup"); } };
+exports.meta = async (req,res) => { try { return res.json({ data: await service.meta(uid(req), { detailed: req.query.detailed === "true" }) }); } catch(error) { return fail(res,error,"Failed to load Folding setup"); } };
 exports.resolveLoom = async (req,res) => { try { return res.json({ data: await service.resolveLoom(uid(req),req.params.loomId) }); } catch(error) { return fail(res,error,"Failed to resolve Loom"); } };
 exports.list = async (req,res) => { try { return res.json({ data: await service.list(uid(req),req.query) }); } catch(error) { return fail(res,error,"Failed to load Folding entries"); } };
 exports.create = async (req,res) => { try { const row=await service.create(uid(req),req.body); await logActivity({req,action:"create",module:"weaving.folding",moduleScope:"weaving",entityType:"WeavingFoldingEntry",entityId:row._id,title:row.thanNo}); return res.status(201).json({data:row}); } catch(error) { return fail(res,error,"Failed to save Folding entry"); } };

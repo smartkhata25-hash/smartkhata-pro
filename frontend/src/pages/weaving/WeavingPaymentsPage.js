@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import React, { useEffect, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatDocumentReference, formatReferenceText } from '../../utils/referenceDisplay';
@@ -506,7 +507,7 @@ export default function WeavingPaymentsPage() {
                     <tr key={row._id} onClick={async () => { const detail = await getPaymentById(row._id); setForm({ ...fresh(detail.type, detail.transactionNo), ...detail, partyId: detail.partyId?._id || detail.partyId, paymentAccountId: detail.paymentAccountId?._id || detail.paymentAccountId }); setSavedReceipt(detail); setEditingId(detail._id); setTab(detail.type); setParams({ tab: detail.type }); }} className="cursor-pointer border-t hover:bg-emerald-50">
                       <td className="px-4 py-3 font-semibold">{formatDocumentReference(row.transactionNo)}</td>
 
-                      <td className="px-4 py-3">{row.date}</td>
+                      <td className="px-4 py-3">{formatWeavingDate(row.date)}</td>
 
                       <td className="px-4 py-3 capitalize">{row.type}</td>
 
@@ -542,7 +543,7 @@ export default function WeavingPaymentsPage() {
               transactionDetail.type === 'receive' ? 'Receipt' : 'Payment'
             } ${formatDocumentReference(transactionDetail.transactionNo)}`}
             fields={[
-              ['Date', transactionDetail.date],
+              ['Date', formatWeavingDate(transactionDetail.date)],
               ['Type', transactionDetail.type],
               ['Party', transactionDetail.partyId?.name],
               ['Amount', `Rs. ${money(transactionDetail.amount)}`],
@@ -553,11 +554,11 @@ export default function WeavingPaymentsPage() {
               ['Linked Sizing Bill', formatDocumentReference(transactionDetail.sizingBillId?.billNo)],
               ['Cheque Number', transactionDetail.chequeNo],
               ['Cheque Bank', transactionDetail.chequeBank],
-              ['Cheque Date', transactionDetail.chequeDate],
-              ['Cheque Due Date', transactionDetail.chequeDueDate],
+              ['Cheque Date', formatWeavingDate(transactionDetail.chequeDate)],
+              ['Cheque Due Date', formatWeavingDate(transactionDetail.chequeDueDate)],
               ['Cheque Status', transactionDetail.chequeStatus],
               ['Description', formatReferenceText(transactionDetail.description)],
-              ['Status', transactionDetail.status],
+              ...(transactionDetail.status && transactionDetail.status !== 'posted' ? [['Status', transactionDetail.status]] : []),
               [
                 'Attachments',
                 (transactionDetail.attachments || []).map((item) => item.originalName).join(', '),

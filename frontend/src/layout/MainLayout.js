@@ -1,5 +1,5 @@
 import { clearTradingLedgerCache } from '../services/tradingLedgerCache';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -8,9 +8,7 @@ import { FaChevronLeft, FaChevronRight, FaTimes } from 'react-icons/fa';
 import TopHeader from './TopHeader';
 import Sidebar from './Sidebar';
 import RightPanel from './RightPanel';
-import TravelRightPanel from '../components/travel/layout/TravelRightPanel';
-import TravelReminderCenter from '../components/travel/reminders/TravelReminderCenter';
-import WeavingRightPanel from '../components/weaving/layout/WeavingRightPanel';
+import ChunkBoundary from '../components/ChunkBoundary';
 import WeavingFeedbackModal from '../components/weaving/WeavingFeedbackModal';
 
 import { EMPTY_TRAVEL_DASHBOARD_SUMMARY } from '../components/travel/dashboard/travelDashboardConfig';
@@ -108,6 +106,12 @@ const getSavedDesktopSidebarVisibility = () => {
   }
 };
 
+// Module panels are downloaded only inside their own workspace.
+const TravelRightPanel = lazy(() => import('../components/travel/layout/TravelRightPanel'));
+const TravelReminderCenter = lazy(() => import('../components/travel/reminders/TravelReminderCenter'));
+const WeavingRightPanel = lazy(() => import('../components/weaving/layout/WeavingRightPanel'));
+const Optional = ({ children }) => <ChunkBoundary><Suspense fallback={null}>{children}</Suspense></ChunkBoundary>;
+
 const MainLayout = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -172,6 +176,9 @@ const MainLayout = () => {
   const [travelReminderSummaryLoadedAt, setTravelReminderSummaryLoadedAt] = useState(0);
 
   const [isTravelReminderCenterOpen, setIsTravelReminderCenterOpen] = useState(false);
+  // Stays mounted after the first opening so its tab and draft survive closing, as before.
+  const reminderCenterUsed = useRef(false);
+  if (isTravelReminderCenterOpen) reminderCenterUsed.current = true;
 
   const [showTravelReminderBanner, setShowTravelReminderBanner] = useState(false);
 
@@ -663,7 +670,7 @@ const MainLayout = () => {
   const renderRightPanel = () => {
     if (isTravelWorkspace) {
       return (
-        <TravelRightPanel
+        <Optional><TravelRightPanel
           onNavigate={navigateFromRightPanel}
           summary={travelDashboardSummary}
           loading={travelDashboardSummaryLoading}
@@ -674,12 +681,12 @@ const MainLayout = () => {
               forceRefresh: true,
             })
           }
-        />
+        /></Optional>
       );
     }
 
     if (isWeavingWorkspace) {
-      return <WeavingRightPanel onNavigate={navigateFromRightPanel} />;
+      return <Optional><WeavingRightPanel onNavigate={navigateFromRightPanel} /></Optional>;
     }
 
     return (
@@ -739,12 +746,12 @@ const MainLayout = () => {
         </div>
       )}
 
-      <TravelReminderCenter
+      {reminderCenterUsed.current && <Optional><TravelReminderCenter
         isOpen={isTravelReminderCenterOpen}
         onClose={() => setIsTravelReminderCenterOpen(false)}
         summary={travelReminderSummary}
         onSummaryRefresh={fetchTravelReminderSummary}
-      />
+      /></Optional>}
 
       {/* ================= WORKSPACE ================= */}
       <div className="relative flex flex-1 overflow-hidden">

@@ -1,5 +1,7 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import WeavingProductionContext, { contextForRun, contractIsOpen } from '../../components/weaving/WeavingProductionContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { FaEdit, FaPrint, FaSpinner } from 'react-icons/fa';
 import { requestWeavingConfirmation, showWeavingError, showWeavingSuccess, showWeavingWarning } from '../../components/weaving/WeavingFeedbackModal';
 import SearchableCreatableSelect from '../../components/weaving/SearchableCreatableSelect';
@@ -49,8 +51,18 @@ const Detail = ({ label, value }) => (
 );
 
 export default function WeavingFoldingPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const sourceId = params.get('entryId');
+  const sourceMode = sourceId ? params.get('mode') : null;
+  const sourceDate = sourceId ? params.get('date') : null;
+  const sourceOpened = useRef(null);
+  const returnToStock = state?.fromFabricStock
+    ? () => navigate(state.returnTo || '/weaving/fabric-stock', { replace: true, state: { stockSelection: state.stockSelection } })
+    : undefined;
   const [meta, setMeta] = useState({ looms: [], employees: [], godowns: [], fabrics: [], parties: [], contracts: [], nextThanNo: '' });
-  const [form, setForm] = useState(emptyForm());
+  const [form, setForm] = useState(() => emptyForm({ date: sourceDate }));
   const [resolved, setResolved] = useState(null);
   const [currentRun, setCurrentRun] = useState(null);
   const [showPrevious, setShowPrevious] = useState(false);
@@ -69,7 +81,7 @@ export default function WeavingFoldingPage() {
   useEffect(() => {
     let active = true;
     setMetaError(false);
-    getFoldingMeta().then((nextMeta) => {
+    getFoldingMeta(sourceMode === 'detailed' ? { detailed: true } : undefined).then((nextMeta) => {
       if (active) setMeta((current) => ({ ...current, ...nextMeta }));
     }).catch((error) => {
       if (active) {
@@ -78,21 +90,21 @@ export default function WeavingFoldingPage() {
       }
     });
     return () => { active = false; };
-  }, [metaRefresh]);
+  }, [metaRefresh, sourceMode]);
 
   const productionDate = form.date;
-  const detailed = meta.productionTrackingMode === 'detailed';
+  const detailed = (sourceMode || meta.productionTrackingMode) === 'detailed';
   useEffect(() => {
     setRows([]);
     if (!detailed || !productionDate) return undefined;
     const request = new AbortController();
-    listFoldingEntries({ date: productionDate }, request.signal).then((entries) => {
+    listFoldingEntries({ date: sourceOpened.current === sourceId && sourceId ? undefined : productionDate, entryId: sourceId || undefined }, request.signal).then((entries) => {
       if (!request.signal.aborted) setRows(entries);
     }).catch((error) => {
       if (!request.signal.aborted) showWeavingError(error, t('weaving.folding.loadFailed'));
     });
     return () => request.abort();
-  }, [detailed, productionDate, refresh]);
+  }, [detailed, productionDate, refresh, sourceId]);
 
   const selectedQuality = useMemo(
     () => meta.fabrics.find((quality) => String(quality._id) === String(form.fabricQualityId)) || resolved?.quality || null,
@@ -235,6 +247,7 @@ export default function WeavingFoldingPage() {
       }
 
       showWeavingSuccess(`${t('weaving.folding.saved')} ${formatDocumentReference(savedEntry?.thanNo)}`.trim());
+      if (returnToStock) { returnToStock(); return; }
 
       // Keep the screen current without making a successful save appear stuck if the
       // independent refresh is slow or unavailable.
@@ -250,7 +263,7 @@ export default function WeavingFoldingPage() {
   };
 
   const partial = form.grade === 'partial';
-  const canSave = form.loomId && form.fabricQualityId && form.ownershipType && Number(form.meter) > 0 &&
+  const canSave = (!sourceId || Boolean(editing)) && form.loomId && form.fabricQualityId && form.ownershipType && Number(form.meter) > 0 &&
     (form.ownershipType !== 'party' || form.ownerPartyId) && resolved && !hasMismatch && !saving && !resolving && hasPermission(editing ? 'weaving.folding.edit' : 'weaving.folding.create');
   const setValue = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   const edit = (row) => {
@@ -265,10 +278,21 @@ export default function WeavingFoldingPage() {
     meterRef.current?.focus();
   };
 
+  useEffect(() => {
+    if (!sourceId || !detailed || !meta.productionTrackingMode || sourceOpened.current === sourceId || !hasPermission('weaving.folding.edit')) return;
+    const row = rows.find((entry) => String(entry._id) === sourceId);
+    if (!row || row.activeKacchiId || row.activeSalesInvoiceId) return;
+    sourceOpened.current = sourceId;
+    edit(row);
+    // Hydrate the linked record once, without overwriting edits on list refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceId, detailed, meta.productionTrackingMode, rows]);
+
   if (!meta.productionTrackingMode) return metaError
     ? <div role="alert" className="p-6 text-center">{t('weaving.folding.loadFailed')} <button type="button" className="ml-2 font-bold underline" onClick={() => setMetaRefresh((current) => current + 1)}>Retry</button></div>
     : <FaSpinner className="mx-auto my-6 animate-spin" />;
-  if (!detailed) return <WeavingAggregateProductionPage mode={meta.productionTrackingMode} />;
+  if (!detailed) return <WeavingAggregateProductionPage key={sourceId || 'production'} mode={sourceMode || meta.productionTrackingMode}
+    sourceId={sourceId} sourceDate={sourceDate} onSaved={returnToStock} />;
 
   const dayRows = rows.filter((row) => row.date === productionDate);
   const dayMeter = dayRows.reduce((sum, row) => sum + Number(row.meter || 0), 0);
@@ -343,7 +367,7 @@ export default function WeavingFoldingPage() {
               <button type="button" disabled={saving || resolving} className="text-xs font-bold text-amber-900" onClick={() => setShowPrevious(!showPrevious)}>{t('weaving.folding.previousRuns')}</button>
               {showPrevious && <select aria-label={t('weaving.folding.previousRuns')} className={inputClass} disabled={saving || resolving} value={resolved?.historical ? resolved.beam._id : ''} onChange={(event) => chooseRun(event.target.value)}>
                 <option value="">{t('weaving.folding.currentRun')} - {currentRun.beam?.beamNo || '-'}</option>
-                {currentRun.previousRuns.map((run) => <option key={run.beam._id} value={run.beam._id}>{[run.beam.beamNo, run.contract?.contractNo, run.contract?.partyName || run.ownerParty?.name, run.quality?.name, String(run.beam.completedAt || '').slice(0, 10)].filter(Boolean).join(' / ')}</option>)}
+                {currentRun.previousRuns.map((run) => <option key={run.beam._id} value={run.beam._id}>{[run.beam.beamNo, run.contract?.contractNo, run.contract?.partyName || run.ownerParty?.name, run.quality?.name, run.beam.completedAt && formatWeavingDate(run.beam.completedAt)].filter(Boolean).join(' / ')}</option>)}
               </select>}
             </div>}
             {resolved?.beam && <div className="col-span-full text-sm font-bold text-teal-800">{t(resolved.historical ? 'weaving.folding.previousRun' : 'weaving.folding.currentRun')}: {resolved.beam.beamNo}</div>}
@@ -419,7 +443,7 @@ export default function WeavingFoldingPage() {
 
         <section className="overflow-hidden rounded-lg border bg-white">
           <div className="flex justify-between border-b p-4">
-            <h2 className="font-black">{productionDate === getBusinessDateInputValue() ? "Today's Production" : productionDate ? `Production · ${productionDate}` : 'Production'}</h2>
+            <h2 className="font-black">{productionDate === getBusinessDateInputValue() ? "Today's Production" : productionDate ? `Production · ${formatWeavingDate(productionDate)}` : 'Production'}</h2>
             <button type="button" onClick={() => window.open(`${process.env.REACT_APP_API_BASE_URL}/api/weaving/folding/parchi?date=${form.date}&token=${localStorage.getItem('token')}`, '_blank')} className="inline-flex items-center gap-2 text-sm font-bold text-teal-700"><FaPrint />{t('weaving.folding.print')}</button>
           </div>
           <div className="overflow-x-auto">

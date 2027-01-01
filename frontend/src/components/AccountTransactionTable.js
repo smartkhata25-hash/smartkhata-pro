@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { formatWeavingDate } from '../utils/weaving/dateDisplay';
 import { FaFilePdf, FaPrint } from 'react-icons/fa';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
@@ -380,7 +381,7 @@ const AccountTransactionTable = ({
             </p>
 
             <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
-              {formatBusinessDateForDisplay(txn.date)}
+              {isWeavingScoped ? formatWeavingDate(txn.date) : formatBusinessDateForDisplay(txn.date)}
               {txn.time ? ` - ${txn.time}` : ''}
             </p>
           </div>
@@ -823,7 +824,7 @@ const AccountTransactionTable = ({
                         }`}
                       >
                         <td className={cellClass}>
-                          {formatBusinessDateForDisplay(txn.date)}
+                          {isWeavingScoped ? formatWeavingDate(txn.date) : formatBusinessDateForDisplay(txn.date)}
                         </td>
 
                         <td className={cellClass}>{txn.time || '-'}</td>

@@ -1,6 +1,6 @@
 import axios from 'axios';
 const URL=`${process.env.REACT_APP_API_BASE_URL}/api/weaving/folding`; const cfg=(params)=>({headers:{Authorization:`Bearer ${localStorage.getItem('token')}`},params}); const unwrap=(r)=>r.data?.data??r.data;
-export const getFoldingMeta=async()=>unwrap(await axios.get(`${URL}/meta`,cfg()));
+export const getFoldingMeta=async(params)=>unwrap(await axios.get(`${URL}/meta`,cfg(params)));
 export const resolveFoldingLoom=async(id)=>unwrap(await axios.get(`${URL}/resolve-loom/${id}`,cfg()));
 export const listFoldingEntries=async(params={},signal)=>unwrap(await axios.get(`${URL}/entries`,{...cfg(params),signal}));
 export const createFoldingEntry=async(body)=>unwrap(await axios.post(`${URL}/entries`,body,cfg()));

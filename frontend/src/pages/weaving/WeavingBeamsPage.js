@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import WeavingProductionContext from '../../components/weaving/WeavingProductionContext';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
@@ -803,7 +804,7 @@ export default function WeavingBeamsPage() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <div className="text-sm font-bold">
-                              {row.employeeId?.name} · {row.workDate}
+                              {row.employeeId?.name} · {formatWeavingDate(row.workDate)}
                             </div>
                             <div className="text-xs text-slate-500">
                               {row.completedBeams} {tr('beams')} ·{' '}
@@ -811,7 +812,7 @@ export default function WeavingBeamsPage() {
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            <Status value={row.status} />
+                            {row.status !== 'posted' && <Status value={row.status} />}
                             {row.status !== 'void' && canVoid && (
                               <button
                                 type="button"

@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { t } from '../i18n/i18n';
 import { hasPermission } from '../utils/permissionHelper';
 import { formatBusinessDateForDisplay, getBusinessDateInputValue } from '../utils/localDateTime';
+import { formatWeavingDate } from '../utils/weaving/dateDisplay';
 import { FaEdit, FaTrash } from 'react-icons/fa';
 import { formatInstallmentsDisplayRef } from '../utils/installmentsDisplay';
 import InstallmentsDialog from './installments/InstallmentsDialog';
@@ -602,10 +603,10 @@ const ExpenseList = () => {
                 {filteredExpenses.map((e) => (
                   <tr key={e._id} className="text-center hover:bg-gray-50">
                     <td className="expense-date-col px-1.5 py-1 md:p-2 border whitespace-nowrap">
-                      <span className="md:hidden">{formatMobileDate(e.date)}</span>
+                      <span className="md:hidden">{isWeavingExpenseView ? formatWeavingDate(e.date) : formatMobileDate(e.date)}</span>
 
                       <span className="hidden md:inline">
-                        {formatBusinessDateForDisplay(e.date)}
+                        {isWeavingExpenseView ? formatWeavingDate(e.date) : formatBusinessDateForDisplay(e.date)}
                       </span>
                     </td>
 

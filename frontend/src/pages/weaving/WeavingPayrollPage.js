@@ -1,3 +1,4 @@
+import { formatWeavingDate, formatWeavingDateWithTime, formatWeavingTimestamp } from '../../utils/weaving/dateDisplay';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
 import { createPortal } from 'react-dom';
@@ -40,9 +41,6 @@ import {
 } from '../../services/weavingPayrollService';
 import { getWeavingWorkPeriodState } from '../../services/weavingAttendanceService';
 import {
-  formatBusinessDateForDisplay,
-  formatDateWithOptionalTime,
-  formatTimestampForDisplay,
   getBusinessDateInputValue,
   getBusinessTimeInputValue,
 } from '../../utils/localDateTime';
@@ -179,8 +177,8 @@ const formatPeriodRange = (start, end) => {
   const startParts = getDateParts(start);
   const endParts = getDateParts(end);
 
-  const startText = formatBusinessDateForDisplay(start);
-  const endText = formatBusinessDateForDisplay(end);
+  const startText = formatWeavingDate(start);
+  const endText = formatWeavingDate(end);
 
   if (startParts.month === endParts.month && startParts.year === endParts.year) {
     return `${String(startParts.day).padStart(2, '0')}–${endText}`;
@@ -580,7 +578,7 @@ const PaymentHistory = ({ payments = [] }) => {
             </div>
 
             <div className="text-xs font-bold text-slate-500">
-              {formatDateWithOptionalTime(payment.paymentDate, payment.paymentTime)}
+              {formatWeavingDateWithTime(payment.paymentDate, payment.paymentTime)}
             </div>
           </div>
 
@@ -594,7 +592,7 @@ const PaymentHistory = ({ payments = [] }) => {
             </span>
 
             {payment.receiverPhone ? <span>{payment.receiverPhone}</span> : null}
-            {payment.paidAt ? <span>{formatTimestampForDisplay(payment.paidAt)}</span> : null}
+            {payment.paidAt ? <span>{formatWeavingTimestamp(payment.paidAt)}</span> : null}
           </div>
 
           {payment.note ? (
@@ -1477,7 +1475,7 @@ const FinalizeRangeModal = ({ form, setForm, employee, accounts, precheck, savin
           <div className="max-h-72 space-y-2 overflow-y-auto">
             {reviewRows.map((row) => <details key={row.employeeId} className="rounded-lg border border-slate-200 bg-white p-3" open={reviewRows.length === 1 || row.outcome !== 'processed'}>
               <summary className="cursor-pointer list-none"><div className="flex flex-wrap items-center justify-between gap-2"><span className="font-black text-slate-900">{row.employeeName} <span className="text-xs text-slate-500">{row.employeeNo}</span></span><span className={`rounded-md px-2 py-1 text-[10px] font-black ${row.outcome === 'processed' ? 'bg-emerald-50 text-emerald-700' : row.outcome === 'already_finalized' ? 'bg-slate-100 text-slate-700' : 'bg-rose-50 text-rose-700'}`}>{row.outcome === 'processed' ? 'Ready' : row.outcome === 'already_finalized' ? 'Already Finalized' : 'Needs Attention'}</span></div><p className="mt-1 text-xs font-semibold text-slate-500">{row.action}</p></summary>
-              {row.outcome === 'processed' ? <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><span>Days: <b>{row.attendance?.presentDays || 0} P / {row.attendance?.absentDays || 0} A / {row.attendance?.leaveDays || 0} L</b></span><span>OT: <b>{row.attendance?.otHours || 0}h / {money(row.earnings?.overtime)}</b></span><span>Double Duty: <b>{row.attendance?.doubleDutyCount || 0} / {money(row.earnings?.doubleDuty)}</b></span><span>Gross: <b>{money(row.earnings?.gross)}</b></span><span>Deductions: <b>{money(row.deductions?.total)}</b></span><span>Loan / Advance: <b>{money((row.deductions?.loanRecovery || 0) + (row.deductions?.advanceRecovery || 0))}</b></span><span>Brought Forward: <b>{money((row.broughtForward?.employeePayable || 0) - (row.broughtForward?.employeeReceivable || 0))}</b></span><span className="text-cyan-800">Net: <b>{money(row.settlement?.currentPayrollNet)}</b></span>{(row.recoveryIndicators || []).map((indicator) => <span key={indicator.advanceLoanId} className="rounded bg-amber-50 px-2 py-1 font-black text-amber-800">{indicator.label}</span>)}</div> : <div className="mt-3 space-y-1 text-xs text-slate-700">{(row.overlaps || []).map((overlap) => <p key={overlap.payrollId}><b>{overlap.overlapFromDate} → {overlap.overlapToDate}</b> · {overlap.status}{overlap.paidAmount > 0 ? ` · Paid ${money(overlap.paidAmount)}` : ''}{overlap.wasRevised ? ' · Revised' : ''}</p>)}</div>}
+              {row.outcome === 'processed' ? <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><span>Days: <b>{row.attendance?.presentDays || 0} P / {row.attendance?.absentDays || 0} A / {row.attendance?.leaveDays || 0} L</b></span><span>OT: <b>{row.attendance?.otHours || 0}h / {money(row.earnings?.overtime)}</b></span><span>Double Duty: <b>{row.attendance?.doubleDutyCount || 0} / {money(row.earnings?.doubleDuty)}</b></span><span>Gross: <b>{money(row.earnings?.gross)}</b></span><span>Deductions: <b>{money(row.deductions?.total)}</b></span><span>Loan / Advance: <b>{money((row.deductions?.loanRecovery || 0) + (row.deductions?.advanceRecovery || 0))}</b></span><span>Brought Forward: <b>{money((row.broughtForward?.employeePayable || 0) - (row.broughtForward?.employeeReceivable || 0))}</b></span><span className="text-cyan-800">Net: <b>{money(row.settlement?.currentPayrollNet)}</b></span>{(row.recoveryIndicators || []).map((indicator) => <span key={indicator.advanceLoanId} className="rounded bg-amber-50 px-2 py-1 font-black text-amber-800">{indicator.label}</span>)}</div> : <div className="mt-3 space-y-1 text-xs text-slate-700">{(row.overlaps || []).map((overlap) => <p key={overlap.payrollId}><b>{formatWeavingDate(overlap.overlapFromDate)} → {formatWeavingDate(overlap.overlapToDate)}</b> · {overlap.status}{overlap.paidAmount > 0 ? ` · Paid ${money(overlap.paidAmount)}` : ''}{overlap.wasRevised ? ' · Revised' : ''}</p>)}</div>}
             </details>)}
           </div>
           {employee && settlement ? <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-3"><h3 className="font-black text-cyan-950">Settlement Position</h3><div className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4"><span>Current Payroll <b className="block">{money(settlement.currentPayrollNet)}</b></span><span>Paying Now <b className="block">{money(settlement.amountBeingPaidNow)}</b></span><span>Remaining Payable <b className="block text-emerald-800">{money(settlement.remainingEmployeePayable)}</b></span><span>Employee Receivable <b className="block text-rose-700">{money(settlement.remainingEmployeeReceivable)}</b></span></div>{finance && (finance.remainingLoan > 0 || finance.remainingAdvance > 0) ? <p className="mt-3 rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-black text-rose-700">Remaining after settlement — Loan: {money(finance.remainingLoan)}, Advance: {money(finance.remainingAdvance)}. The employee may become inactive while this receivable remains in the ledger.</p> : null}</div> : null}
@@ -1764,7 +1762,7 @@ const WeavingPayrollPage = () => {
                   </h1>
 
                   <span className="whitespace-nowrap text-sm font-black text-slate-500 md:text-base">
-                    {t('weaving.payroll.due')}: {formatBusinessDateForDisplay(displayCycle.dueDate)}
+                    {t('weaving.payroll.due')}: {formatWeavingDate(displayCycle.dueDate)}
                   </span>
                 </div>
 
@@ -1782,7 +1780,7 @@ const WeavingPayrollPage = () => {
                   {isEarlyClosed && cycle.earlyCloseThroughDate ? (
                     <span>
                       Finalized through{' '}
-                      {formatBusinessDateForDisplay(cycle.earlyCloseThroughDate)}
+                      {formatWeavingDate(cycle.earlyCloseThroughDate)}
                     </span>
                   ) : null}
 

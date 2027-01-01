@@ -383,6 +383,7 @@ const getMeta = async (userId, options = {}) => {
 
 const getHistory = (userId, query = {}) => {
   const filter = { userId };
+  if (typeof query.adjustmentId === "string") filter._id = query.adjustmentId;
   if (query.kind === "fabric") filter.kind = "fabric_transfer";
   if (query.kind === "yarn") filter.kind = { $in: ["yarn_transfer", "rewinder_recovery"] };
   return WeavingStockAdjustment.find(filter)

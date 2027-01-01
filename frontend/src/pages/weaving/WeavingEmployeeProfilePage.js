@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatMoneyDisplay } from '../../utils/money';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -16,7 +17,6 @@ import {
   getEmployeeById,
   restoreEmployee,
 } from '../../services/employeeService';
-import { formatBusinessDateForDisplay } from '../../utils/localDateTime';
 import { hasPermission } from '../../utils/permissionHelper';
 import {
   requestWeavingConfirmation,
@@ -47,7 +47,7 @@ const formatDate = (value) => {
     return String(value).slice(0, 10);
   }
 
-  return date.toLocaleDateString('en-GB');
+  return formatWeavingDate(value);
 };
 
 const formatMoney = formatMoneyDisplay;
@@ -174,14 +174,14 @@ const getSalaryCycleLabel = (openingBalance = {}) => {
   }
 
   const period = cycle
-    ? `${formatBusinessDateForDisplay(cycle.periodStart)} - ${formatBusinessDateForDisplay(
+    ? `${formatWeavingDate(cycle.periodStart)} - ${formatWeavingDate(
         cycle.periodEnd
       )}`
     : t('weaving.employees.notSet');
 
   return `${openingBalance.targetCycleKey || t('weaving.employees.notSet')} - ${period} / ${t(
     'weaving.employees.fields.paymentDate'
-  )}: ${formatBusinessDateForDisplay(payDate, {
+  )}: ${formatWeavingDate(payDate, {
     fallback: MISSING_VALUE,
   })}`;
 };

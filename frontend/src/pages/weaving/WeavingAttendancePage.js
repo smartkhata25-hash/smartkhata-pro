@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -130,11 +131,6 @@ const shiftDate = (date, days) => {
   const month = String(value.getMonth() + 1).padStart(2, '0');
   const day = String(value.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-};
-
-const formatMobileDate = (date) => {
-  const [, month = '', day = ''] = String(date || '').split('-');
-  return day && month ? `${day}/${month}` : '—';
 };
 
 const StatChip = ({ labelKey, value, tone = 'slate' }) => {
@@ -707,7 +703,7 @@ const AttendanceHistory = ({ meta, filterClass }) => {
             {!loading &&
               result.rows.map((row) => (
                 <tr key={row._id} className="even:bg-slate-50">
-                  <td className="px-3 py-2">{row.attendanceDate}</td>
+                  <td className="px-3 py-2">{formatWeavingDate(row.attendanceDate)}</td>
                   <td className="px-3 py-2 font-bold">{row.employeeName}</td>
                   <td className="px-3 py-2">{row.employeeNo || '—'}</td>
                   <td className="px-3 py-2">{row.departmentName || '—'}</td>
@@ -1387,7 +1383,7 @@ const WeavingAttendancePage = () => {
                     onClick={openMobileDatePicker}
                     className="h-8 w-[52px] rounded-md border border-slate-200 bg-white px-1.5 text-[10px] font-black text-slate-700 shadow-sm"
                   >
-                    {formatMobileDate(date)}
+                    {formatWeavingDate(date, { fallback: '—' })}
                   </button>
                   <input
                     ref={mobileDateInputRef}

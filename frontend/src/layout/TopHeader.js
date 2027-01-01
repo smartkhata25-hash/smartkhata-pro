@@ -12,10 +12,7 @@ import { filterMenuConfigByModules } from '../utils/moduleNavigation';
 import { isModuleEnabled, MODULE_KEYS } from '../utils/moduleConfig';
 import { canAccess, hasPermission } from '../utils/permissionHelper';
 import { isTravelContext, buildTravelRouteState } from '../utils/travelContext';
-import {
-  weavingSearchConfig,
-  weavingTopMenuConfig,
-} from '../components/weaving/layout/weavingNavigationConfig';
+import { weavingTopMenuConfig } from '../components/weaving/layout/weavingNavigationConfig';
 import { isWeavingContext, buildWeavingRouteState } from '../utils/weavingContext';
 import { isInstallmentsContext } from '../utils/installmentsContext';
 import { clearInstallmentsMasterCache } from '../utils/installmentsMasterCache';
@@ -420,7 +417,6 @@ const TopHeader = ({
     navigationService.goBack(navigate);
   };
 
-  const [searchTerm, setSearchTerm] = useState('');
   const [lang, setLang] = useState(getCurrentLanguage());
   const [showUserMenu, setShowUserMenu] = useState(false);
   const userMenuRef = React.useRef(null);
@@ -483,9 +479,6 @@ const TopHeader = ({
     : isTravelWorkspace
       ? filterMenuConfigByModules(travelTopMenuConfig, user)
       : visibleMenuConfig;
-  const visibleWeavingSearchConfig = isWeavingWorkspace
-    ? filterMenuConfigByModules(weavingSearchConfig, user)
-    : [];
 
   const isOwner = (user.accountRole || 'owner') === 'owner';
   const workspaceOptions = hasResolvedModuleConfig ? [
@@ -599,69 +592,6 @@ const TopHeader = ({
     }
 
     setDeferredPrompt(null);
-  };
-
-  const handleSearch = (e) => {
-    if (e.key === 'Enter' && searchTerm.trim() !== '') {
-      const term = searchTerm.toLowerCase();
-
-      if (isWeavingWorkspace) {
-        const destination = visibleWeavingSearchConfig.find((item) =>
-          item.terms.some((keyword) => term.includes(keyword))
-        );
-        navigate(destination?.path || '/weaving/dashboard');
-      } else if (isInstallmentsWorkspace) {
-        navigate('/installments/dashboard');
-      } else if (isTravelWorkspace) {
-        if (term.includes('balance') && hasPermission('reports.trial_balance', user)) {
-          navigate('/travel/trial-balance');
-        } else if (term.includes('customer')) {
-          navigate('/travel/customers');
-        } else if (term.includes('vendor') || term.includes('supplier')) {
-          navigate('/travel/vendors');
-        } else if (term.includes('refund')) {
-          navigate('/travel/refunds');
-        } else if (term.includes('expense')) {
-          navigate('/travel/expenses');
-        } else if (term.includes('payment') || term.includes('receive')) {
-          navigate('/travel/payments?mode=receive');
-        } else if (term.includes('return') || term.includes('credit')) {
-          navigate('/travel/vendor-returns');
-        } else if (term.includes('purchase')) {
-          navigate('/travel/purchase-invoices');
-        } else if (term.includes('invoice') || term.includes('booking') || term.includes('sale')) {
-          navigate('/travel/bookings');
-        } else {
-          navigate('/travel/dashboard');
-        }
-      } else if (term.includes('balance')) {
-        navigate('/trial-balance');
-      } else if (term.includes('customer')) {
-        navigate('/customers');
-      } else if (term.includes('supplier')) {
-        navigate('/suppliers');
-      } else if (term.includes('invoice') || term.includes('sale')) {
-        navigate('/sales-invoices');
-      } else if (term.includes('purchase')) {
-        navigate('/purchase-invoices');
-      } else if (term.includes('product') || term.includes('item')) {
-        navigate('/inventory');
-      } else if (term.includes('stock')) {
-        navigate('/stock-history');
-      } else if (term.includes('expense')) {
-        navigate('/expenses');
-      } else if (term.includes('account')) {
-        navigate('/accounts');
-      } else if (term.includes('ledger')) {
-        navigate('/ledger');
-      } else if (term.includes('report')) {
-        navigate('/trial-balance');
-      } else {
-        navigate('/dashboard');
-      }
-
-      setSearchTerm('');
-    }
   };
 
   const changeLanguage = (newLang) => {
@@ -869,18 +799,6 @@ const TopHeader = ({
           ))}
         </div>
       )}
-
-      {/* SEARCH */}
-      <div className={`${isInstallmentsWorkspace ? 'hidden' : 'hidden xl:flex'} flex-1 justify-center px-8`}>
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          onKeyDown={handleSearch}
-          placeholder={t('common.searchEnter')}
-          className="w-full max-w-md px-4 py-1.5 rounded-full border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
-        />
-      </div>
 
       {/* RIGHT SIDE */}
       <div className="trading-mobile-header__right flex items-center gap-2 sm:gap-4">

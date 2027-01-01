@@ -1,14 +1,18 @@
-import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { createContext, lazy, Suspense, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { FaShieldAlt, FaWifi } from 'react-icons/fa';
 import { getCurrentLanguage } from '../i18n/i18n';
 import { offlineRead, authorizeOfflineAccess, getOfflineSessionKey, getVerifiedOfflineEntitlement, subscribeOfflineEntitlement, noteOfflineAuthorizationFailure } from './client';
-import TradingDevelopmentPanel from './TradingDevelopmentPanel';
-import OfflineManagementPage from './OfflineManagementPage';
+import ChunkBoundary from '../components/ChunkBoundary';
 import { OfflineFallback, TradingMode } from './tradingData';
 import { resolveTradingExecution } from './tradingExecution';
 import { text, isUrdu } from './offlineText';
 import './offline.css';
+
+// Offline screens are downloaded only when an entitled account or device actually opens them.
+const TradingDevelopmentPanel = lazy(() => import('./TradingDevelopmentPanel'));
+const OfflineManagementPage = lazy(() => import('./OfflineManagementPage'));
+const Optional = ({ children }) => <ChunkBoundary><Suspense fallback={null}>{children}</Suspense></ChunkBoundary>;
 
 const token = () => localStorage.getItem('token');
 const onlineChanged = (notify) => {
@@ -159,7 +163,7 @@ export function OfflineReadBoundary({ children }) {
     content = <TradingMode.Provider value={local}>{children}</TradingMode.Provider>;
   } else if ((local || execution.mode === 'windows-writer') && pathname !== '/offline-read') {
     const page = execution.mode === 'windows-writer'
-      ? <main className="max-w-6xl mx-auto p-4 space-y-4"><TradingDevelopmentPanel key={pathname} api={writer} routeOperations={execution.operations} /></main>
+      ? <main className="max-w-6xl mx-auto p-4 space-y-4"><Optional><TradingDevelopmentPanel key={pathname} api={writer} routeOperations={execution.operations} /></Optional></main>
       : <OfflineRouteNotice />;
     content = <TradingMode.Provider value><OfflineFallback.Provider value={page}>{children}</OfflineFallback.Provider></TradingMode.Provider>;
   } else {
@@ -171,14 +175,14 @@ export function OfflineReadBoundary({ children }) {
 // Direct links may open Offline only for a verified account or an existing batch eligible for recovery.
 export function OfflineManagementRoute() {
   const { enabled, recovery, checking } = useContext(OfflineVisibility);
-  if (enabled || recovery) return <OfflineManagementPage />;
+  if (enabled || recovery) return <Optional><OfflineManagementPage /></Optional>;
   if (checking) return null;
   return <Navigate to="/dashboard" replace />;
 }
 
 // Without the internet and without a local financial writer, the saved read-only copy opens on its own.
 export default function OfflineReadPage({ online = false }) {
-  return <OfflineManagementPage standalone online={online} />;
+  return <Optional><OfflineManagementPage standalone online={online} /></Optional>;
 }
 
 // Older links (/offline-read and /offline-read?setup=1) open the single Offline page.

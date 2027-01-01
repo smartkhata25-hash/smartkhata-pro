@@ -34,6 +34,31 @@ const ensureTrailingBlankInvoiceRow = (rows = []) => {
   return hasBlankAfterLastUsed ? safeRows : [...safeRows, blankRow()];
 };
 
+// Shows money formatted while idle and the plain number while being edited.
+// Only the rendered text is formatted; the item's stored amount is untouched.
+const AmountInput = ({ amount, onChange, onFocus, ...props }) => {
+  const [draft, setDraft] = React.useState(null);
+  const editing = draft !== null;
+
+  return (
+    <input
+      {...props}
+      type={editing ? 'number' : 'text'}
+      inputMode="decimal"
+      value={editing ? draft : amount ? formatMoneyDisplay(roundMoney(amount)) : ''}
+      onFocus={(e) => {
+        setDraft(amount ? String(roundMoney(amount)) : '');
+        onFocus && onFocus(e);
+      }}
+      onBlur={() => setDraft(null)}
+      onChange={(e) => {
+        if (editing) setDraft(e.target.value);
+        onChange(e);
+      }}
+    />
+  );
+};
+
 const InvoiceTable = ({
   items,
   setItems,
@@ -352,10 +377,9 @@ const InvoiceTable = ({
 
                     {/* Amount */}
                     <td className="border p-0">
-                      <input
-                        type="number"
+                      <AmountInput
                         step="any"
-                        value={item.amount || ''}
+                        amount={item.amount}
                         onChange={(e) => {
                           if (!item.productId && !item.search) return;
 
@@ -429,9 +453,8 @@ const InvoiceTable = ({
 
                     {/* Amount */}
                     <td className="border p-0">
-                      <input
-                        type="number"
-                        value={item.amount || ''}
+                      <AmountInput
+                        amount={item.amount}
                         onChange={(e) => {
                           if (!item.productId && !item.search) return;
 

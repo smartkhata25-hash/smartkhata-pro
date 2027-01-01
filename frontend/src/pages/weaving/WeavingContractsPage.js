@@ -1,7 +1,8 @@
-import { ContractProgress } from '../../components/weaving/WeavingProductionContext';
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
+import { ContractProgress, getOperationalProgress } from '../../components/weaving/WeavingProductionContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { FaEdit, FaFileContract, FaPlus, FaSearch, FaTimes } from 'react-icons/fa';
+import { FaEdit, FaEye, FaFileContract, FaPlus, FaSearch, FaTimes } from 'react-icons/fa';
 
 import { t } from '../../i18n/i18n';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
@@ -81,6 +82,67 @@ const fresh = (type, number = '') => ({
 });
 
 const itemLabel = (item) => item.displayLabel || item.name;
+
+const quantityText = (value, unit) => value == null || value === ''
+  ? '-'
+  : [formatWeavingNumber(value), unit === 'Meter' ? 'M' : unit].filter(Boolean).join(' ');
+
+function ProductionContractDetails({ contract, label }) {
+  const progress = contract.progress;
+  const { targetMeter } = getOperationalProgress(contract);
+  const produced = Number(progress?.grossProducedMeter ?? 0);
+  const percent = targetMeter > 0 && progress?.grossProducedMeter != null
+    ? Math.max(0, Math.round(produced / targetMeter * 1000) / 10)
+    : null;
+  const value = contract.quantity != null && contract.rate != null
+    ? Number(contract.quantity) * Number(contract.rate)
+    : null;
+  const cards = [
+    [label('contractQuantity'), quantityText(contract.quantity, contract.unit)],
+    [t('weaving.production.produced'), quantityText(progress?.grossProducedMeter, 'M')],
+    [label('gradeA'), quantityText(progress?.goodMeter, 'M')],
+    [label('gradeB'), quantityText(progress?.bGradeMeter, 'M')],
+    [t('weaving.production.rejected'), quantityText(progress?.rejectedMeter, 'M')],
+    ...(contract.contractType === 'fabric_sale'
+      ? [[t('weaving.production.externalSupply'), quantityText(progress?.externalPurchasedMeter, 'M')]]
+      : []),
+  ];
+  const info = [
+    [label('rate'), contract.rate == null ? '-' : `Rs. ${formatWeavingNumber(contract.rate)} / ${contract.unit}`],
+    [label('contractValue'), value == null || !Number.isFinite(value) ? '-' : `Rs. ${formatWeavingNumber(value)}`],
+    [label('deliveryDate'), formatWeavingDate(contract.deliveryDate)],
+    [label('broker'), contract.brokerName],
+    [label('paymentTerms'), contract.paymentTerms],
+    [label('expiryDate'), contract.expiryDate && formatWeavingDate(contract.expiryDate)],
+    ['Status', contract.status],
+    [label('notesTerms'), contract.notes],
+  ];
+  return (
+    <div className="space-y-4 bg-slate-50 p-4 sm:p-5">
+      <dl className="grid grid-cols-2 gap-2.5">
+        {cards.map(([name, amount]) => <div key={name} className="rounded-md border border-slate-200 bg-white px-3 py-2.5">
+          <dt className="text-xs font-semibold text-slate-600">{name}</dt>
+          <dd className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">{amount}</dd>
+        </div>)}
+      </dl>
+      <section className="rounded-md border border-slate-200 bg-white p-3">
+        <div className="flex justify-between gap-3 text-sm font-bold text-slate-900">
+          <span>{t('weaving.fabricStock.productionProgress')}</span>
+          <span className="tabular-nums">{percent == null ? '-' : `${formatWeavingNumber(percent)}%`}</span>
+        </div>
+        {percent != null && <progress aria-label={t('weaving.fabricStock.productionProgress')}
+          className="mt-2 block h-2 w-full accent-teal-700" value={Math.min(100, percent)} max={100} />}
+        <p className="mt-2 text-xs text-slate-600">{t('weaving.fabricStock.operationalNote')}</p>
+      </section>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-md border border-slate-200 bg-white p-3 text-sm">
+        {info.map(([name, content]) => <div key={name} className={name === label('notesTerms') ? 'col-span-full' : 'min-w-0'}>
+          <dt className="text-xs font-semibold text-slate-500">{name}</dt>
+          <dd className="mt-0.5 whitespace-pre-wrap break-words font-semibold text-slate-900">{content || '-'}</dd>
+        </div>)}
+      </dl>
+    </div>
+  );
+}
 
 const Field = ({ label, children, span = '' }) => (
   <label className={`min-w-0 text-xs font-semibold text-slate-600 ${span}`}>
@@ -556,8 +618,8 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
           </div>
 
           <div className="overflow-x-auto">
-            <table data-wv-grid="contracts" data-wv-actions="" className="min-w-full text-sm">
-              <thead className="bg-gradient-to-r from-slate-100 to-teal-50 text-left text-xs uppercase text-slate-600">
+            <table data-wv-grid="contracts" data-wv-actions="" className={`min-w-full text-sm ${tab === 'sales' ? '[&_td]:border-r [&_td]:border-slate-200 [&_td]:px-3 [&_td]:py-2 [&_td:last-child]:border-r-0' : ''}`}>
+              <thead className={`text-left text-xs uppercase ${tab === 'sales' ? 'bg-slate-900 text-white [&_th]:border-r [&_th]:border-slate-700 [&_th:last-child]:border-r-0' : 'bg-gradient-to-r from-slate-100 to-teal-50 text-slate-600'}`}>
                 <tr>
                 {[
                     ...(tab === 'purchase' ? ['purchaseNo', 'contractNo'] : ['contractNo']),
@@ -565,10 +627,11 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
                     'party',
                     'item',
                     'quantity',
+                    ...(tab === 'sales' ? ['produced'] : []),
                     'rate',
                     'actions',
                   ].map((key) => (
-                    <th key={key} className="px-4 py-2.5">
+                    <th key={key} scope="col" className={`whitespace-nowrap px-4 py-2.5 ${tab === 'sales' && ['quantity', 'produced', 'rate'].includes(key) ? 'text-right' : ''}`}>
                       {key === 'purchaseNo' ? 'Purchase No' : label(key)}
                     </th>
                   ))}
@@ -577,7 +640,7 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
 
               <tbody>
                 {visibleRows.map((row) => (
-                  <tr key={row._id} role="button" tabIndex={0} onClick={() => setDetail(row)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setDetail(row); } }} className="cursor-pointer border-t transition hover:bg-teal-50/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-500">
+                  <tr key={row._id} tabIndex={0} onClick={() => setDetail(row)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setDetail(row); } }} className="cursor-pointer border-t border-slate-200 transition hover:bg-teal-50/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-500">
                     {tab === 'purchase' && <td className="px-4 py-2.5 font-semibold text-slate-900">{row.entryNo || String(row.contractNo || '').match(/^PC-(\d+)$/i)?.[1] || '-'}</td>}
                     <td className="px-4 py-2.5 font-semibold text-slate-900">
                       {formatDocumentReference(row.contractNo)}
@@ -592,20 +655,24 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
                       )}
                     </td>
 
-                    <td className="px-4 py-2.5">{row.contractDate}</td>
+                    <td className="px-4 py-2.5">{formatWeavingDate(row.contractDate)}</td>
 
                     <td className="px-4 py-2.5">{row.partyName}</td>
 
                     <td className="px-4 py-2.5">{row.itemName}</td>
 
-                    <td className="px-4 py-2.5">
-                      {formatWeavingNumber(row.quantity)} {row.unit}
-                      <ContractProgress contract={row} />
+                    <td className={`px-4 py-2.5 ${tab === 'sales' ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>
+                      {tab === 'sales' ? quantityText(row.quantity, row.unit) : <>{formatWeavingNumber(row.quantity)} {row.unit}<ContractProgress contract={row} /></>}
                     </td>
 
-                    <td className="px-4 py-2.5">{formatWeavingNumber(row.rate)}</td>
+                    {tab === 'sales' && <td className="whitespace-nowrap text-right font-semibold tabular-nums">{quantityText(row.progress?.grossProducedMeter, 'M')}</td>}
+                    <td className={`px-4 py-2.5 ${tab === 'sales' ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>{formatWeavingNumber(row.rate)}</td>
 
                     <td className="px-4 py-2.5">
+                      <div className="flex items-center gap-1 whitespace-nowrap">
+                      {tab === 'sales' && <button type="button" title={t('weaving.sales.view')} aria-label={t('weaving.sales.view')}
+                        onClick={(event) => { event.stopPropagation(); setDetail(row); }}
+                        className="rounded-md p-2 text-teal-700 transition hover:bg-teal-100"><FaEye aria-hidden="true" /></button>}
                       <button
                         type="button"
                         title="Edit"
@@ -614,6 +681,7 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
                       >
                         <FaEdit />
                       </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -634,24 +702,31 @@ const WeavingContractsPage = ({ initialTab = 'sales', embedded = false, listMode
           <div className="fixed inset-0 z-[300] flex justify-end bg-slate-950/40" onClick={() => setDetail(null)}>
             <aside className="h-full w-full max-w-lg overflow-y-auto bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
               <header className="sticky top-0 flex items-start gap-3 border-b bg-white p-5">
-                <div className="mr-auto"><h2 className="text-xl font-bold text-slate-900">{formatDocumentReference(detail.contractNo)}</h2><p className="text-sm text-slate-500">{detail.type === 'sales' ? t('weaving.production.customerContracts') : label('purchaseContract')}</p></div>
-                <button type="button" onClick={() => setDetail(null)} className="grid h-9 w-9 place-items-center rounded-md border text-slate-600 hover:bg-slate-50"><FaTimes /></button>
+                <div className="mr-auto min-w-0"><h2 className="text-xl font-bold text-slate-900">{formatDocumentReference(detail.contractNo)}</h2>
+                  {detail.type === 'sales' ? <>
+                    <p className="mt-1 break-words text-sm font-semibold text-slate-700">{[detail.partyName, detail.itemName].filter(Boolean).join(' · ')}</p>
+                    <p className="mt-1 text-xs text-slate-600">{formatWeavingDate(detail.contractDate)} · {t(detail.contractType === 'conversion' ? 'weaving.sales.conversion' : 'weaving.sales.fabricSale')}</p>
+                  </> : <p className="text-sm text-slate-500">{label('purchaseContract')}</p>}
+                </div>
+                <button type="button" aria-label={t('common.close')} onClick={() => setDetail(null)} className="grid h-9 w-9 shrink-0 place-items-center rounded-md border text-slate-600 hover:bg-slate-50"><FaTimes /></button>
               </header>
+              {detail.type === 'sales' ? <ProductionContractDetails contract={detail} label={label} /> : <>
               <ContractProgress contract={detail} />
               <dl className="grid grid-cols-2 gap-x-4 gap-y-5 p-5 text-sm">
                 {[
-                  [label('contractDate'), detail.contractDate],
+                  [label('contractDate'), formatWeavingDate(detail.contractDate)],
                   [label('party'), detail.partyName],
                   [label('item'), detail.itemName],
                   [label('quantity'), `${detail.quantity} ${detail.unit}`],
                   [label('rate'), detail.rate],
                   ['Status', detail.status],
-                  [label('deliveryDate'), detail.deliveryDate || '-'],
+                  [label('deliveryDate'), formatWeavingDate(detail.deliveryDate)],
                   ['Broker', detail.brokerName || '-'],
                   ['Payment Terms', detail.paymentTerms || '-'],
                   [label('notesTerms'), detail.notes || '-'],
                 ].map(([name, value]) => <div key={name} className="min-w-0"><dt className="text-xs font-semibold uppercase text-slate-500">{name}</dt><dd className="mt-1 break-words font-semibold text-slate-900">{value || '-'}</dd></div>)}
               </dl>
+              </>}
             </aside>
           </div>
         )}

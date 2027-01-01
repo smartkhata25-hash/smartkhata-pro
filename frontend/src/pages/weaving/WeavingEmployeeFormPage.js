@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -14,7 +15,6 @@ import { employeeText, selectableMasters, departmentDesignations, shiftHours } f
 import { TravelActionButton, TravelFormModal } from '../../components/travel/master/TravelMasterUI';
 import { useWeavingFeedback, showWeavingWarning } from '../../components/weaving/WeavingFeedbackModal';
 import {
-  formatBusinessDateForDisplay,
   getBusinessDateInputValue,
 } from '../../utils/localDateTime';
 import {
@@ -187,9 +187,9 @@ const getSalaryCycleSummary = (cycleKey, cycles = []) => {
   const cycle = cycles.find((item) => item.key === cycleKey) || deriveSalaryCycle(cycleKey);
   if (!cycle) return '';
 
-  return `${formatBusinessDateForDisplay(cycle.periodStart)} - ${formatBusinessDateForDisplay(
+  return `${formatWeavingDate(cycle.periodStart)} - ${formatWeavingDate(
     cycle.periodEnd
-  )} / ${t('weaving.employees.fields.paymentDate')}: ${formatBusinessDateForDisplay(
+  )} / ${t('weaving.employees.fields.paymentDate')}: ${formatWeavingDate(
     cycle.payDate
   )}`;
 };
@@ -1524,12 +1524,12 @@ const WeavingEmployeeFormPage = () => {
                     <span className="block text-sm font-black text-slate-900">{cycle.key}</span>
                     <span className="mt-1 block text-xs font-bold text-slate-600">
                       {t('weaving.employees.fields.salaryPeriod')}: {' '}
-                      {formatBusinessDateForDisplay(cycle.periodStart)} - {' '}
-                      {formatBusinessDateForDisplay(cycle.periodEnd)}
+                      {formatWeavingDate(cycle.periodStart)} - {' '}
+                      {formatWeavingDate(cycle.periodEnd)}
                     </span>
                     <span className="mt-1 block text-xs font-bold text-cyan-800">
                       {t('weaving.employees.fields.paymentDate')}: {' '}
-                      {formatBusinessDateForDisplay(cycle.payDate)}
+                      {formatWeavingDate(cycle.payDate)}
                     </span>
                   </button>
                 );

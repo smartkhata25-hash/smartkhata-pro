@@ -148,7 +148,7 @@ async function describeMovements(userId, movements) {
   const [folding, production, ...documents] = await Promise.all([
     selectDocs(Folding, userId, movements.filter((row) => row.movementType !== "folding").flatMap((row) => [row.sourceFoldingEntryId, ...(row.foldingEntryIds || [])]), "thanNo loomId loomNumberSnapshot beamNoSnapshot contractNoSnapshot status"),
     selectDocs(Production, userId, movements.map((row) => row.productionEntryId), "productionMode loomId stockMovementId status fabricQualityId godownId ownershipType ownerPartyId date meter weightKg thanCount"),
-    ...documentSources.map(([field, Model, reference]) => selectDocs(Model, userId, movements.map((row) => row[field]), reference)),
+    ...documentSources.map(([field, Model, reference]) => selectDocs(Model, userId, movements.map((row) => row[field]), `${reference} status paidAmount`)),
   ]);
   const looms = await selectDocs(Loom, userId, [...folding.values(), ...production.values(), ...movements].map((row) => row.loomId), "loomNumber");
   return describeBuckets(userId, movements.map((row) => {
@@ -175,9 +175,11 @@ async function describeMovements(userId, movements) {
     return {
       _id: row._id, date: row.date, movementType: row.movementType, direction: row.direction, inactive: row.inactive,
       fabricQualityId: row.fabricQualityId, grade: row.grade, godownId: row.godownId, ownershipType: row.ownershipType, ownerPartyId: row.ownerPartyId, quality: row.quality,
-      reference: document?.[referenceField] || row.stockAdjustmentNo || row.thanNo || row[sourceField] || row.productionEntryId || row.stockAdjustmentId || row._id,
-      sourceType: document ? sourceType : row.movementType === "folding" && !row.inactive ? "folding" : null,
-      sourceId: document?._id || (row.movementType === "folding" ? row._id : null),
+      reference: document?.[referenceField] || row.stockAdjustmentNo || row.thanNo || "",
+      sourceType: document ? sourceType : row.movementType === "folding" ? "folding" : aggregate ? "aggregate" : row.stockAdjustmentId ? "transfer" : null,
+      sourceId: document?._id || (row.movementType === "folding" ? row._id : aggregate?._id || row.stockAdjustmentId),
+      sourceStatus: document?.status || aggregate?.status,
+      sourcePaidAmount: document?.paidAmount,
       productionMode: aggregate?.productionMode,
       loom: distinct([...physical.map((entry) => entry.loomNumberSnapshot || looms.get(id(entry.loomId))?.loomNumber), looms.get(id(aggregate?.loomId))?.loomNumber]),
       beam: distinct(physical.map((entry) => entry.beamNoSnapshot)),

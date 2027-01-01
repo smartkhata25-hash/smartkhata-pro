@@ -111,9 +111,9 @@ const previewNextThanNo = async (userId) => {
   return formatThanNo(Math.max(Number(counter?.seq) || 0, legacySequence) + 1);
 };
 
-const meta = async (userId) => {
+const meta = async (userId, { detailed = false } = {}) => {
   const productionTrackingMode = await settingsService.getMode(userId);
-  if (productionTrackingMode !== "detailed") return { productionTrackingMode };
+  if (productionTrackingMode !== "detailed" && !detailed) return { productionTrackingMode };
   const [looms, employees, godowns, fabrics, nextPreview, parties, contracts] = await Promise.all([
     WeavingLoom.find({ userId, isActive: true }).select("name loomNumber").sort({ loomNumber: 1 }).lean(),
     Employee.find({ userId, moduleScope: "weaving", isDeleted: false, status: "active" }).select("name employeeNo").sort({ name: 1 }).lean(),
@@ -270,6 +270,7 @@ const voidEntry = async (userId, actorId, entryId, reason) => {
 
 const list = (userId, query = {}) => {
   const filter = { userId, status: { $ne: "void" } };
+  if (typeof query.entryId === "string") filter._id = query.entryId;
   if (query.date) filter.date = String(query.date);
   if (query.from || query.to) filter.date = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };
   if (query.loomId) filter.loomId = query.loomId;

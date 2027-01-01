@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import { t } from '../../i18n/i18n';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
@@ -51,7 +52,7 @@ import {
   updateSizingReturn,
 } from '../../services/weavingCommercialService';
 
-import { formatBusinessDateForDisplay, getBusinessDateInputValue } from '../../utils/localDateTime';
+import { getBusinessDateInputValue } from '../../utils/localDateTime';
 import {
   formatWeavingCount,
   formatWeavingNumber,
@@ -1653,11 +1654,6 @@ const WeavingSizingPage = () => {
                 paymentStatus: '',
               });
 
-            const shortCombinedDate = (value) => {
-              const [year, month] = String(value || '').slice(0, 10).split('-');
-              return year && month ? `${year.slice(-2)}-${Number(month)}` : '-';
-            };
-
             const combinedYarnName = (row) => {
               const issueId = row.issueId?._id || row.issueId;
               const linkedIssue = (meta.issues || []).find(
@@ -1892,7 +1888,7 @@ const WeavingSizingPage = () => {
                               }
                             >
                               <td className="whitespace-nowrap px-3 py-3 text-center text-slate-600">
-                                {shortCombinedDate(row.date)}
+                                {formatWeavingDate(row.date)}
                               </td>
                               <td className="whitespace-nowrap px-3 py-3 text-center font-bold text-slate-800">
                                 {formatDocumentReference(row.receiptNo) || '-'}
@@ -1948,7 +1944,7 @@ const WeavingSizingPage = () => {
                             </td>
 
                             <td className="whitespace-nowrap px-3 py-3 text-center text-slate-600">
-                              {row.date || row.billDate}
+                              {formatWeavingDate(row.date || row.billDate)}
                             </td>
 
                             <td className="px-3 py-3 font-semibold text-slate-800">
@@ -1978,11 +1974,11 @@ const WeavingSizingPage = () => {
                             </td>
 
                             <td className="whitespace-nowrap px-3 py-3 text-center">
-                              <span
+                              {status !== 'posted' && <span
                                 className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-bold capitalize ${statusClass}`}
                               >
                                 {status}
-                              </span>
+                              </span>}
                             </td>
 
                             <td className="whitespace-nowrap px-3 py-3 text-center">
@@ -3286,7 +3282,7 @@ const WeavingSizingPage = () => {
                         }}
                       >
                         <td className="whitespace-nowrap border-b border-r border-slate-200 px-2 py-1.5 text-center text-slate-600">
-                          {formatBusinessDateForDisplay(row.date, { month: '2-digit' })}
+                          {formatWeavingDate(row.date, { month: '2-digit' })}
                         </td>
 
                         <td className="whitespace-nowrap border-b border-r border-slate-200 px-2 py-1.5 text-center">
@@ -3364,7 +3360,7 @@ const WeavingSizingPage = () => {
           <WeavingRecordDetailModal
             title={`Sizing Bill ${formatDocumentReference(billDetail.billNo)}`}
             fields={[
-              ['Bill Date', billDetail.billDate],
+              ['Bill Date', formatWeavingDate(billDetail.billDate)],
               ['Sizing Party', billDetail.sizingPartyId?.name],
               ['Linked Receipt', formatDocumentReference(billDetail.receiptId?.receiptNo)],
               ['Billable KG', billDetail.billableWeightKg],
@@ -3375,8 +3371,8 @@ const WeavingSizingPage = () => {
               ['Paid', money(billDetail.paidAmount)],
               ['Balance', money(billDetail.balanceDue)],
               ['Payment Status', billDetail.paymentStatus],
-              ['Due Date', billDetail.dueDate],
-              ['Document Status', billDetail.status],
+              ['Due Date', formatWeavingDate(billDetail.dueDate)],
+              ...(billDetail.status && billDetail.status !== 'posted' ? [['Document Status', billDetail.status]] : []),
               ['Notes', billDetail.notes],
             ]}
             onClose={closeBillDetail}

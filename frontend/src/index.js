@@ -6,17 +6,26 @@ import './services/authService';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
 import * as serviceWorkerRegistration from './serviceWorkerRegistration';
-import { getCurrentLanguage } from './i18n/i18n';
-import { isBrowserReadPilot } from './offline/client';
+import { getCurrentLanguage, loadLanguage } from './i18n/i18n';
+import { isBrowserReadPilot, getVerifiedOfflineEntitlement, subscribeOfflineEntitlement } from './offline/client';
 
 const lang = getCurrentLanguage();
 document.documentElement.lang = lang;
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
+// The static loader in index.html stays visible until this first render replaces it.
+loadLanguage(lang).then(
+  () => root.render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  ),
+  () => root.render(
+    <div role="alert" style={{ padding: 24, textAlign: 'center' }}>
+      <p>Smart Khata could not load. Please check your internet connection.</p>
+      <button type="button" onClick={() => window.location.reload()}>Reload</button>
+    </div>
+  )
 );
 
 // If you want to start measuring performance in your app, pass a function
@@ -25,5 +34,18 @@ root.render(
 
 reportWebVitals();
 
-if (isBrowserReadPilot) serviceWorkerRegistration.register();
-else serviceWorkerRegistration.unregister();
+// Only accounts verified for Offline need the whole application saved in the browser. Others
+// keep the normal HTTP cache and never download pages they have not opened.
+const offlineShellKey = 'smartkhata-offline-shell';
+if (isBrowserReadPilot) {
+  let registered = false;
+  const prepareShell = () => {
+    if (registered) return;
+    if (getVerifiedOfflineEntitlement()?.enabled) localStorage.setItem(offlineShellKey, '1');
+    else if (!localStorage.getItem(offlineShellKey)) return;
+    registered = true;
+    serviceWorkerRegistration.register();
+  };
+  prepareShell();
+  subscribeOfflineEntitlement(prepareShell);
+} else serviceWorkerRegistration.unregister();

@@ -1,6 +1,7 @@
 import { packingAccess } from './utils/weavingSettingsAccess';
 // src/App.js
 import Toast from './components/Toast';
+import ChunkBoundary from './components/ChunkBoundary';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { HashRouter as Router, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 
@@ -169,6 +170,11 @@ const PayBillForm = lazy(() => import('./components/PayBillForm'));
 const ReceivePaymentForm = lazy(() => import('./components/ReceivePaymentForm'));
 const ExpenseForm = lazy(() => import('./components/ExpenseForm'));
 
+// A failed page download shows a message instead of a white screen; navigating away clears it.
+function PageBoundary({ children }) {
+  return <ChunkBoundary resetKey={useLocation().pathname}>{children}</ChunkBoundary>;
+}
+
 function NavigationTracker() {
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -336,6 +342,7 @@ function App() {
       <TravelModalProvider>
       <NavigationTracker />
 
+      <PageBoundary>
       <Suspense
         fallback={
           <div className="min-h-screen flex items-center justify-center text-gray-500">
@@ -1961,6 +1968,7 @@ function App() {
           />
         </Routes>
       </Suspense>
+      </PageBoundary>
       </TravelModalProvider>
       </OfflineReadBoundary>
     </Router>

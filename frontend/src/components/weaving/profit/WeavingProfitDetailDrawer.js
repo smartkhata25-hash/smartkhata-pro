@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../../utils/weaving/dateDisplay';
 import React, { useEffect } from 'react';
 import { formatMoneyDisplay } from '../../../utils/money';
 import { formatDocumentReference } from '../../../utils/referenceDisplay';
@@ -67,7 +68,7 @@ const InvoiceTable = ({ rows }) => (
         {rows.map((row) => (
           <tr key={row.invoiceId} className="hover:bg-indigo-50/50">
             <td className="whitespace-nowrap px-3 py-3 font-black text-indigo-700">{formatDocumentReference(row.invoiceNo)}</td>
-            <td className="whitespace-nowrap px-3 py-3">{row.date}</td>
+            <td className="whitespace-nowrap px-3 py-3">{formatWeavingDate(row.date)}</td>
             <td className="px-3 py-3 font-bold">{row.party}</td>
             <td className="px-3 py-3">{row.item}</td>
             <td className="whitespace-nowrap px-3 py-3 text-right font-bold">{money(row.revenue)}</td>
@@ -94,7 +95,7 @@ const SimpleRows = ({ data, type }) => (
         <div key={`${row.key || row.kind || 'row'}-${index}`} className={`flex items-start justify-between gap-4 px-4 py-3 ${row.level === 1 ? 'bg-slate-50 pl-9' : ''}`}>
           <div className="min-w-0">
             <div className={`${row.level === 0 || row.key === 'total' ? 'font-black' : 'font-semibold'} text-slate-800`}>{label}</div>
-            {type === 'expenses' && row.date && <div className="mt-0.5 text-xs text-slate-500">{row.date}</div>}
+            {type === 'expenses' && row.date && <div className="mt-0.5 text-xs text-slate-500">{formatWeavingDate(row.date)}</div>}
           </div>
           <div className={`whitespace-nowrap ${row.key === 'total' || row.key === 'net' ? 'font-black text-emerald-700' : 'font-bold text-slate-900'}`}>
             {money(row.amount)}
@@ -128,7 +129,7 @@ const WeavingProfitDetailDrawer = ({ type, data, loading, error, onClose, onPage
         <header className="flex items-center gap-3 border-b border-slate-200 bg-gradient-to-r from-slate-950 via-slate-900 to-teal-900 px-4 py-4 text-white sm:px-5">
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-lg font-black">{t(`weaving.profitAnalysis.details.${type}`)}</h2>
-            {data?.range && <p className="mt-0.5 text-xs font-semibold text-slate-300">{data.range.from || '\u2014'} - {data.range.to || '\u2014'}</p>}
+            {data?.range && <p className="mt-0.5 text-xs font-semibold text-slate-300">{formatWeavingDate(data.range.from, { fallback: '—' })} – {formatWeavingDate(data.range.to, { fallback: '—' })}</p>}
           </div>
           <button type="button" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-200 hover:bg-white/10 hover:text-white" title={t('common.close')} onClick={onClose}>
             <FaTimes />

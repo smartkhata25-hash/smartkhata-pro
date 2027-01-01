@@ -1,3 +1,4 @@
+import { formatWeavingDate } from '../../utils/weaving/dateDisplay';
 import { t } from '../../i18n/i18n';
 import { formatMoneyDisplay } from '../../utils/money';
 import { formatDocumentReference } from '../../utils/referenceDisplay';
@@ -377,6 +378,14 @@ export default function WeavingPurchasePage() {
     return () => clearTimeout(timer);
   }, [kind, listMode, listType, filters]);
 
+  // Latest handler for the source link, so the effect below reruns only when the URL changes.
+  const openSourcePurchase = useRef(null);
+  openSourcePurchase.current = (row) => {
+    if (params.get('editSource') === '1' && canEdit && row.status === 'posted') {
+      beginEdit(row);
+    } else setPurchaseDetail(row);
+  };
+
   useEffect(() => {
     const purchaseId = params.get('purchaseId');
     if (!purchaseId) {
@@ -384,7 +393,7 @@ export default function WeavingPurchasePage() {
       return;
     }
     getPurchaseById(purchaseId)
-      .then(setPurchaseDetail)
+      .then((row) => openSourcePurchase.current(row))
       .catch((error) =>
         setNotice(
           error.response?.status === 404
@@ -3457,7 +3466,6 @@ export default function WeavingPurchasePage() {
                     <th className="px-4 py-3 text-left">Type</th>
 
                     <th className="px-4 py-3 text-right">Total</th>
-                    {!listMode && <th className="px-4 py-3 text-left">Status</th>}
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -3481,9 +3489,9 @@ export default function WeavingPurchasePage() {
                     >
                       <td className="px-4 py-3 font-semibold text-slate-800">{formatDocumentReference(row.purchaseNo)}</td>
 
-                      {listMode && <td className="px-4 py-3">{row.purchaseDate}</td>}
+                      {listMode && <td className="px-4 py-3">{formatWeavingDate(row.purchaseDate)}</td>}
 
-                      <td className="px-4 py-3">{row.partyName}</td>
+                      <td className="px-4 py-3">{row.partyName}{row.status && row.status !== 'posted' && <span className="ml-2 text-xs font-semibold capitalize">{row.status}</span>}</td>
 
                       {listMode && <td className="px-4 py-3">{row.supplierInvoiceNo || '-'}</td>}
 
@@ -3494,7 +3502,6 @@ export default function WeavingPurchasePage() {
                       </td>
                       {(listMode || !listMode) && (
                         <>
-                          {!listMode && <td className="px-4 py-3 capitalize">{row.status}</td>}
                           <td className="px-4 py-3">
                             <div className="flex justify-end gap-2">
                               {!listMode && (
@@ -3555,7 +3562,7 @@ export default function WeavingPurchasePage() {
           <WeavingRecordDetailModal
             title={`Purchase ${formatDocumentReference(purchaseDetail.purchaseNo)}`}
             fields={[
-              ['Date', purchaseDetail.purchaseDate],
+              ['Date', formatWeavingDate(purchaseDetail.purchaseDate)],
               ['Supplier / Party', purchaseDetail.partyId?.name || purchaseDetail.partyName],
               ['Purchase Type', purchaseDetail.purchaseType],
               ['Supplier Invoice', purchaseDetail.supplierInvoiceNo],
@@ -3566,8 +3573,8 @@ export default function WeavingPurchasePage() {
               ['Paid', `Rs. ${money(purchaseDetail.paidAmount)}`],
               ['Balance', `Rs. ${money(purchaseDetail.balanceDue)}`],
               ['Payment Status', purchaseDetail.paymentStatus],
-              ['Document Status', purchaseDetail.status],
-              ['Due Date', purchaseDetail.dueDate],
+              ...(purchaseDetail.status && purchaseDetail.status !== 'posted' ? [['Document Status', purchaseDetail.status]] : []),
+              ['Due Date', formatWeavingDate(purchaseDetail.dueDate)],
               ['Notes', purchaseDetail.notes],
             ]}
             lines={purchaseDetail.lines || []}

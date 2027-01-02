@@ -181,7 +181,10 @@ const updatePrintSetting = async (req, res) => {
     }
 
     if (req.body.settings && setting[type]?.settings) {
-      const { billNumberMode, packagePriceMode, ...flags } = req.body.settings;
+      const { billNumberMode, packagePriceMode, invoicePriceMode, ...flags } = req.body.settings;
+      if (type === "travelInvoice" && ["total", "services"].includes(invoicePriceMode)) {
+        setting[type].settings.invoicePriceMode = invoicePriceMode;
+      }
       if (type === "travelInvoice" && ["total", "services"].includes(packagePriceMode)) {
         setting[type].settings.packagePriceMode = packagePriceMode;
       }

@@ -14,6 +14,8 @@ const InstallmentsPaymentTransaction = require("../models/InstallmentsPaymentTra
 const InstallmentsMember = require("../models/InstallmentsMember");
 const InstallmentsSupplier = require("../models/InstallmentsSupplier");
 
+const { atSnapshot } = require("./tradingLedgerVerification");
+
 const MONEY_CATEGORIES = new Set(["cash", "bank", "online", "cheque"]);
 
 // Trading documents that store the counterparty name as it was when the document was saved.
@@ -44,8 +46,8 @@ const documentKind = (entry) => {
 const isReceivableLoan = (entry) => String(entry.originModule || "").includes("business_receivable_loan");
 
 // One query per collection for the whole result, whatever the number of rows.
-const loadRows = async (model, filter, ids, fields, field = "_id") =>
-  ids.size ? model.find({ ...filter, [field]: { $in: [...ids] } }).select(fields).lean() : [];
+const readRows = (proof, model, filter, ids, fields, field = "_id") =>
+  ids.size ? atSnapshot(model.find({ ...filter, [field]: { $in: [...ids] } }).select(fields).lean(), proof) : [];
 
 const nameMap = (rows, name = "name", field = "_id") =>
   new Map(rows.map((row) => [key(row[field]), String(row[name] || "").trim()]));
@@ -55,7 +57,14 @@ const nameMap = (rows, name = "name", field = "_id") =>
  * customer/supplier/party/employee, the linked payment, or the opposite account. Anything else stays empty.
  * Returns (entry, accountId) => name.
  */
-async function resolveCounterparties({ userId, entries }) {
+async function resolveCounterparties({ userId, entries, proof }) {
+  const loadRows = (...args) => readRows(proof, ...args);
+  const readBatch = async (queries) => {
+    if (!proof) return Promise.all(queries);
+    const results = [];
+    for (const query of queries) results.push(await query);
+    return results;
+  };
   const ids = {
     customer: new Set(), supplier: new Set(), party: new Set(), employee: new Set(),
     account: new Set(), loan: new Set(), installments: new Set(),
@@ -81,7 +90,7 @@ async function resolveCounterparties({ userId, entries }) {
 
   const user = { userId };
   const installmentsOwner = { businessOwnerId: userId };
-  const [customers, suppliers, parties, employees, accounts, loanPayments, transactions, ...saved] = await Promise.all([
+  const [customers, suppliers, parties, employees, accounts, loanPayments, transactions, ...saved] = await readBatch([
     loadRows(Customer, { createdBy: userId }, ids.customer, "name"),
     loadRows(Supplier, user, ids.supplier, "name"),
     loadRows(Party, user, ids.party, "name"),
@@ -104,7 +113,7 @@ async function resolveCounterparties({ userId, entries }) {
   // Ledger accounts of customers, suppliers, parties and employees: entries that name only the account.
   const linkedIds = new Set(accounts.filter(({ category }) => !MONEY_CATEGORIES.has(category)).map(({ _id }) => String(_id)));
 
-  const [loans, memberRows, installmentsSupplierRows, ...linked] = await Promise.all([
+  const [loans, memberRows, installmentsSupplierRows, ...linked] = await readBatch([
     loadRows(BusinessReceivableLoan, user, ids.loan, "borrowerName"),
     loadRows(InstallmentsMember, installmentsOwner, members, "fullName"),
     loadRows(InstallmentsSupplier, installmentsOwner, installmentsSuppliers, "name"),
@@ -166,4 +175,8 @@ async function resolveCounterparties({ userId, entries }) {
   };
 }
 
-module.exports = { resolveCounterparties };
+const counterpartyCollections = [Account, Customer, Supplier, Party, Employee, WeavingParty,
+  Invoice, PurchaseInvoice, RefundInvoice, PurchaseReturn, BusinessReceivableLoan, BusinessReceivableLoanPayment,
+  InstallmentsPaymentTransaction, InstallmentsMember, InstallmentsSupplier].map((model) => model.collection.name);
+
+module.exports = { resolveCounterparties, counterpartyCollections };

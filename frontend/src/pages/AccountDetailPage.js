@@ -257,6 +257,7 @@ const AccountDetailPage = () => {
           <AccountSyncNotice status={local ? 'ready' : visible.status} onRetry={() => revalidate(false)} />
           <AccountTransactionTable
             transactions={shown.transactions}
+            transactionsAreOrdered={!local && moduleScope === 'trading'}
             accounts={shown.accounts}
             selectedAccount={shown.selectedAccount}
             onAccountChange={handleAccountChange}

@@ -1,4 +1,6 @@
 const { sendLedger } = require("../services/tradingLedgerTransport");
+const { withCounterpartySnapshot } = require("../services/tradingLedgerVerification");
+const Customer = require("../models/Customer");
 const {
   getCustomerLedgerCore,
 } = require("../services/customerLedgerCoreService");
@@ -11,16 +13,21 @@ const getCustomerLedger = async (req, res) => {
     const { startDate, endDate, moduleScope } = req.query;
 
     const compact = req.query.compact === "1" && !moduleScope;
-    const data = await getCustomerLedgerCore({
+    const read = (proof) => getCustomerLedgerCore({
       customerId,
       userId: getUserId(req),
       startDate: compact ? undefined : startDate,
       endDate: compact ? undefined : endDate,
       moduleScope,
       allowAccountIdFallback: true,
+      proof,
     });
 
-    if (compact) return await sendLedger(req, res, "customer", data.customer, data.ledger);
+    if (compact) return await withCounterpartySnapshot(req, res, "customer", [Customer], async (proof) => {
+      const data = await read(proof);
+      return sendLedger(req, res, "customer", data.ledger, proof);
+    });
+    const data = await read();
     return res.json({
       customerId: data.customerId,
       customerName: data.customerName,

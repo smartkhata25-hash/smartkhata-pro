@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 
 const Customer = require("../models/Customer");
+const { atSnapshot } = require("./tradingLedgerVerification");
 const Invoice = require("../models/Invoice");
 const JournalEntry = require("../models/JournalEntry");
 const RefundInvoice = require("../models/RefundInvoice");
@@ -174,19 +175,20 @@ const resolveCustomerSourceLabel = (entry) => {
                         : "-";
 };
 
-const findCustomerByAccount = (accountObjectId, userObjectId) =>
-  Customer.findOne({
+const findCustomerByAccount = (accountObjectId, userObjectId, proof) =>
+  atSnapshot(Customer.findOne({
     account: accountObjectId,
     createdBy: userObjectId,
   })
     .populate("account")
-    .lean();
+    .lean(), proof);
 
 const resolveCustomerAndAccount = async ({
   customerId,
   accountId,
   userObjectId,
   allowAccountIdFallback = false,
+  proof,
 }) => {
   let customer = null;
 
@@ -197,15 +199,15 @@ const resolveCustomerAndAccount = async ({
       throw makeHttpError("Invalid customer ID", 400);
     }
 
-    customer = await Customer.findOne({
+    customer = await atSnapshot(Customer.findOne({
       _id: customerObjectId,
       createdBy: userObjectId,
     })
       .populate("account")
-      .lean();
+      .lean(), proof);
 
     if (!customer && allowAccountIdFallback) {
-      customer = await findCustomerByAccount(customerObjectId, userObjectId);
+      customer = await findCustomerByAccount(customerObjectId, userObjectId, proof);
     }
   } else if (accountId) {
     const accountObjectId = asObjectId(accountId);
@@ -214,7 +216,7 @@ const resolveCustomerAndAccount = async ({
       throw makeHttpError("Invalid account ID", 400);
     }
 
-    customer = await findCustomerByAccount(accountObjectId, userObjectId);
+    customer = await findCustomerByAccount(accountObjectId, userObjectId, proof);
   }
 
   if (!customer) {
@@ -285,12 +287,13 @@ const calculateOpeningBalance = async ({
   moduleScope,
   startDate,
   userObjectId,
+  proof,
 }) => {
   if (!startDate) return 0;
 
   const openingStart = startOfBusinessDay(startDate);
 
-  const result = await JournalEntry.aggregate([
+  const result = await atSnapshot(JournalEntry.aggregate([
     {
       $match: {
         createdBy: userObjectId,
@@ -331,7 +334,7 @@ const calculateOpeningBalance = async ({
         },
       },
     },
-  ]);
+  ]), proof);
 
   return safeNumber(result[0]?.balance);
 };
@@ -344,6 +347,7 @@ const getCustomerLedgerCore = async ({
   endDate,
   moduleScope = "",
   allowAccountIdFallback = false,
+  proof,
 }) => {
   const userObjectId = asObjectId(userId);
 
@@ -356,6 +360,7 @@ const getCustomerLedgerCore = async ({
     accountId,
     userObjectId,
     allowAccountIdFallback,
+    proof,
   });
 
   const matchFilter = {
@@ -377,14 +382,7 @@ const getCustomerLedgerCore = async ({
     matchFilter.date = ledgerDateRange;
   }
 
-  const [openingBalance, entries] = await Promise.all([
-    calculateOpeningBalance({
-      accountObjectId,
-      moduleScope,
-      startDate,
-      userObjectId,
-    }),
-    JournalEntry.find(matchFilter)
+  const entriesQuery = atSnapshot(JournalEntry.find(matchFilter)
       .select(
         [
           "date",
@@ -409,8 +407,9 @@ const getCustomerLedgerCore = async ({
         time: 1,
         _id: 1,
       })
-      .lean(),
-  ]);
+      .lean(), proof);
+  const opening = calculateOpeningBalance({ accountObjectId, moduleScope, startDate, userObjectId, proof });
+  const [openingBalance, entries] = proof ? [await opening, await entriesQuery] : await Promise.all([opening, entriesQuery]);
 
   const { ledger, totalDebit, totalCredit } = sumAccountLines(
     entries,

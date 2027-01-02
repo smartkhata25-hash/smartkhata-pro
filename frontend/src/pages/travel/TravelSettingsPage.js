@@ -141,12 +141,12 @@ const TravelSettingsPage = () => {
     };
   }, [branding]);
 
-  const savePackagePriceMode = async (packagePriceMode) => {
+  const savePriceMode = async (field, value) => {
     if (!canManage || brandingLoading) return;
     setBrandingLoading(true);
     setError('');
     try {
-      const saved = await updatePrintSettings('travelInvoice', { settings: { packagePriceMode } });
+      const saved = await updatePrintSettings('travelInvoice', { settings: { [field]: value } });
       setBranding(saved);
     } catch {
       setError(t('travel.settings.brandingSaveFailed'));
@@ -319,11 +319,21 @@ const TravelSettingsPage = () => {
         </div>
 
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-bold">
+          Invoice Price Display
+          <select disabled={!canManage || brandingLoading || !branding}
+            value={branding?.settings?.invoicePriceMode || 'total'}
+            className="rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-600 dark:bg-slate-800"
+            onChange={event => savePriceMode('invoicePriceMode', event.target.value)}>
+            <option value="total">Total Amount Only</option>
+            <option value="services">Show Service-wise Prices</option>
+          </select>
+        </label>
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-bold">
           {t('travel.ops.print')}
           <select disabled={!canManage || brandingLoading || !branding}
             value={branding?.settings?.packagePriceMode || 'total'}
             className="rounded-lg border border-slate-200 p-2 text-sm"
-            onChange={event => savePackagePriceMode(event.target.value)}>
+            onChange={event => savePriceMode('packagePriceMode', event.target.value)}>
             <option value="total">{t('travel.ops.total')}</option>
             <option value="services">{t('travel.ops.breakdown')}</option>
           </select>

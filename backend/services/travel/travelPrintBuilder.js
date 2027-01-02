@@ -72,6 +72,11 @@ const formatMoney = (value, currency = "PKR") => {
   return code === "PKR" ? amount : `${code} ${amount}`;
 };
 
+const invoiceMoney = (value, currency = "PKR") => {
+  const code = String(currency || "PKR").trim().toUpperCase();
+  return `${code} ${roundMoney(safeNumber(value)).toLocaleString("en-GB", { maximumFractionDigits: 2 })}`;
+};
+
 const humanize = (value = "") =>
   String(value || "")
     .replace(/_/g, " ")
@@ -246,7 +251,7 @@ const buildPaxRateLines = (item = {}, baseCurrency = "PKR") => {
   if (sectorRows.length > 0) {
     return rows.map((row) => {
       const paxLabel = humanize(row.paxType || "adult");
-      return `Sector ${row.sectorIndex + 1} ${paxLabel}: ${Number(row.count)} Ã— ${formatMoney(Number(row.sellingPrice), currency)}`;
+      return `Sector ${row.sectorIndex + 1} ${paxLabel}: ${Number(row.count)} \u00d7 ${invoiceMoney(Number(row.sellingPrice), currency)}`;
     });
   }
 
@@ -262,7 +267,7 @@ const buildPaxRateLines = (item = {}, baseCurrency = "PKR") => {
   });
 
   return Array.from(groupedRates.values()).map(
-    ({ count, rate }) => `${count} × ${formatMoney(rate, currency)}`,
+    ({ count, rate }) => `${count} \u00d7 ${invoiceMoney(rate, currency)}`,
   );
 };
 
@@ -325,7 +330,7 @@ const buildSharedTravelPrintShell = (printSetting) => {
   };
 };
 
-const getItemTravelers = (booking, item, topTravelerIndex) => {
+const getItemTravelers = (booking, item, topTravelerIndex, includeTop = false) => {
   const travelersById = new Map(
     (booking.travelers || []).map((traveler) => [
       String(traveler?._id || traveler),
@@ -351,7 +356,7 @@ const getItemTravelers = (booking, item, topTravelerIndex) => {
     })
     .filter(
       ({ name, traveler }) =>
-        name && !isTopTraveler(traveler, name, topTravelerIndex),
+        name && (includeTop || !isTopTraveler(traveler, name, topTravelerIndex)),
     )
     .map(({ name }) => name)
     .join(", ");
@@ -696,6 +701,26 @@ const buildUmrahStayDetails = (umrah, city) => {
   return details;
 };
 
+const getOtherInvoiceFields = (item) => ({
+  appointment: [
+    ["Appointment", formatDateTime(item.appointmentDetails?.dateTime)],
+    ["Location / Center", item.appointmentDetails?.location],
+    ["Reference", item.appointmentDetails?.reference],
+    ["Notes", item.appointmentDetails?.notes],
+  ],
+  token: [
+    ["Token Number", item.tokenDetails?.tokenNumber],
+    ["Token Date", formatDate(item.tokenDetails?.tokenDate)],
+    ["Notes", item.tokenDetails?.notes],
+  ],
+  insurance: [
+    ["Policy Number", item.insuranceDetails?.policyNumber],
+    ["Coverage Start", formatDate(item.insuranceDetails?.coverageStartDate)],
+    ["Coverage Expiry", formatDate(item.insuranceDetails?.coverageExpiryDate)],
+    ["Notes", item.insuranceDetails?.notes],
+  ],
+}[cleanText(item.itemType).toLowerCase()] || []);
+
 const buildItemDetails = (booking, item) => {
   const details = [];
   const type = String(item.itemType || "").toLowerCase();
@@ -969,26 +994,7 @@ const buildItemDetails = (booking, item) => {
     }
   }
 
-  const serviceDetails = {
-    appointment: [
-      ["Appointment", formatDateTime(item.appointmentDetails?.dateTime)],
-      ["Location / Center", item.appointmentDetails?.location],
-      ["Reference", item.appointmentDetails?.reference],
-      ["Notes", item.appointmentDetails?.notes],
-    ],
-    token: [
-      ["Token Number", item.tokenDetails?.tokenNumber],
-      ["Token Date", formatDate(item.tokenDetails?.tokenDate)],
-      ["Notes", item.tokenDetails?.notes],
-    ],
-    insurance: [
-      ["Policy Number", item.insuranceDetails?.policyNumber],
-      ["Coverage Start", formatDate(item.insuranceDetails?.coverageStartDate)],
-      ["Coverage Expiry", formatDate(item.insuranceDetails?.coverageExpiryDate)],
-      ["Notes", item.insuranceDetails?.notes],
-    ],
-  }[type] || [];
-  serviceDetails.forEach(([label, value]) => {
+  getOtherInvoiceFields(item).forEach(([label, value]) => {
     if (cleanText(value)) details.push(`${label}: ${cleanText(value)}`);
   });
 
@@ -1021,12 +1027,313 @@ const packageSaleLines = (item, baseCurrency, mode) => {
     ));
     if (!name) return [];
     cents += Math.round(Number(amount) * 100);
-    lines.push(name + ": " + formatMoney(Number(amount), currency));
+    lines.push(name + ": " + invoiceMoney(Number(amount), currency));
   }
   return cents === Math.round(total * 100) ? lines : [];
 };
 
-const buildTravelInvoicePrint = (booking, printSetting) => {
+const flightColumns = ["Airline", "From / To", "Departure", "Arrival", "Baggage", "PNR"];
+const airportLabel = (saved, airport) => {
+  const label = getDisplayName(saved);
+  const code = /^([A-Z]{3,4})(?:\s*[-–—·]|$)|\(([A-Z]{3,4})\)$/.exec(label);
+  return cleanText(airport?.iataCode) || code?.[1] || code?.[2] || cleanText(airport?.icaoCode) || label || getDisplayName(airport);
+};
+const passengerCounts = (rows = []) => {
+  const counts = rows.reduce((result, row) => {
+    const type = row.paxType || "adult";
+    result[type] = (result[type] || 0) + Math.max(0, safeNumber(row.count));
+    return result;
+  }, {});
+  return [formatCount(counts.adult, "Adult"), formatCount(counts.child, "Child", "Children"),
+    formatCount(counts.infant, "Infant")].filter(Boolean).join(", ");
+};
+
+function invoiceFlightRows(ticket = {}, showSavedReturn = false) {
+  const leg = (record, name, returning = false) => {
+    const field = (key) => record[returning ? `return${key[0].toUpperCase()}${key.slice(1)}` : key];
+    return [
+      name, getDisplayName(field("airlineId"), field("airline")), field("flightNumber"),
+      airportLabel(field("origin"), field("originAirportId")),
+      airportLabel(field("destination"), field("destinationAirportId")),
+      formatDateTime(returning ? record.returnDateTime : record.departureDateTime),
+      formatDateTime(field("arrivalDateTime")),
+      returning ? record.returnBaggage : record.outboundBaggage || record.baggage,
+      returning ? record.returnPnr : record.outboundPnr || record.pnr,
+      returning ? record.returnTravelClass : record.travelClass,
+    ];
+  };
+  const hasFlight = (row) => row.slice(1).some(Boolean);
+  if (ticket.journeyType === "multi_city" && ticket.sectors?.length) {
+    return ticket.sectors.map((sector, index) => leg(sector, `Sector ${index + 1}`)).filter(hasFlight);
+  }
+  const roundTrip = ticket.journeyType === "round_trip" || (showSavedReturn && hasFlight(leg(ticket, "Return", true)));
+  const legs = (record, name = "") => [
+    leg(record, [name, "Outbound"].filter(Boolean).join(" · ")),
+    ...(roundTrip ? [leg(record, [name, "Return"].filter(Boolean).join(" · "), true)] : []),
+  ];
+  const shared = legs(ticket);
+  const rows = ticket.sameFlightForAll === false ? [] : shared.filter(hasFlight);
+  for (const [index, passenger] of (ticket.passengerTickets || []).entries()) {
+    const name = getDisplayName(passenger.travelerId, passenger.passengerName) || `Passenger ${index + 1}`;
+    for (const [position, row] of legs(passenger, name).entries()) {
+      if (!hasFlight(row)) continue;
+      if (ticket.sameFlightForAll === false) rows.push(row);
+      else if (row.slice(1).some((value, col) => value && normalizeDetail(value) !== normalizeDetail(shared[position][col + 1]))) {
+        rows.push(row.map((value, col) => col === 0 ? value : value || shared[position][col]));
+      }
+    }
+  }
+  return rows.length ? rows : shared.filter(hasFlight);
+}
+
+const invoiceTable = (title, columns, rows) => ({ title, columns, rows });
+const invoiceFacts = (title, rows) => invoiceTable(title, ["Detail", "Value"], rows.filter(([, value]) => value !== "" && value != null));
+const invoiceQuantityPrice = (quantity, currency) =>
+  Number(quantity?.quantity) > 0 && Number(quantity.sellingPrice) > 0
+    ? `${[quantity.quantity, cleanText(quantity.unitLabel)].filter(Boolean).join(" ")} \u00d7 ${invoiceMoney(quantity.sellingPrice, currency)}`
+    : "";
+
+function invoiceTicketSections(ticket, title = "Flight Details", showSavedReturn = false, item, showPrices = false, currency, voucher = false) {
+  const passengers = (ticket.passengerTickets || []).map((passenger, index) => [
+    getDisplayName(passenger.travelerId, passenger.passengerName) || `Passenger ${index + 1}`,
+    passenger.paxType ? humanize(passenger.paxType) : "",
+    passenger.travelerId?.passportNumber || passenger.passportNumber, passenger.ticketNumber || passenger.reference,
+    passenger.pnr && passenger.pnr !== ticket.pnr ? passenger.pnr : "",
+    (ticket.journeyType === "multi_city" || passenger.outboundBaggage) && passenger.baggage !== (passenger.outboundBaggage || ticket.baggage) ? passenger.baggage : "",
+  ]).filter((row) => row.slice(1).some(Boolean));
+  const flightRows = invoiceFlightRows(ticket, showSavedReturn);
+  const sectors = ticket.journeyType === "multi_city" ? ticket.sectors || [] : [];
+  const priceBySector = showPrices ? sectors.map((sector) => {
+    const rates = (sector.paxPricing || []).filter((row) => Number(row.count) > 0);
+    if (!rates.length || rates.some((row) => !hasNumericValue(row.sellingPrice) || Number(row.sellingPrice) < 0)) return "";
+    const amount = rates.reduce((sum, row) => sum + Number(row.count) * Number(row.sellingPrice), 0);
+    return amount || Number(item?.sellingPrice) === 0 ? invoiceMoney(amount, item?.sellingCurrency || currency) : "";
+  }) : [];
+  const sectorAmount = priceBySector.some(Boolean);
+  const rows = flightRows.map(([leg, airline, flight, from, to, departure, arrival, baggage, pnr]) => {
+    const sector = /^Sector (\d+)$/.exec(leg);
+    const name = !sector && / · (Outbound|Return)$/.test(leg) ? leg.replace(/ · (Outbound|Return)$/, "") : "";
+    return [
+      airline, [[from, to].filter(Boolean).join(" → "), voucher ? flight : "", name].filter(Boolean).join("\n"),
+      departure, arrival, baggage || (sector ? ticket.baggage : ""), pnr || (sector ? ticket.pnr : ""),
+      ...(sectorAmount ? [sector ? priceBySector[Number(sector[1]) - 1] : ""] : []),
+    ];
+  });
+  const party = passengerCounts(item?.paxPricing) || (sectors.length
+    ? sectors.map((sector) => passengerCounts(sector.paxPricing)).find((counts, _, all) => counts && all.every((other) => other === counts))
+    : "");
+  return [
+    invoiceTable(title, [...flightColumns, ...(sectorAmount ? ["Amount"] : [])], rows),
+    invoiceTable("Passenger Tickets", ["Passenger", "Type", "Passport", "Ticket No.", "PNR", "Baggage"], passengers),
+    invoiceTable("", ["Ticket No.", "Booking PNR", "Baggage", "Class", "Passengers"], [[
+      ticket.ticketNumber,
+      flightRows.some((row) => row[8] === ticket.pnr) || ticket.journeyType === "multi_city" ? "" : ticket.pnr,
+      flightRows.some((row) => row[7] === ticket.baggage) || ticket.journeyType === "multi_city" ? "" : ticket.baggage,
+      flightRows.every((row) => !row[9] || row[9] === ticket.travelClass) ? ticket.travelClass : "",
+      passengers.length ? "" : party,
+    ]]),
+  ];
+}
+
+function invoiceHotelSections(stay, currency, title = "Hotel Accommodation", showRates = false, servicePrice) {
+  const savedRooms = stay.roomPricing?.length ? stay.roomPricing : stay.voucherRooms || [];
+  const hotel = getDisplayName(stay.hotelId, stay.hotelName);
+  const rows = (savedRooms.length ? savedRooms : [stay]).map((room, index) => {
+    const count = Number(room.quantity || room.rooms) > 0 ? room.quantity || room.rooms : "";
+    const sameAsService = savedRooms.length === 1 && Number(count) === 1 && amountsReconcile(room.sellingPrice, servicePrice);
+    const rate = showRates && !sameAsService && Number(room.sellingPrice) > 0 ? invoiceMoney(room.sellingPrice, currency) : "";
+    return [
+      stay.city || stay.hotelId?.city,
+      [hotel, !index && stay.confirmationNumber ? `Confirmation: ${stay.confirmationNumber}` : ""].filter(Boolean).join("\n"),
+      formatDate(stay.checkIn), formatDate(stay.checkOut), Number(stay.nights) > 0 ? stay.nights : "",
+      humanize(getRoomType(room)), count, Number(room.occupancy) > 0 ? room.occupancy : "", rate,
+    ];
+  });
+  return [invoiceTable(title, ["City", "Hotel Name", "Check-in", "Check-out", "Nights", "Room Type", "Rooms", "Sharing", "Rate"], rows)];
+}
+
+const invoiceVisaSections = (visa, quantity) => [
+  invoiceTable("Visa Services", ["Country", "Visa Type", "Qty", "Duration", "Expiry", "Visa No.", "Passport", "Reference"], [[
+    visa.country, visa.visaType, quantity, visa.duration, formatDate(visa.visaExpiry), visa.visaNumber,
+    visa.travelerId?.passportNumber || visa.passportNumber, visa.reference,
+  ]]),
+  invoiceTable("Passenger visas", ["Passenger", "Passport", "Visa Number", "Expiry", "Reference"],
+    (visa.travelerVisas || []).map((row, index) => [
+      cleanText(row.passengerName) || getDisplayName(row.travelerId) || `Passenger ${index + 1}`,
+      row.travelerId?.passportNumber || row.passportNumber, row.visaNumber, formatDate(row.visaExpiry), row.reference,
+    ]).filter((row) => row.slice(1).some(Boolean))),
+];
+
+const invoiceTransportSections = (transport) => [
+  invoiceTable("Transport Services", ["Date", "Pickup", "Drop-off", "Vehicle"], [[
+    formatDateTime(transport.dateTime), transport.pickup, transport.dropoff, transport.vehicleType,
+  ]]),
+];
+
+function invoiceUmrahSections(item, currency, showBreakdown, voucher) {
+  const umrah = item.umrahDetails || {};
+  const custom = umrah.packageMode === "custom_component_package";
+  const components = Array.isArray(umrah.components) ? umrah.components : [];
+  const sections = [invoiceFacts("Package itinerary", [
+    ["Package", umrah.packageName], ["Departure Date", formatDate(umrah.departureDate)],
+    ["Return Date", formatDate(umrah.returnDate)], ["Group Code", umrah.groupCode],
+    ["Group Leader", getDisplayName(umrah.groupLeaderId)],
+  ])];
+  if (!custom) {
+    sections.push(...invoiceTicketSections(item.ticketDetails || {}, "Flight Details", true, item, false, currency, voucher), ...invoiceVisaSections(item.visaDetails || {}),
+      ...invoiceTransportSections(item.transportDetails || {}));
+  }
+  if (!custom && umrah.hotelStays?.length) {
+    umrah.hotelStays.forEach((stay, index) => {
+      const legacy = getUmrahHotelComponent(components, cleanText(stay.city))?.hotelPricing;
+      const sameDates = legacy && formatDate(legacy.checkIn) === formatDate(stay.checkIn) &&
+        formatDate(legacy.checkOut) === formatDate(stay.checkOut) && stay.checkIn && stay.checkOut;
+      const component = getUmrahHotelComponent(components, cleanText(stay.city));
+      const sameHotel = stay.hotelId && component?.hotelId &&
+        String(stay.hotelId._id || stay.hotelId) === String(component.hotelId._id || component.hotelId);
+      sections.push(...invoiceHotelSections({ ...(sameDates && sameHotel ? legacy : {}), ...stay }, currency, `Hotel stay ${index + 1}`, false));
+    });
+  } else if (!custom || !components.some((component) => component.componentType === "hotel")) {
+    const stays = ["makkah", "madinah"].map((city) => {
+      const component = getUmrahHotelComponent(components, city);
+      const pricing = component?.hotelPricing || {};
+      const planner = getPlannerStay(umrah.plannerInfo, city);
+      const stay = {
+        ...pricing, city: humanize(city), hotelId: umrah[`${city}HotelId`] || component?.hotelId,
+        checkIn: umrah[`${city}CheckIn`] || pricing.checkIn || planner?.isoCheckIn || planner?.checkIn,
+        checkOut: umrah[`${city}CheckOut`] || pricing.checkOut || planner?.isoCheckOutDay || planner?.checkOut,
+        nights: resolveUmrahCityNights(umrah, city), confirmationNumber: umrah[`${city}Confirmation`],
+      };
+      return stay;
+    });
+    if (stays.every((stay) => stay.checkIn) && new Date(stays[1].checkIn) < new Date(stays[0].checkIn)) stays.reverse();
+    stays.filter((stay) => stay.hotelId || stay.checkIn || stay.checkOut || stay.nights || stay.confirmationNumber || stay.roomPricing?.length)
+      .forEach((stay) => sections.push(...invoiceHotelSections(stay, currency, `${stay.city} hotel stay`, false)));
+  }
+  const included = [];
+  components.forEach((component) => {
+    const type = component.componentType;
+    const operations = component.operations || {};
+    const name = cleanText(component.label) || getDisplayName(component.serviceId) || humanize(type);
+    const notes = voucher ? "" : sanitizeCustomerFacingDescription(component.notes);
+    if (!custom) {
+      if (type !== "hotel" || notes) included.push([name, notes]);
+      return;
+    }
+    const start = sections.length;
+    const componentCurrency = component.sellingCurrency || currency;
+    if (type === "hotel") sections.push(...invoiceHotelSections({ ...component.hotelPricing, hotelId: component.hotelId, confirmationNumber: operations.confirmationNumber }, componentCurrency, name, showBreakdown, component.sellingPrice));
+    else if (type === "air_ticket") sections.push(...invoiceTicketSections(operations, name, true, component, false, currency, voucher));
+    else if (type === "visit_visa") sections.push(...invoiceVisaSections(operations));
+    else if (type === "transport") sections.push(...invoiceTransportSections(operations));
+    else sections.push(invoiceFacts(name, [["Date", formatDateTime(operations.dateTime)], ["Reference", operations.reference]]));
+    if (showBreakdown) {
+      const principal = sections.slice(start).find((section) => section.rows.some((row) => row.some(Boolean)));
+      const amount = component.estimatedSellingBase ?? component.sellingPrice;
+      if (principal && hasNumericValue(amount)) {
+        addInvoicePrice(principal, invoiceMoney(amount, component.estimatedSellingBase != null ? currency : componentCurrency));
+      }
+    }
+    const hasDetails = sections.slice(start).some((section) => section.rows.some((row) =>
+      (section.columns[0] === "Leg" || section.columns[0] === "Detail" ? row.slice(1) : row).some(Boolean)));
+    if (notes || !hasDetails) included.push([name, notes]);
+  });
+  if (voucher && umrah.voucherMovements?.length) {
+    const existing = sections.filter((section) => section.title === "Transport Services").flatMap((section) => section.rows);
+    const moves = umrah.voucherMovements.filter((move) => !move.suppressed).map((move) =>
+      [formatDate(move.date), move.origin, move.destination, move.vehicle]);
+    const distinctMoves = moves.filter(([date, origin, destination]) => !existing.some(([otherDate, pickup, dropoff]) =>
+      otherDate?.startsWith(date) && normalizeDetail(origin) === normalizeDetail(pickup) &&
+      normalizeDetail(destination) === normalizeDetail(dropoff)));
+    sections.push(invoiceTable("Package Transfers", ["Date", "Pickup", "Drop-off", "Vehicle"], distinctMoves));
+  }
+  if (included.length) sections.push(invoiceTable(custom ? "Included components" : "Included services", ["Service", "Notes"], included));
+  return sections;
+}
+
+const invoiceTitles = {
+  air_ticket: "Flight Details", visit_visa: "Visa Services", hotel: "Hotel Accommodation",
+  transport: "Transport Services", insurance: "Travel Insurance", appointment: "Appointment",
+  token: "Token", umrah_package: "Umrah Package",
+};
+
+const addInvoicePrice = (section, amount) => {
+  section.columns.push("Amount");
+  section.rows = section.rows.map((row, index) => [...row, index === 0 ? amount : ""]);
+};
+
+function invoiceItemSections(booking, item, currency, packageMode, showPrices, voucher = false) {
+  const itemCurrency = item.sellingCurrency || currency;
+  const type = item.itemType;
+  const title = invoiceTitles[type] || getDisplayName(item.serviceId) || cleanText(item.title) || humanize(type) || "Travel Service";
+  const travelers = getItemTravelers(booking, item, buildTopTravelerIndex(booking), true);
+  let sections;
+  switch (type) {
+    case "air_ticket": sections = invoiceTicketSections(item.ticketDetails || {}, title, false, item, showPrices, currency, voucher); break;
+    case "hotel": sections = invoiceHotelSections(item.hotelDetails || {}, itemCurrency, title, showPrices, item.sellingPrice); break;
+    case "visit_visa": sections = invoiceVisaSections(item.visaDetails || {},
+      item.quantityPricing?.quantity || item.visaDetails?.travelerVisas?.length); break;
+    case "transport": sections = invoiceTransportSections(item.transportDetails || {}); break;
+    case "umrah_package": {
+      const detailedPackage = showPrices && packageMode === "services" &&
+        (item.umrahDetails?.packageMode !== "custom_component_package" || packageSaleLines(item, currency, packageMode).length > 0);
+      sections = invoiceUmrahSections(item, itemCurrency, detailedPackage, voucher);
+      break;
+    }
+    default: {
+      const facts = getOtherInvoiceFields(item).filter(([label, value]) => value && (!voucher || label !== "Notes"));
+      sections = facts.length ? [invoiceTable(title, facts.map(([label]) => label), [facts.map(([, value]) => value)])] : [];
+    }
+  }
+  const principal = sections.find((section) => section.rows.some((row) => row.some(Boolean)));
+  if (principal?.title === title) principal.title = "";
+  const label = voucher ? "" : cleanText(item.title);
+  const amount = showPrices && hasNumericValue(item.estimatedSellingBase ?? item.sellingPrice)
+    ? invoiceMoney(item.estimatedSellingBase ?? item.sellingPrice, item.estimatedSellingBase != null ? currency : itemCurrency)
+    : "";
+  const hasSectorRates = type === "air_ticket" && principal?.columns.includes("Amount");
+  const flightItinerary = type === "air_ticket" && principal?.columns[0] === "Airline";
+  const inlineAmount = amount && principal && !hasSectorRates && type !== "umrah_package" &&
+    (!flightItinerary || (item.ticketDetails?.journeyType !== "multi_city" && principal.rows.length === 1));
+  if (inlineAmount) addInvoicePrice(principal, amount);
+  const rate = showPrices && type === "umrah_package" && item.umrahDetails?.packageMode !== "custom_component_package"
+    ? packageSaleLines(item, currency, packageMode).join("\n") : "";
+  return {
+    title, label: [title, humanize(type)].some((name) => name.toLowerCase() === label.toLowerCase()) ? "" : label,
+    travelers, sections,
+    amount: inlineAmount ? "" : amount,
+    rate: inlineAmount ? "" : rate,
+    notes: voucher ? "" : sanitizeCustomerFacingDescription(item.description),
+  };
+}
+
+const getDocumentTravelers = (booking) => (booking.travelers || []).map((traveler) => ({
+  name: getName(traveler), passportNumber: traveler.passportNumber || "", mobile: traveler.mobile || "",
+}));
+
+const buildGeneralVoucherSnapshot = (booking, branding) => ({
+  documentTitle: "Travel Voucher",
+  header: {
+    companyName: branding.companyName, address: branding.address, phone: branding.phone, taxNumber: branding.taxNumber,
+  },
+  documentInfo: {
+    bookingNumber: booking.bookingNumber || booking.invoiceNumber || "",
+    date: formatDate(booking.invoiceDate || booking.createdAt),
+  },
+  travelers: getDocumentTravelers(booking),
+  items: (booking.bookingItems || []).map((item) => {
+    const { title, travelers, sections } = invoiceItemSections(booking, item, "", "total", false, true);
+    return { title, travelers, sections };
+  }),
+  instructions: sanitizeCustomerFacingDescription(booking.notes),
+});
+
+const isCombinedTravelInvoice = (booking) => new Set((booking.bookingItems || []).map((item) => {
+  const type = item.itemType || "service";
+  return type === "service" ? `${type}:${item.serviceId?._id || item.serviceId || cleanText(item.title).toLowerCase()}` : type;
+})).size > 1;
+
+const buildTravelInvoicePrint = (booking, printSetting, priceMode) => {
   if (!printSetting?.travelInvoice) {
     throw new Error("Travel invoice print settings missing");
   }
@@ -1037,17 +1344,16 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
   const layout = doc.layout || {};
   const currency = booking.baseCurrency || "PKR";
   const customer = booking.customer || booking.customerPartyId || booking.customerId;
-  const customerPayments = Array.isArray(booking.customerPayments)
-    ? booking.customerPayments
-    : safeNumber(booking.receivedAmount) > 0
-      ? [{
-          receivedAmount: booking.receivedAmount,
-          paymentType: booking.paymentType,
-          accountId: booking.accountId,
-        }]
-      : [];
+  const actualPriceMode = ["total", "services"].includes(priceMode) ? priceMode : settings.invoicePriceMode || "total";
+  const showServicePrices = actualPriceMode === "services";
+  const combined = isCombinedTravelInvoice(booking);
+  const customerPayments = Array.isArray(booking.customerPayments) ? booking.customerPayments : [{
+    receivedAmount: booking.receivedAmount, paymentType: booking.paymentType, accountId: booking.accountId,
+  }];
 
   return {
+    combined,
+    showServicePrices,
     packageServices: settings.packagePriceMode === "services" &&
       booking.bookingItems?.some(item => item.itemType === "umrah_package"),
     documentTitle: "Travel Invoice",
@@ -1064,45 +1370,31 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
       phone: customer?.phone || "",
       email: customer?.email || "",
     },
-    travelers: (booking.travelers || []).map((traveler) => ({
-      name: getName(traveler),
-      passportNumber: traveler.passportNumber || "",
-      mobile: traveler.mobile || "",
-    })),
+    travelers: getDocumentTravelers(booking),
     items: (booking.bookingItems || []).map((item, index) => {
-      // Older rows without package metadata retain the saved passenger-rate presentation.
-      const hasPackage = item.itemType === "umrah_package" && (item.umrahDetails || settings.packagePriceMode);
-      const paxRateLines = hasPackage
+      if (combined) return invoiceItemSections(booking, item, currency, settings.packagePriceMode, showServicePrices);
+      const type = humanize(item.itemType || "service");
+      const quantity = invoiceQuantityPrice(item.quantityPricing, item.sellingCurrency || currency);
+      const rates = item.itemType === "umrah_package"
         ? packageSaleLines(item, currency, settings.packagePriceMode)
-        : buildPaxRateLines(item, currency);
-
+        : quantity ? [quantity] : buildPaxRateLines(item, currency);
       return {
-        index: index + 1,
-        type: humanize(item.itemType || "service"),
-        title: item.title || getName(item.serviceId) || humanize(item.itemType),
+        index: index + 1, type, title: item.title || getName(item.serviceId) || type,
         details: buildItemDetails(booking, item),
-        paxRateLines: paxRateLines.length > 0 ? paxRateLines : ["—"],
-        amount: formatMoney(
-          item.estimatedSellingBase ?? item.sellingPrice,
-          item.estimatedSellingBase !== undefined
-            ? currency
-            : item.sellingCurrency || currency,
-        ),
+        paxRateLines: showServicePrices ? rates : [],
+        amount: showServicePrices ? invoiceMoney(item.estimatedSellingBase ?? item.sellingPrice,
+          item.estimatedSellingBase != null ? currency : item.sellingCurrency || currency) : "",
       };
     }),
-    ledgerDescription: String(booking.ledgerDescription || "").trim(),
-    paymentDetails:
-      settings.showPaid === false
-        ? []
-        : customerPayments
-            .filter((payment) => safeNumber(payment.receivedAmount) > 0)
-            .map((payment) => ({
-              account: getAccountLabel(payment.accountId),
-              method: humanize(payment.paymentType),
-              amount: formatMoney(payment.receivedAmount, currency),
-            })),
+    paymentDetails: settings.showPaid === false ? [] : customerPayments
+      .filter((payment) => safeNumber(payment.receivedAmount) > 0)
+      .map((payment) => ({
+        account: getAccountLabel(payment.accountId), method: humanize(payment.paymentType),
+        amount: invoiceMoney(payment.receivedAmount, currency),
+      })),
+    amountInWords: amountInWords(safeNumber(booking.netSale), currency),
     totals: {
-      serviceSale: formatMoney(
+      serviceSale: invoiceMoney(
         safeNumber(booking.serviceSellingTotal) > 0
           ? booking.serviceSellingTotal
           : Math.max(
@@ -1113,23 +1405,23 @@ const buildTravelInvoicePrint = (booking, printSetting) => {
       ),
       additionalCharges:
         safeNumber(booking.additionalCharges) > 0
-          ? formatMoney(booking.additionalCharges, currency)
+          ? invoiceMoney(booking.additionalCharges, currency)
           : null,
       additionalChargesNotes:
         safeNumber(booking.additionalCharges) > 0
           ? String(booking.additionalChargesNotes || "").trim()
           : "",
-      sale: formatMoney(booking.sellingTotal, currency),
+      sale: invoiceMoney(booking.sellingTotal, currency),
       discount:
         safeNumber(booking.discountAmount) > 0
-          ? formatMoney(booking.discountAmount, currency)
+          ? invoiceMoney(booking.discountAmount, currency)
           : null,
-      netSale: formatMoney(booking.netSale, currency),
-      received: settings.showPaid === false ? null : formatMoney(booking.receivedAmount, currency),
-      due: settings.showBalance === false ? null : formatMoney(booking.customerDue, currency),
+      netSale: invoiceMoney(booking.netSale, currency),
+      received: settings.showPaid === false || !safeNumber(booking.receivedAmount) ? null : invoiceMoney(booking.receivedAmount, currency),
+      due: settings.showBalance === false ? null : invoiceMoney(booking.customerDue, currency),
       refunded:
         safeNumber(booking.customerRefundedAmount || booking.refundedAmount) > 0
-          ? formatMoney(
+          ? invoiceMoney(
               booking.customerRefundedAmount || booking.refundedAmount,
               currency,
             )
@@ -1444,6 +1736,8 @@ const buildTravelVendorReturnPrint = (vendorReturn, printSetting, journals = [])
 };
 
 module.exports = {
+  isCombinedTravelInvoice,
+  buildGeneralVoucherSnapshot: (...args) => formatReferencesForDisplay(buildGeneralVoucherSnapshot(...args)),
   buildTravelInvoicePrint: (...args) => formatReferencesForDisplay(buildTravelInvoicePrint(...args)),
   buildTravelPaymentReceiptPrint: (...args) => formatReferencesForDisplay(buildTravelPaymentReceiptPrint(...args)),
   buildTravelRefundPrint: (...args) => formatReferencesForDisplay(buildTravelRefundPrint(...args)),

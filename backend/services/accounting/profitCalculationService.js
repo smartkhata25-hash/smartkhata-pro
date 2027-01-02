@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { atSnapshot } = require("../tradingLedgerVerification");
 
 const Invoice = require("../../models/Invoice");
 const RefundInvoice = require("../../models/RefundInvoice");
@@ -455,6 +456,7 @@ const calculateProfitMetrics = async ({
   productId,
   categoryId,
   includeProducts = true,
+  proof,
 }) => {
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
     throw new Error("Valid userId is required");
@@ -507,11 +509,9 @@ const calculateProfitMetrics = async ({
     categoryId,
   });
 
-  const [salesSummaryData, refundSummaryData] = await Promise.all([
-    Invoice.aggregate(salesTotalsPipeline),
-
-    RefundInvoice.aggregate(refundTotalsPipeline),
-  ]);
+  const sales = atSnapshot(Invoice.aggregate(salesTotalsPipeline), proof);
+  const refunds = atSnapshot(RefundInvoice.aggregate(refundTotalsPipeline), proof);
+  const [salesSummaryData, refundSummaryData] = proof ? [await sales, await refunds] : await Promise.all([sales, refunds]);
 
   const salesSummary = salesSummaryData?.[0] || {};
 

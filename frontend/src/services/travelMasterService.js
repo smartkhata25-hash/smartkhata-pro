@@ -703,7 +703,8 @@ export const fetchTravelBookingById = async (id) => {
   return response.data;
 };
 
-export const getTravelBookingPreviewUrl = (id) => `${TRAVEL_API}/print/bookings/${id}/preview`;
+const invoicePriceQuery = (priceMode) => ['total', 'services'].includes(priceMode) ? `?priceMode=${priceMode}` : '';
+export const getTravelBookingPreviewUrl = (id, priceMode) => `${TRAVEL_API}/print/bookings/${id}/preview${invoicePriceQuery(priceMode)}`;
 
 export const fetchTravelPrintBranding = async () => {
   const response = await axios.get(`${TRAVEL_API}/print/branding`, {
@@ -714,9 +715,9 @@ export const fetchTravelPrintBranding = async () => {
   return response.data;
 };
 
-export const getTravelBookingPrintUrl = (id) => `${TRAVEL_API}/print/bookings/${id}/print`;
+export const getTravelBookingPrintUrl = (id, priceMode) => `${TRAVEL_API}/print/bookings/${id}/print${invoicePriceQuery(priceMode)}`;
 
-export const getTravelBookingPdfUrl = (id) => `${TRAVEL_API}/print/bookings/${id}/pdf`;
+export const getTravelBookingPdfUrl = (id, priceMode) => `${TRAVEL_API}/print/bookings/${id}/pdf${invoicePriceQuery(priceMode)}`;
 
 const VOUCHER_API = `${TRAVEL_API}/umrah-vouchers`;
 export const fetchVoucherProfiles = async () => (await axios.get(`${VOUCHER_API}/profiles`, getConfig())).data;
@@ -726,11 +727,19 @@ export const issueBookingVoucher = async (id, expectedRevision) =>
   (await axios.post(`${VOUCHER_API}/bookings/${id}`, { expectedRevision }, getConfig())).data;
 export const revokeBookingVoucher = async (id, revision) =>
   (await axios.post(`${VOUCHER_API}/bookings/${id}/revoke`, { revision }, getConfig())).data;
-export const getBookingVoucherUrl = (id, type, revision) =>
-  `${VOUCHER_API}/bookings/${id}/${type}${revision == null ? '' : `?revision=${revision}`}`;
-export const getLiveBookingVoucherUrl = (id) => id
-  ? `${VOUCHER_API}/bookings/${id}/preview?live=1`
-  : `${VOUCHER_API}/preview`;
+export const getBookingVoucherUrl = (id, type, revision, kind) => {
+  const params = new URLSearchParams();
+  if (revision != null) params.set('revision', revision);
+  if (kind === 'general') params.set('kind', kind);
+  return `${VOUCHER_API}/bookings/${id}/${type}${params.size ? `?${params}` : ''}`;
+};
+export const getLiveBookingVoucherUrl = (id, kind) => {
+  const params = new URLSearchParams();
+  if (id) params.set('live', '1');
+  if (kind === 'general') params.set('kind', kind);
+  const path = id ? `/bookings/${id}/preview` : '/preview';
+  return `${VOUCHER_API}${path}${params.size ? `?${params}` : ''}`;
+};
 
 export const getTravelReceivePaymentPrintUrl = (id) =>
   `${TRAVEL_API}/print/payments/received/${id}/print`;

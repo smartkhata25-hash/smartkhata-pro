@@ -7,20 +7,21 @@ import { TravelActionButton } from '../master/TravelMasterUI';
 
 export const isVoucherEligible = (status) => ['confirmed', 'processing', 'completed'].includes(status);
 
-export const performVoucherOutput = ({ bookingId, type, targetWindow }) => {
-  const url = getBookingVoucherUrl(bookingId, type);
+export const performVoucherOutput = ({ bookingId, type, targetWindow, kind }) => {
+  const url = getBookingVoucherUrl(bookingId, type, undefined, kind);
   const method = 'POST';
   return type === 'print'
     ? openBackendPrintWindow({ url, method, targetWindow, documentLabel: 'voucher' })
-    : downloadBackendPdf({ url, method, fileName: 'Umrah-Travel-Voucher.pdf', validatePdf: true });
+    : downloadBackendPdf({ url, method, fileName: kind === 'general' ? 'Travel-Voucher.pdf' : 'Umrah-Travel-Voucher.pdf', validatePdf: true });
 };
 
 export default function UmrahVoucherActions({
-  bookingId, bookingStatus, getPreviewData, onOutput, canOutput = true, disabled = false,
+  bookingId, bookingStatus, getPreviewData, onOutput, canOutput = true, disabled = false, kind,
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const eligible = isVoucherEligible(bookingStatus);
+  const title = kind === 'general' ? 'Travel Voucher' : t('travel.voucher.title');
   const outputDisabled = disabled || busy || !canOutput || (!eligible && !onOutput);
   const run = async (action) => {
     if (disabled || busy) return;
@@ -35,12 +36,13 @@ export default function UmrahVoucherActions({
     }
   };
   const preview = () => run(() => openBackendPreviewWindow(getPreviewData
-    ? { url: getLiveBookingVoucherUrl(), method: 'POST', body: getPreviewData() }
-    : { url: getLiveBookingVoucherUrl(bookingId) }));
-  const output = (type) => run(() => onOutput ? onOutput(type) : performVoucherOutput({ bookingId, type }));
+    ? { url: getLiveBookingVoucherUrl(undefined, kind), method: 'POST', body: getPreviewData() }
+    : { url: getLiveBookingVoucherUrl(bookingId, kind) }));
+  const output = (type) => run(() => onOutput ? onOutput(type, kind) : performVoucherOutput({ bookingId, type, kind }));
 
   return (
-    <div role="group" aria-label={t('travel.voucher.title')} className="flex flex-wrap items-center gap-2">
+    <div role="group" aria-label={title} className="flex flex-wrap items-center gap-2">
+      <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{title}</span>
       <TravelActionButton icon={FaEye} variant="soft" disabled={disabled || busy || (!getPreviewData && !bookingId)} onClick={preview}>
         {t('travel.voucher.preview')}
       </TravelActionButton>

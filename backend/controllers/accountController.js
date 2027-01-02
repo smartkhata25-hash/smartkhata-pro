@@ -6,8 +6,9 @@ const ACCOUNT_RULES = require("../utils/accountRules");
 const { recalculateAccountBalances } = require("../utils/accountHelper");
 const { isPeriodLocked } = require("../utils/periodLockHelper");
 const { logAudit } = require("../utils/auditHelper");
-const { resolveCounterparties } = require("../services/accountCounterparties");
-const { deltaPayload, digest, sendCompact } = require("../services/tradingLedgerTransport");
+const { resolveCounterparties, counterpartyCollections } = require("../services/accountCounterparties");
+const { deltaPayload, digest, sendCompact, rememberSnapshotProof } = require("../services/tradingLedgerTransport");
+const { atSnapshot, withTradingSnapshot } = require("../services/tradingLedgerVerification");
 const {
   MODULE_SCOPES,
   applyModuleScopeFilter,
@@ -730,6 +731,7 @@ const getManualOpeningBalanceMap = async ({
   userId,
   accounts = [],
   moduleScope,
+  proof,
 }) => {
   const scope = normalizeModuleScope(moduleScope, MODULE_SCOPES.TRADING);
 
@@ -753,7 +755,7 @@ const getManualOpeningBalanceMap = async ({
     return new Map();
   }
 
-  const journals = await JournalEntry.find({
+  const journals = await atSnapshot(JournalEntry.find({
     createdBy: toObjectId(userId),
     referenceId: { $in: accountIds },
     originModule: getManualAccountOrigin(scope, "opening"),
@@ -764,7 +766,7 @@ const getManualOpeningBalanceMap = async ({
     "lines.account": { $in: accountIds },
   })
     .select("referenceId lines.account lines.type lines.amount")
-    .lean();
+    .lean(), proof);
 
   const openingByAccount = new Map();
 
@@ -913,7 +915,7 @@ const getScopedBalanceMap = async ({ userId, accounts = [], moduleScope }) => {
 
 // Scoped and company-wide balances come from one pass over the journal lines: the lines are first summed by the fields
 // that decide their module, then those few totals are filtered with the same module rules.
-const getBalanceMaps = async ({ userId, accounts = [], moduleScope }) => {
+const getBalanceMaps = async ({ userId, accounts = [], moduleScope, proof }) => {
   const ids = accounts
     .map((account) => account?._id)
     .filter(Boolean)
@@ -937,7 +939,7 @@ const getBalanceMaps = async ({ userId, accounts = [], moduleScope }) => {
     },
   };
 
-  const [totals = {}] = await JournalEntry.aggregate([
+  const [totals = {}] = await atSnapshot(JournalEntry.aggregate([
     {
       $match: {
         createdBy: toObjectId(userId),
@@ -994,7 +996,7 @@ const getBalanceMaps = async ({ userId, accounts = [], moduleScope }) => {
         company: [sumByAccount],
       },
     },
-  ]);
+  ]), proof);
 
   const toBalances = (rows = []) =>
     new Map(
@@ -1017,18 +1019,15 @@ const getBalanceMaps = async ({ userId, accounts = [], moduleScope }) => {
   };
 };
 
-const attachScopedBalances = async ({ userId, accounts = [], moduleScope }) => {
+const attachScopedBalances = async ({ userId, accounts = [], moduleScope, proof }) => {
   const plainAccounts = accounts.map((account) =>
     account.toObject ? account.toObject() : { ...account },
   );
-  const [balanceMaps, openingBalanceMap] = await Promise.all([
-    getBalanceMaps({ userId, accounts: plainAccounts, moduleScope }),
-    getManualOpeningBalanceMap({
-      userId,
-      accounts: plainAccounts,
-      moduleScope,
-    }),
-  ]);
+  const options = { userId, accounts: plainAccounts, moduleScope, proof };
+  const balances = getBalanceMaps(options);
+  const [balanceMaps, openingBalanceMap] = proof
+    ? [await balances, await getManualOpeningBalanceMap(options)]
+    : await Promise.all([balances, getManualOpeningBalanceMap(options)]);
 
   return plainAccounts.map((account) => ({
     ...account,
@@ -1039,26 +1038,27 @@ const attachScopedBalances = async ({ userId, accounts = [], moduleScope }) => {
   }));
 };
 
-// The revision is the digest of the verified result itself, so every change is detected whatever wrote it
-// (this device, another device, a reversal or an offline synchronization).
-const sendRevision = (req, res, name, rows, head) => {
-  const context = digest(
-    JSON.stringify([
-      "accounts",
-      name,
-      req.user?.id,
-      req.actorId,
-      req.user?.accountRole,
-      req.user?.permissions,
-      { ...req.query, revision: undefined },
-    ]),
-  );
+const revisionContext = (req, name) => digest(JSON.stringify([
+  "accounts", name, req.user?.id, req.actorId, req.user?.accountRole, req.user?.permissions,
+  req.headers?.authorization, Object.entries(req.query).filter(([key]) => key !== "revision").sort(),
+]));
 
-  return sendCompact(
-    req,
-    res,
-    deltaPayload(rows, context, req.query.revision, head),
-  );
+const balanceCollections = [Account.collection.name, JournalEntry.collection.name];
+const ledgerCollections = [...new Set([...balanceCollections, ...counterpartyCollections])];
+
+const verifyAccounts = (req, res, name, scope, read) =>
+  scope === MODULE_SCOPES.TRADING && req.query.compact
+    ? withTradingSnapshot({
+        req, res, model: Account, ownerId: toObjectId(getUserId(req)), context: revisionContext(req, name),
+        collections: name === "ledger" ? ledgerCollections : balanceCollections, read,
+      })
+    : read();
+
+const sendRevision = (req, res, name, rows, head, proof) => {
+  const context = revisionContext(req, name);
+  const payload = deltaPayload(rows, context, req.query.revision, head);
+  rememberSnapshotProof(context, payload.revision, proof && { database: proof.database, time: proof.time });
+  return sendCompact(req, res, payload);
 };
 
 const findScopedAccount = async ({ id, userId, moduleScope }) => {
@@ -1215,26 +1215,24 @@ exports.getAccounts = async (req, res) => {
       sort = { [sortBy]: order };
     }
 
-    const accounts = await Account.find(query).sort(sort);
-    const scopedAccounts = await attachScopedBalances({
-      userId,
-      accounts,
-      moduleScope,
+    return await verifyAccounts(req, res, "list", moduleScope, async (proof) => {
+      const accounts = await atSnapshot(Account.find(query).sort(sort), proof);
+      const scopedAccounts = await attachScopedBalances({ userId, accounts, moduleScope, proof });
+      const filteredAccounts =
+        balance === "zero"
+          ? scopedAccounts.filter((account) => Number(account.balance || 0) === 0)
+          : balance === "nonzero"
+            ? scopedAccounts.filter(
+                (account) => Number(account.balance || 0) !== 0,
+              )
+            : scopedAccounts;
+
+      if (req.query.compact) {
+        return await sendRevision(req, res, "list", filteredAccounts, undefined, proof);
+      }
+
+      return res.status(200).json(filteredAccounts);
     });
-    const filteredAccounts =
-      balance === "zero"
-        ? scopedAccounts.filter((account) => Number(account.balance || 0) === 0)
-        : balance === "nonzero"
-          ? scopedAccounts.filter(
-              (account) => Number(account.balance || 0) !== 0,
-            )
-          : scopedAccounts;
-
-    if (req.query.compact) {
-      return await sendRevision(req, res, "list", filteredAccounts);
-    }
-
-    res.status(200).json(filteredAccounts);
   } catch (error) {
     sendControllerError(res, error, "Fetch failed");
   }
@@ -2312,35 +2310,38 @@ exports.getCashSummary = async (req, res) => {
 
     applyAccountScopeFilter(query, moduleScope);
 
-    const cashAccount = await Account.findOne(query).sort({ name: 1, _id: 1 });
+    return await verifyAccounts(req, res, "cash-summary", moduleScope, async (proof) => {
+      const cashAccount = await atSnapshot(Account.findOne(query).sort({ name: 1, _id: 1 }), proof);
 
-    if (!cashAccount) {
-      return res.status(404).json({ message: "No cash account found" });
-    }
+      if (!cashAccount) {
+        return res.status(404).json({ message: "No cash account found" });
+      }
 
-    const [scopedCashAccount] = await attachScopedBalances({
-      userId,
-      accounts: [cashAccount],
-      moduleScope,
+      const [scopedCashAccount] = await attachScopedBalances({
+        userId,
+        accounts: [cashAccount],
+        moduleScope,
+        proof,
+      });
+
+      const summary = {
+        _id: scopedCashAccount._id,
+        name: scopedCashAccount.name,
+        balance: scopedCashAccount.balance || 0,
+        actualBalance: scopedCashAccount.actualBalance || 0,
+        manualOpeningBalance: scopedCashAccount.manualOpeningBalance || 0,
+        category: scopedCashAccount.category,
+        code: scopedCashAccount.code,
+        normalBalance: scopedCashAccount.normalBalance,
+        moduleScope: scopedCashAccount.moduleScope,
+      };
+
+      if (req.query.compact) {
+        return await sendRevision(req, res, "cash-summary", [summary], undefined, proof);
+      }
+
+      return res.json(summary);
     });
-
-    const summary = {
-      _id: scopedCashAccount._id,
-      name: scopedCashAccount.name,
-      balance: scopedCashAccount.balance || 0,
-      actualBalance: scopedCashAccount.actualBalance || 0,
-      manualOpeningBalance: scopedCashAccount.manualOpeningBalance || 0,
-      category: scopedCashAccount.category,
-      code: scopedCashAccount.code,
-      normalBalance: scopedCashAccount.normalBalance,
-      moduleScope: scopedCashAccount.moduleScope,
-    };
-
-    if (req.query.compact) {
-      return await sendRevision(req, res, "cash-summary", [summary]);
-    }
-
-    res.json(summary);
   } catch (err) {
     sendControllerError(res, err, "Cash summary error");
   }
@@ -2361,33 +2362,36 @@ exports.getBankSummary = async (req, res) => {
 
     applyAccountScopeFilter(query, moduleScope);
 
-    const bankAccounts = await Account.find(query).sort({ name: 1, _id: 1 });
-    const scopedBankAccounts = await attachScopedBalances({
-      userId,
-      accounts: bankAccounts,
-      moduleScope,
+    return await verifyAccounts(req, res, "bank-summary", moduleScope, async (proof) => {
+      const bankAccounts = await atSnapshot(Account.find(query).sort({ name: 1, _id: 1 }), proof);
+      const scopedBankAccounts = await attachScopedBalances({
+        userId,
+        accounts: bankAccounts,
+        moduleScope,
+        proof,
+      });
+      const totalBank = scopedBankAccounts.reduce(
+        (sum, account) => sum + Number(account.balance || 0),
+        0,
+      );
+
+      const summary = {
+        totalBank: Number(totalBank.toFixed(2)),
+        accounts: scopedBankAccounts.map((account) => ({
+          _id: account._id,
+          name: account.name,
+          balance: account.balance || 0,
+          actualBalance: account.actualBalance || 0,
+          moduleScope: account.moduleScope,
+        })),
+      };
+
+      if (req.query.compact) {
+        return await sendRevision(req, res, "bank-summary", [summary], undefined, proof);
+      }
+
+      return res.json(summary);
     });
-    const totalBank = scopedBankAccounts.reduce(
-      (sum, account) => sum + Number(account.balance || 0),
-      0,
-    );
-
-    const summary = {
-      totalBank: Number(totalBank.toFixed(2)),
-      accounts: scopedBankAccounts.map((account) => ({
-        _id: account._id,
-        name: account.name,
-        balance: account.balance || 0,
-        actualBalance: account.actualBalance || 0,
-        moduleScope: account.moduleScope,
-      })),
-    };
-
-    if (req.query.compact) {
-      return await sendRevision(req, res, "bank-summary", [summary]);
-    }
-
-    res.json(summary);
   } catch (err) {
     sendControllerError(res, err, "Bank summary error");
   }
@@ -2399,7 +2403,7 @@ const getEntryEffect = (entry, normalBalance) =>
     : Number(entry.debit || 0) - Number(entry.credit || 0);
 
 // The complete module-scoped history of the given accounts, oldest first, read with one journal query.
-const readAccountEntries = async ({ userId, accounts, moduleScope }) => {
+const readAccountEntries = async ({ userId, accounts, moduleScope, proof }) => {
   const accountById = new Map(
     accounts.map((account) => [String(account._id), account]),
   );
@@ -2415,7 +2419,7 @@ const readAccountEntries = async ({ userId, accounts, moduleScope }) => {
   }
 
   // Ordering is done once, below, with the same date/time/created/id rules the running balance uses.
-  const entries = await JournalEntry.find(transactionQuery)
+  const entries = await atSnapshot(JournalEntry.find(transactionQuery)
     .select(
       [
         "date",
@@ -2440,8 +2444,8 @@ const readAccountEntries = async ({ userId, accounts, moduleScope }) => {
         "createdAt",
       ].join(" "),
     )
-    .lean();
-  const counterpartyName = await resolveCounterparties({ userId, entries });
+    .lean(), proof);
+  const counterpartyName = await resolveCounterparties({ userId, entries, proof });
 
   const flatEntries = entries.flatMap((entry) => {
     const lineIndexes = new Map();
@@ -2555,69 +2559,68 @@ exports.getAccountLedger = async (req, res) => {
     };
     applyAccountScopeFilter(query, moduleScope);
 
-    let accounts = await Account.find(query)
-      .select("name code category normalBalance moduleScope isActive")
-      .sort({ code: 1 })
-      .lean();
-    const requested = requestedId
-      ? accounts.find((account) => String(account._id) === requestedId)
-      : null;
-    const combined =
-      view === "bank"
-        ? !requested && accounts.length > 0
-        : !requestedId &&
-          moduleScope === MODULE_SCOPES.TRAVEL &&
-          accounts.length > 1;
-    let selected = requested;
+    return await verifyAccounts(req, res, "ledger", moduleScope, async (proof) => {
+      let accounts = await atSnapshot(Account.find(query)
+        .select("name code category normalBalance moduleScope isActive")
+        .sort({ code: 1 })
+        .lean(), proof);
+      const requested = requestedId
+        ? accounts.find((account) => String(account._id) === requestedId)
+        : null;
+      const combined =
+        view === "bank"
+          ? !requested && accounts.length > 0
+          : !requestedId &&
+            moduleScope === MODULE_SCOPES.TRAVEL &&
+            accounts.length > 1;
+      let selected = requested;
 
-    if (!combined && !requestedId) {
-      if ([MODULE_SCOPES.TRAVEL, MODULE_SCOPES.WEAVING].includes(moduleScope)) {
-        selected = accounts[0];
-      } else {
-        // The same default as the cash summary: the first active cash account by name.
-        const sortKey = (account) => [String(account.name || ""), String(account._id)];
-        [selected] = accounts
-          .filter((account) => account.isActive !== false)
-          .sort((left, right) => {
-            const [leftName, leftId] = sortKey(left);
-            const [rightName, rightId] = sortKey(right);
-            if (leftName !== rightName) return leftName < rightName ? -1 : 1;
-            return leftId < rightId ? -1 : 1;
-          });
-        accounts = selected ? [selected] : [];
+      if (!combined && !requestedId) {
+        if ([MODULE_SCOPES.TRAVEL, MODULE_SCOPES.WEAVING].includes(moduleScope)) {
+          selected = accounts[0];
+        } else {
+          // The same default as the cash summary: the first active cash account by name.
+          const sortKey = (account) => [String(account.name || ""), String(account._id)];
+          [selected] = accounts
+            .filter((account) => account.isActive !== false)
+            .sort((left, right) => {
+              const [leftName, leftId] = sortKey(left);
+              const [rightName, rightId] = sortKey(right);
+              if (leftName !== rightName) return leftName < rightName ? -1 : 1;
+              return leftId < rightId ? -1 : 1;
+            });
+          accounts = selected ? [selected] : [];
+        }
       }
-    }
 
-    const targets = combined ? accounts : selected ? [selected] : [];
-    const [scopedAccounts, entries] = await Promise.all([
-      attachScopedBalances({ userId, accounts, moduleScope }),
-      targets.length
-        ? readAccountEntries({ userId, accounts: targets, moduleScope })
-        : [],
-    ]);
+      const targets = combined ? accounts : selected ? [selected] : [];
+      const balances = attachScopedBalances({ userId, accounts, moduleScope, proof });
+      const history = () => targets.length ? readAccountEntries({ userId, accounts: targets, moduleScope, proof }) : [];
+      const [scopedAccounts, entries] = proof ? [await balances, await history()] : await Promise.all([balances, history()]);
 
-    const effects = new Map();
-    for (const entry of entries) {
-      const id = String(entry.accountId);
-      effects.set(
-        id,
-        (effects.get(id) || 0) + getEntryEffect(entry, entry.normalBalance),
-      );
-    }
-    const openings = {};
-    for (const account of scopedAccounts) {
-      const id = String(account._id);
-      if (!targets.some((target) => String(target._id) === id)) continue;
-      openings[id] = Number(
-        (Number(account.balance || 0) - (effects.get(id) || 0)).toFixed(2),
-      );
-    }
+      const effects = new Map();
+      for (const entry of entries) {
+        const id = String(entry.accountId);
+        effects.set(
+          id,
+          (effects.get(id) || 0) + getEntryEffect(entry, entry.normalBalance),
+        );
+      }
+      const openings = {};
+      for (const account of scopedAccounts) {
+        const id = String(account._id);
+        if (!targets.some((target) => String(target._id) === id)) continue;
+        openings[id] = Number(
+          (Number(account.balance || 0) - (effects.get(id) || 0)).toFixed(2),
+        );
+      }
 
-    return await sendRevision(req, res, "ledger", entries.map(packLedgerEntry), {
-      combined,
-      selectedId: selected ? String(selected._id) : "",
-      accounts: scopedAccounts,
-      openings,
+      return await sendRevision(req, res, "ledger", entries.map(packLedgerEntry), {
+        combined,
+        selectedId: selected ? String(selected._id) : "",
+        accounts: scopedAccounts,
+        openings,
+      }, proof);
     });
   } catch (err) {
     console.error("Account ledger error:", err);

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { loadSupplierLedgerData } from './tradingLedgerCache';
 
 const BASE_URL = process.env.REACT_APP_API_BASE_URL;
 const API = `${BASE_URL}/api/suppliers`;
@@ -268,19 +269,19 @@ export const importSuppliers = (file) => {
 };
 
 // ✅ Supplier Ledger with optional filters (start, end, type)
-export const fetchSupplierLedger = (id, filters = {}) =>
-  axios
-    .get(`${BASE_URL}/api/supplier-ledger/${id}`, {
-      ...getConfig(),
-      params: {
-        startDate: filters.startDate || filters.start || '',
-        endDate: filters.endDate || filters.end || '',
-        type: filters.type || '',
-        ...(filters.moduleScope ? { moduleScope: filters.moduleScope } : {}),
-      },
-    })
-    .then((r) => r.data)
-    .catch((err) => {
-      console.error('❌ Error fetching supplier ledger:', err.response?.data || err.message);
-      throw err;
-    });
+export const fetchSupplierLedger = (id, filters = {}) => {
+  const params = {
+    startDate: filters.startDate || filters.start || '',
+    endDate: filters.endDate || filters.end || '',
+    type: filters.type || '',
+    ...(filters.moduleScope ? { moduleScope: filters.moduleScope } : {}),
+  };
+  const load = () => axios.get(`${BASE_URL}/api/supplier-ledger/${id}`, { ...getConfig(), params }).then(r => r.data);
+  const request = !filters.moduleScope || filters.moduleScope === 'trading'
+    ? loadSupplierLedgerData(id, params)
+    : load();
+  return request.catch((err) => {
+    console.error('Error fetching supplier ledger:', err.response?.data || err.message);
+    throw err;
+  });
+};

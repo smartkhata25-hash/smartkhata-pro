@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { atSnapshot } = require("../tradingLedgerVerification");
 
 const JournalEntry = require("../../models/JournalEntry");
 
@@ -92,6 +93,7 @@ const getOperatingExpenses = async ({
   journalDateFilter,
   includeExpenses,
   includeBreakdown = true,
+  proof,
 }) => {
   if (!includeExpenses) {
     return {
@@ -134,7 +136,7 @@ const getOperatingExpenses = async ({
   ];
 
   if (!includeBreakdown) {
-    const result = await JournalEntry.aggregate([
+    const result = await atSnapshot(JournalEntry.aggregate([
       ...basePipeline,
       {
         $group: {
@@ -150,7 +152,7 @@ const getOperatingExpenses = async ({
           },
         },
       },
-    ]);
+    ]), proof);
 
     return {
       operatingExpenses: Number(Number(result?.[0]?.total || 0).toFixed(2)),
@@ -212,6 +214,7 @@ const getProfitSummary = async ({
   productId,
   categoryId,
   includeBreakdowns = true,
+  proof,
 }) => {
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
     throw new Error("Valid userId is required");
@@ -241,6 +244,7 @@ const getProfitSummary = async ({
     productId,
     categoryId,
     includeProducts: includeBreakdowns,
+    proof,
   });
 
   const { operatingExpenses, expenseBreakdown } = await getOperatingExpenses({
@@ -248,6 +252,7 @@ const getProfitSummary = async ({
     journalDateFilter,
     includeExpenses: !isProductMode,
     includeBreakdown: includeBreakdowns,
+    proof,
   });
 
   const grossProfit = Number(totals.grossProfit || 0);

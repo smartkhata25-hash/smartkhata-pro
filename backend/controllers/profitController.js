@@ -1,4 +1,9 @@
 const mongoose = require("mongoose");
+const Account = require("../models/Account");
+const Product = require("../models/Product");
+const { withTradingSnapshot } = require("../services/tradingLedgerVerification");
+const { deltaPayload, digest, rememberSnapshotProof, sendCompact } = require("../services/tradingLedgerTransport");
+const { getCurrentBusinessDateKey } = require("../utils/businessDate");
 
 const JournalEntry = require("../models/JournalEntry");
 const Invoice = require("../models/Invoice");
@@ -69,21 +74,27 @@ const getProfitSummaryController = async (req, res) => {
 
     const { startDate, endDate, filterType, productId, categoryId } = req.query;
 
-    const summary = await getProfitSummary({
-      userId,
-      startDate,
-      endDate,
-      filterType,
-      productId,
-      categoryId,
+    const read = async (proof) => {
+      const summary = await getProfitSummary({
+        userId, startDate, endDate, filterType, productId, categoryId,
+        includeBreakdowns: false, proof,
+      });
+      const data = { success: true, data: summary };
+      if (!context) return res.status(200).json(data);
 
-      // Summary میں heavy breakdown arrays نہیں چاہئیں
-      includeBreakdowns: false,
-    });
+      const payload = deltaPayload([data], context, req.query.revision);
+      rememberSnapshotProof(context, payload.revision, proof && { database: proof.database, time: proof.time });
+      return sendCompact(req, res, payload);
+    };
+    const context = req.query.compact === "1" ? digest(JSON.stringify([
+      "trading-profit", userId, req.actorId, req.user.accountRole, req.user.permissions,
+      req.headers?.authorization, getCurrentBusinessDateKey(), filterType, startDate, endDate, productId, categoryId,
+    ])) : "";
+    if (!context) return await read();
 
-    return res.status(200).json({
-      success: true,
-      data: summary,
+    return await withTradingSnapshot({
+      req, res, model: Account, ownerId: new mongoose.Types.ObjectId(userId), context, read,
+      collections: [Account, Invoice, RefundInvoice, JournalEntry, Product].map(model => model.collection.name),
     });
   } catch (error) {
     console.error("Profit Summary Error:", error);

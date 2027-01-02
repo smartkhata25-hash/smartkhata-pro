@@ -85,6 +85,7 @@ import {
 
 import BookingStatusBadge from '../../components/travel/bookings/BookingStatusBadge';
 import UmrahVoucherActions from '../../components/travel/umrah/UmrahVoucherActions';
+import { InvoicePriceModeSelect } from '../../components/travel/bookings/form/TravelBookingDocumentButtons';
 import { formatTransportRoute } from '../../components/travel/umrah/umrahTransportPlan';
 import { buildTravelerOccurrences } from '../../components/travel/bookings/form/travelerOccurrenceUtils';
 import {
@@ -1441,6 +1442,7 @@ const TravelBookingDetailPage = () => {
 
   const [actionLoading, setActionLoading] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
+  const [invoicePriceMode, setInvoicePriceMode] = useState('');
   const [reminderActionLoading, setReminderActionLoading] = useState(false);
 
   const [pageError, setPageError] = useState('');
@@ -1688,7 +1690,7 @@ const TravelBookingDetailPage = () => {
       const fileName = `TravelInvoice-${invoiceNumber}.pdf`;
 
       await sharePdfDocument({
-        pdfUrl: getTravelBookingPdfUrl(booking._id),
+        pdfUrl: getTravelBookingPdfUrl(booking._id, invoicePriceMode),
         token: localStorage.getItem('token'),
         fileName,
         title: fileName,
@@ -1709,7 +1711,7 @@ const TravelBookingDetailPage = () => {
     }
 
     try {
-      await openBackendPreviewWindow({ url: getTravelBookingPreviewUrl(booking._id) });
+      await openBackendPreviewWindow({ url: getTravelBookingPreviewUrl(booking._id, invoicePriceMode) });
     } catch (error) {
       setPageError(error.message || t('alerts.printWindowBlocked'));
     }
@@ -1721,7 +1723,7 @@ const TravelBookingDetailPage = () => {
     }
 
     try {
-      await openBackendPrintWindow({ url: getTravelBookingPrintUrl(booking._id) });
+      await openBackendPrintWindow({ url: getTravelBookingPrintUrl(booking._id, invoicePriceMode) });
     } catch (error) {
       setPageError(error.message || t('alerts.printWindowBlocked'));
     }
@@ -1736,7 +1738,7 @@ const TravelBookingDetailPage = () => {
 
     try {
       await downloadBackendPdf({
-        url: getTravelBookingPdfUrl(booking._id),
+        url: getTravelBookingPdfUrl(booking._id, invoicePriceMode),
         fileName: `TravelInvoice-${invoiceNumber}.pdf`,
       });
     } catch (error) {
@@ -2449,6 +2451,7 @@ const TravelBookingDetailPage = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <InvoicePriceModeSelect value={invoicePriceMode} onChange={setInvoicePriceMode} disabled={shareLoading} />
                   <button
                     type="button"
                     onClick={() => navigate(returnPath)}
@@ -2534,6 +2537,11 @@ const TravelBookingDetailPage = () => {
                 </div>
               </div>
 
+              {booking.bookingItems?.length > 0 && (
+                <div className="mt-2 flex justify-end">
+                  <UmrahVoucherActions key={booking._id} kind="general" bookingId={booking._id} bookingStatus={booking.status} />
+                </div>
+              )}
               {booking.bookingItems?.some((item) => item.itemType === 'umrah_package') && (
                 <div className="mt-2 flex justify-end">
                   <UmrahVoucherActions key={booking._id} bookingId={booking._id} bookingStatus={booking.status} />

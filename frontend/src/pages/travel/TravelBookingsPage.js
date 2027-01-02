@@ -11,6 +11,7 @@ import {
   FaSyncAlt,
   FaTimes,
   FaTrash,
+  FaUndo,
   FaWallet,
 } from 'react-icons/fa';
 
@@ -253,6 +254,8 @@ const IconButton = ({
     blue: 'from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700',
 
     amber: 'from-amber-400 to-orange-500 hover:from-amber-500 hover:to-orange-600',
+
+    purple: 'from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700',
 
     red: 'from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700',
 
@@ -690,7 +693,7 @@ setPageError(t('pdf.shareFailed'));
 
         labelKey: 'travel.fields.actions',
 
-        className: 'w-[15%]',
+        className: 'w-[10.75rem]',
         cellClassName: '!px-1 !py-2',
 
         render: (booking) => (
@@ -726,6 +729,19 @@ setPageError(t('pdf.shareFailed'));
                   event.stopPropagation();
 
                   navigate(`/travel/bookings/${booking._id}/edit`);
+                }}
+              />
+            )}
+
+            {canEdit && booking.accountingPosted && booking.status !== 'cancelled' && (
+              <IconButton
+                icon={FaUndo}
+                variant="purple"
+                title={t('travel.refund.actions.new')}
+                compact
+                onClick={(event) => {
+                  event.stopPropagation();
+                  navigate(`/travel/refunds/new?invoiceId=${booking._id}`);
                 }}
               />
             )}
@@ -852,6 +868,19 @@ setPageError(t('pdf.shareFailed'));
                     event.stopPropagation();
 
                     navigate(`/travel/bookings/${booking._id}/edit`);
+                  }}
+                />
+              )}
+
+              {canEdit && booking.accountingPosted && booking.status !== 'cancelled' && (
+                <IconButton
+                  icon={FaUndo}
+                  variant="purple"
+                  title={t('travel.refund.actions.new')}
+                  compact
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    navigate(`/travel/refunds/new?invoiceId=${booking._id}`);
                   }}
                 />
               )}

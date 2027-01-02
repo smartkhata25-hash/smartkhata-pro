@@ -10,7 +10,7 @@ const ownership = {
     "Supplier", "TravelAirline", "TravelAirport", "TravelBooking", "TravelCity",
     "TravelCurrencySetting", "Traveler", "TravelHotel", "TravelRefund",
     "TravelReminder", "TravelReminderSettings", "TravelService", "TravelServiceCategory",
-    "TravelVendorReturn", "UmrahVoucher", "WhatsAppTemplate",
+    "TravelVendorReturn", "UmrahVoucher", "GeneralTravelVoucher", "WhatsAppTemplate",
     "WeavingAttendance", "WeavingAttendanceCorrection", "WeavingBeam", "WeavingBeamSet",
     "WeavingContract", "WeavingCostSnapshot", "WeavingDepartment", "WeavingFabricMovement",
     "WeavingFabricQuality", "WeavingFoldingEntry", "WeavingGodown", "WeavingItem",

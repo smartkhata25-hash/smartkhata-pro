@@ -48,6 +48,7 @@ const AccountTransactionTable = ({
   isTravelScoped = false,
   isWeavingScoped = false,
   isInstallmentsScoped = false,
+  transactionsAreOrdered = false,
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -223,6 +224,8 @@ const AccountTransactionTable = ({
       return [];
     }
 
+    if (transactionsAreOrdered) return transactions;
+
     if (transactions.every((transaction) => Number.isFinite(Number(transaction?.runningBalance)))) {
       return [...transactions].sort(compareAccountTransactionsChronologically);
     }
@@ -231,16 +234,23 @@ const AccountTransactionTable = ({
       closingBalance: selectedAccount?.balance,
       normalBalance: selectedAccount?.normalBalance || 'debit',
     });
-  }, [selectedAccount?.balance, selectedAccount?.normalBalance, transactions]);
+  }, [selectedAccount?.balance, selectedAccount?.normalBalance, transactions, transactionsAreOrdered]);
 
-  const periodTransactions = useMemo(() => {
-    return transactionsWithBalances.filter((txn) => {
-      const transactionDate = getTransactionDateKey(txn.date);
-      if (startDate && (!transactionDate || transactionDate < startDate)) return false;
-      if (endDate && (!transactionDate || transactionDate > endDate)) return false;
-      return true;
-    });
-  }, [endDate, startDate, transactionsWithBalances]);
+  const datedTransactions = useMemo(() => transactionsWithBalances.map(transaction => ({
+    transaction, dateKey: getTransactionDateKey(transaction.date),
+  })), [transactionsWithBalances]);
+
+  const { periodTransactions, prior } = useMemo(() => {
+    const rows = [];
+    let prior = null;
+    for (const { transaction, dateKey } of datedTransactions) {
+      if (startDate && dateKey && dateKey < startDate) prior = transaction;
+      if (startDate && (!dateKey || dateKey < startDate)) continue;
+      if (endDate && (!dateKey || dateKey > endDate)) continue;
+      rows.push(transaction);
+    }
+    return { periodTransactions: rows, prior };
+  }, [datedTransactions, endDate, startDate]);
 
   const filtered = useMemo(() => {
     let result = [...periodTransactions];
@@ -304,17 +314,11 @@ const AccountTransactionTable = ({
   // Date, time, bill number, received/paid and description, plus the optional labels.
   const leadingColumns = 5 + (showSource ? 1 : 0) + (showPaymentType ? 1 : 0);
   const normalBalance = selectedAccount?.normalBalance || 'debit';
-  const priorPeriodTransactions = startDate
-    ? transactionsWithBalances.filter((transaction) => {
-        const transactionDate = getTransactionDateKey(transaction.date);
-        return transactionDate && transactionDate < startDate;
-      })
-    : [];
-  const balanceBeforeEmptyPeriod = priorPeriodTransactions.length
-    ? getSafeNumber(priorPeriodTransactions[priorPeriodTransactions.length - 1]?.runningBalance)
-    : getAccountOpeningBalance(transactionsWithBalances, normalBalance);
+  const balanceBeforeEmptyPeriod = prior
+    ? getSafeNumber(prior.runningBalance)
+    : getAccountOpeningBalance(transactionsWithBalances.slice(0, 1), normalBalance);
   const periodOpeningBalance = periodTransactions.length
-    ? getAccountOpeningBalance(periodTransactions, normalBalance)
+    ? getAccountOpeningBalance(periodTransactions.slice(0, 1), normalBalance)
     : balanceBeforeEmptyPeriod;
   const periodClosingBalance = periodTransactions.length
     ? getSafeNumber(periodTransactions[periodTransactions.length - 1]?.runningBalance)

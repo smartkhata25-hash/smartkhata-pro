@@ -9,6 +9,7 @@ const TravelVendorReturn = require("../models/TravelVendorReturn");
 const { generatePdfFromHtml } = require("../services/pdfService");
 const {
   buildTravelInvoicePrint,
+  isCombinedTravelInvoice,
   buildTravelPaymentReceiptPrint,
   buildTravelRefundPrint,
   buildTravelVendorReturnPrint,
@@ -27,6 +28,7 @@ const {
 const {
   OUTPUT_TYPES,
   resolveTravelBranding,
+  resolvePremiumTravelBranding,
   resolveTravelVoucherBranding,
 } = require("../services/travel/travelBrandingService");
 const { renderTravelInvoiceHtml } = require("../templates/travelInvoiceTemplate");
@@ -151,33 +153,17 @@ const getTravelBookingDocument = async ({
     });
   }
 
-  const [invoiceJournal, { printSetting }] = await Promise.all([
-    JournalEntry.findOne({
-      createdBy: userId,
-      sourceType: "travel_booking",
-      originModule: TRAVEL_INVOICE_ORIGIN,
-      referenceId: booking._id,
-      isDeleted: false,
-      isReversed: { $ne: true },
-    })
-      .select("description")
-      .sort({ createdAt: -1, date: -1, time: -1, _id: -1 })
-      .lean(),
-    resolveTravelBranding({ userId, outputType }),
-  ]);
-  const built = buildTravelInvoicePrint(
-    {
-      ...serializeBooking(booking),
-      ledgerDescription: invoiceJournal?.description || "",
-    },
-    printSetting,
-  );
+  const combined = isCombinedTravelInvoice(booking);
+  const resolveBranding = combined ? resolvePremiumTravelBranding : resolveTravelBranding;
+  const { printSetting } = await resolveBranding({ userId, outputType });
+  const built = buildTravelInvoicePrint(serializeBooking(booking), printSetting, req.query.priceMode);
   const documentNumber =
     booking.invoiceNumber || booking.bookingNumber || `travel-${id}`;
 
   return {
     html: renderTravelInvoiceHtml(built, { autoPrint }),
     documentNumber,
+    combined,
   };
 };
 
@@ -492,7 +478,7 @@ exports.printTravelBookingInvoice = async (req, res) => {
 
 exports.generateTravelBookingPdf = async (req, res) => {
   try {
-    const { html, documentNumber } = await getTravelBookingDocument({
+    const { html, documentNumber, combined } = await getTravelBookingDocument({
       req,
       outputType: OUTPUT_TYPES.PDF,
     });
@@ -502,6 +488,7 @@ exports.generateTravelBookingPdf = async (req, res) => {
       html,
       filePrefix: "Travel-Invoice",
       documentNumber,
+      pdfOptions: combined ? { ...VOUCHER_PDF_OPTIONS, formatReferences: false } : undefined,
     });
   } catch (error) {
     return sendError(res, error, "Travel invoice PDF generation failed");

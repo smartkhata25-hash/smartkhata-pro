@@ -140,7 +140,7 @@ export const getAccounts = async (forceRefreshOrOptions = false, maybeOptions = 
   if (options.category) params.category = options.category;
   if (options.type) params.type = options.type;
 
-  if (!options.forceRefresh) {
+  if (!options.forceRefresh && options.moduleScope !== MODULE_SCOPES.TRADING) {
     const cached = getCachedAccounts(options);
 
     if (cached) {
@@ -156,7 +156,7 @@ export const getAccounts = async (forceRefreshOrOptions = false, maybeOptions = 
   }
   const data = valid ? [...rows] : [];
 
-  setCachedAccounts(data, options);
+  if (options.moduleScope !== MODULE_SCOPES.TRADING) setCachedAccounts(data, options);
 
   return data;
 };

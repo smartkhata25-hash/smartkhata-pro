@@ -172,7 +172,7 @@ import BookingRelationModal from '../../components/travel/bookings/form/BookingR
 import MatchingTravelersModal from '../../components/travel/bookings/form/MatchingTravelersModal';
 import TravelerDuplicateConfirmationModal from '../../components/travel/bookings/form/TravelerDuplicateConfirmationModal';
 import TravelCurrencyRateModal from '../../components/travel/bookings/form/TravelCurrencyRateModal';
-import TravelBookingDocumentButtons from '../../components/travel/bookings/form/TravelBookingDocumentButtons';
+import TravelBookingDocumentButtons, { InvoicePriceModeSelect } from '../../components/travel/bookings/form/TravelBookingDocumentButtons';
 import {
   createTravelBookingFormFingerprint,
   getTravelDocumentSaveChoices,
@@ -901,6 +901,7 @@ const TravelBookingFormPage = () => {
   const [advanceConfirmationStatus, setAdvanceConfirmationStatus] = useState('');
   const [repostConfirmation, setRepostConfirmation] = useState(null);
   const [voucherPrompt, setVoucherPrompt] = useState(null);
+  const [invoicePriceMode, setInvoicePriceMode] = useState('');
   const [voucherOutputLoading, setVoucherOutputLoading] = useState(false);
   const [duplicateTravelerPrompt, setDuplicateTravelerPrompt] = useState(null);
   const [matchingTravelersPrompt, setMatchingTravelersPrompt] = useState(null);
@@ -912,6 +913,8 @@ const TravelBookingFormPage = () => {
 
   const postedInvoiceEditing = Boolean(isEditMode && formState.accountingPosted);
   const accountingLocked = Boolean(formState.accountingPosted && !isEditMode);
+  const canAppendBookingEntries = !accountingLocked && !['cancelled', 'refunded'].includes(formState.status) &&
+    (isEditMode ? canEdit : canCreate);
 
   const persistedDraftState = useMemo(() => sanitizeDraftState(formState), [formState]);
 
@@ -1787,11 +1790,14 @@ const TravelBookingFormPage = () => {
   };
 
   const addMultiCitySector = (itemIndex) => {
+    if (!canAppendBookingEntries) return;
+    const sectorIndex = formState.bookingItems[itemIndex].ticketDetails?.sectors?.length || 0;
     updateItem(itemIndex, (item) => {
       const ticketDetails = { ...(item.ticketDetails || {}) };
       const sectors = appendMultiCitySector(ticketDetails.sectors || []);
       return { ...item, ticketDetails: { ...ticketDetails, sectors } };
     });
+    revealNewEntry(`travel-sector-${itemIndex}-${sectorIndex}`);
   };
 
   const removeMultiCitySector = (itemIndex, sectorIndex) => {
@@ -2570,14 +2576,28 @@ const TravelBookingFormPage = () => {
     });
   };
 
+  const revealNewEntry = (id, focusSelector) => {
+    requestAnimationFrame(() => {
+      const entry = document.getElementById(id);
+      if (!entry) return;
+      const target = focusSelector ? entry.querySelector(focusSelector) : entry;
+      target?.focus({ preventScroll: true });
+      entry.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    });
+  };
+
   const addBookingItem = (itemType = 'service') => {
+    if (!canAppendBookingEntries) return;
+    const index = formState.bookingItems.length;
     setFormState((current) => ({
       ...current,
-
       serviceType: 'mixed',
-
       bookingItems: [...(current.bookingItems || []), createEmptyBookingItem(itemType)],
     }));
+    revealNewEntry(`travel-booking-item-${index}`, '[data-booking-item-type]');
   };
 
   const addVoucherTransportItem = (itemIndex) => {
@@ -3680,12 +3700,12 @@ const TravelBookingFormPage = () => {
 
       if (action === TRAVEL_DOCUMENT_ACTIONS.PRINT) {
         await openBackendPrintWindow({
-          url: getTravelBookingPrintUrl(bookingId),
+          url: getTravelBookingPrintUrl(bookingId, invoicePriceMode),
           targetWindow,
         });
       } else {
         await downloadBackendPdf({
-          url: getTravelBookingPdfUrl(bookingId),
+          url: getTravelBookingPdfUrl(bookingId, invoicePriceMode),
           fileName: getTravelInvoicePdfFileName({ ...bookingRecord, _id: bookingId }),
         });
       }
@@ -3712,23 +3732,33 @@ const TravelBookingFormPage = () => {
       createTravelBookingFormFingerprint(formState) !== lastSavedFingerprintRef.current
   );
 
-  const getVoucherPreviewData = () => ({
+  const getVoucherPreviewData = (kind) => ({
+    ...(kind === 'general' ? { invoiceDate: formState.invoiceDate, notes: formState.notes } : {}),
     travelers: (formState.travelers || []).map(getRecordId).filter(Boolean),
     bookingItems: formState.bookingItems.map((item) => {
       const { itemType, vendorId, travelerIds, ticketDetails, transportDetails, umrahDetails, hotelDetails } = item;
-      if (itemType !== 'umrah_package') return {
-        itemType, ...(itemType === 'transport' && { transportDetails }),
-      };
+      if (itemType !== 'umrah_package') {
+        if (kind !== 'general') return { itemType, ...(itemType === 'transport' && { transportDetails }) };
+        const { title, visaDetails, appointmentDetails, tokenDetails, insuranceDetails, quantityPricing, paxPricing } = item;
+        return {
+          itemType, title, serviceId: getRecordId(item.serviceId) || undefined,
+          travelerIds: (travelerIds || []).map(getRecordId).filter(Boolean),
+          ticketDetails, transportDetails, hotelDetails, visaDetails, appointmentDetails, tokenDetails, insuranceDetails,
+          quantityPricing: quantityPricing ? { quantity: quantityPricing.quantity } : undefined,
+          paxPricing: (paxPricing || []).map(({ paxType, count }) => ({ paxType, count })),
+        };
+      }
       const { packageMode, packageName, groupCode, groupLeaderId, departureDate, returnDate,
         voucherSettings, voucherItineraryKey, components } = umrahDetails || {};
       return {
         itemType, vendorId: getRecordId(vendorId) || undefined,
         travelerIds: (travelerIds || []).map(getRecordId).filter(Boolean),
         ticketDetails, transportDetails, hotelDetails,
+        ...(kind === 'general' ? { visaDetails: item.visaDetails } : {}),
         umrahDetails: {
           packageMode, packageName, groupCode, groupLeaderId, departureDate, returnDate, voucherSettings, voucherItineraryKey,
-          components: (components || []).map(({ componentType, operations, hotelId, hotelPricing }) =>
-            ({ componentType, operations, hotelId, hotelPricing })),
+          components: (components || []).map(({ componentType, operations, hotelId, hotelPricing, serviceId, label }) =>
+            ({ componentType, operations, hotelId, hotelPricing, ...(kind === 'general' ? { serviceId, label } : {}) })),
           voucherMovements: getPackageVoucherMovements(item),
           ...(packageMode !== 'custom_component_package' && {
             hotelStays: readUmrahHotelStays(umrahDetails).map((stay) => ({
@@ -3740,22 +3770,22 @@ const TravelBookingFormPage = () => {
     }),
   });
 
-  const requestVoucherOutput = (type) => {
+  const requestVoucherOutput = (type, kind) => {
     if (isEditMode && isVoucherEligible(formState.status) && !hasUnsavedInvoiceChanges) {
-      return performVoucherOutput({ bookingId: id, type });
+      return performVoucherOutput({ bookingId: id, type, kind });
     }
-    setVoucherPrompt(type);
+    setVoucherPrompt({ type, kind });
     return undefined;
   };
 
   const handleVoucherChoice = async (saveChanges) => {
     if (!voucherPrompt || saving || voucherOutputLoading) return;
-    const type = voucherPrompt;
+    const { type, kind } = voucherPrompt;
     if (!saveChanges) {
       setVoucherPrompt(null);
       setVoucherOutputLoading(true);
       try {
-        await performVoucherOutput({ bookingId: id, type });
+        await performVoucherOutput({ bookingId: id, type, kind });
       } catch (error) {
         setFormError(error.message || t('travel.voucher.loadFailed'));
       } finally {
@@ -3772,7 +3802,7 @@ const TravelBookingFormPage = () => {
     }
     setVoucherPrompt(null);
     const status = isVoucherEligible(formState.status) ? formState.status : 'confirmed';
-    void submitBooking(status, false, false, { voucherDocumentAction: type, targetWindow });
+    void submitBooking(status, false, false, { voucherDocumentAction: type, voucherKind: kind, targetWindow });
   };
 
   const handleDocumentRequest = (action) => {
@@ -3888,7 +3918,7 @@ const TravelBookingFormPage = () => {
         navigate(accountReturnPath || `/travel/bookings/${saved._id}/edit`, { replace: !isEditMode });
       } else if (options.voucherDocumentAction) {
         try {
-          await performVoucherOutput({ bookingId: saved._id, type: options.voucherDocumentAction, targetWindow: options.targetWindow });
+          await performVoucherOutput({ bookingId: saved._id, type: options.voucherDocumentAction, kind: options.voucherKind, targetWindow: options.targetWindow });
         } catch (error) {
           showWarning(error.message || t('travel.voucher.loadFailed'));
         }
@@ -4827,7 +4857,7 @@ const TravelBookingFormPage = () => {
             </p>
           </div>
 
-          {!accountingLocked && (
+          {canAppendBookingEntries && (
             <button
               type="button"
               onClick={() => addMultiCitySector(itemIndex)}
@@ -4856,7 +4886,7 @@ const TravelBookingFormPage = () => {
           );
 
           return (
-            <section key={sectorKey} className="overflow-visible rounded-xl border border-slate-200 bg-white shadow-sm">
+            <section key={sectorKey} id={`travel-sector-${itemIndex}-${sectorIndex}`} tabIndex={-1} className="scroll-mt-24 overflow-visible rounded-xl border border-slate-200 bg-white shadow-sm">
               <header className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-cyan-600 text-xs font-black text-white">
@@ -4976,6 +5006,12 @@ const TravelBookingFormPage = () => {
             </section>
           );
         })}
+
+        {canAppendBookingEntries && (
+          <TravelActionButton icon={FaPlus} variant="secondary" onClick={() => addMultiCitySector(itemIndex)}>
+            {t('travel.ops.addSector')}
+          </TravelActionButton>
+        )}
 
         {sectors.length === 0 && (
           <p className="rounded-lg border border-dashed border-cyan-200 p-4 text-center text-xs font-semibold text-slate-500">
@@ -6407,7 +6443,33 @@ const TravelBookingFormPage = () => {
     );
   };
 
+  const getFlightDateIssues = (item) => {
+    if (!['air_ticket', 'umrah_package'].includes(item.itemType)) return [];
+    const ticket = item.ticketDetails || {};
+    const earlierArrival = (departure, arrival) => Boolean(departure && arrival && Date.parse(arrival) < Date.parse(departure));
+    const issueFor = (flight, label) => {
+      if (!flight) return [];
+      const outbound = earlierArrival(flight.departureDateTime, flight.arrivalDateTime);
+      const returning = earlierArrival(flight.returnDateTime, flight.returnArrivalDateTime);
+      return outbound || returning ? [label] : [];
+    };
+    if (item.umrahDetails?.packageMode === 'custom_component_package') {
+      return (item.umrahDetails.components || []).flatMap((component, index) =>
+        component.componentType === 'air_ticket'
+          ? issueFor(component.operations, `${t('travel.booking.fields.component')} ${index + 1}`) : []);
+    }
+    if (ticket.journeyType === 'multi_city' && ticket.sectors?.length) {
+      return ticket.sectors.flatMap((sector, index) => issueFor(sector, `${t('travel.ops.sectorOf')} ${index + 1}`));
+    }
+    return [
+      ...issueFor(ticket, t('travel.ops.flightDetails')),
+      ...(ticket.passengerTickets || []).flatMap((passenger, index) =>
+        issueFor(passenger, passenger.passengerName || `${t('travel.ops.passengerTicketDetails')} ${index + 1}`)),
+    ];
+  };
+
   const renderInvoiceRow = (item, index) => {
+    const flightDateIssues = getFlightDateIssues(item);
     const useComponents =
       item.itemType === 'umrah_package' &&
       item.umrahDetails?.packageMode === 'custom_component_package';
@@ -6419,7 +6481,7 @@ const TravelBookingFormPage = () => {
       <div
         id={`travel-booking-item-${index}`}
         key={item._id || item.uiKey || index}
-        className="relative overflow-visible rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-cyan-200 hover:shadow-md"
+        className="relative scroll-mt-24 overflow-visible rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-cyan-200 hover:shadow-md"
       >
         <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-cyan-50/50 px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -6462,6 +6524,11 @@ const TravelBookingFormPage = () => {
         </div>
 
         <div className="p-3">
+          {flightDateIssues.length > 0 && (
+            <p role="status" className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-100">
+              {t('travel.ops.arrivalBeforeDeparture')} {flightDateIssues.join(', ')}
+            </p>
+          )}
           <div
             className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
               showServiceAndTitle
@@ -6477,6 +6544,7 @@ const TravelBookingFormPage = () => {
               <FieldLabel>{t('travel.booking.fields.bookingItem')}</FieldLabel>
 
               <select
+                data-booking-item-type
                 value={item.itemType || 'service'}
                 disabled={accountingLocked}
                 onChange={(event) => updateItemField(index, 'itemType', event.target.value)}
@@ -6632,7 +6700,7 @@ const TravelBookingFormPage = () => {
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4" role="dialog"
           aria-modal="true" aria-labelledby="voucher-action-title">
           <div className="w-full max-w-lg rounded-xl border border-teal-200 bg-white p-4 shadow-xl dark:border-teal-800 dark:bg-slate-900">
-            <h2 id="voucher-action-title" className="text-lg font-bold">{t('travel.voucher.' + voucherPrompt)}</h2>
+            <h2 id="voucher-action-title" className="text-lg font-bold">{t('travel.voucher.' + voucherPrompt.type)}</h2>
             <p className="my-3 text-sm text-slate-700 dark:text-slate-200">
               {t(hasEligibleSavedVoucherBooking ? 'travel.voucher.chooseSavedInvoice' : 'travel.voucher.confirmInvoiceFirst')}
             </p>
@@ -6914,7 +6982,7 @@ const TravelBookingFormPage = () => {
                 <span>Service / Custom Title</span>
               </label>
 
-              {!accountingLocked && (
+              {canAppendBookingEntries && (
                 <button
                   type="button"
                   onClick={() => addBookingItem('service')}
@@ -6948,6 +7016,11 @@ const TravelBookingFormPage = () => {
 
           <div className={`${sectionBodyClasses} space-y-3`}>
             {(formState.bookingItems || []).map(renderInvoiceRow)}
+            {canAppendBookingEntries && (
+              <TravelActionButton icon={FaPlus} variant="secondary" onClick={() => addBookingItem('service')}>
+                {t('travel.booking.actions.addService')}
+              </TravelActionButton>
+            )}
           </div>
         </section>
 
@@ -7452,6 +7525,8 @@ const TravelBookingFormPage = () => {
                 </div>
               )}
 
+              <InvoicePriceModeSelect value={invoicePriceMode} onChange={setInvoicePriceMode}
+                disabled={loading || saving || documentActionLoading} />
               <TravelBookingDocumentButtons
                 disabled={
                   saving ||
@@ -7463,6 +7538,14 @@ const TravelBookingFormPage = () => {
                 onPdf={() => handleDocumentRequest(TRAVEL_DOCUMENT_ACTIONS.PDF)}
               />
             </div>
+            {!loading && formState.bookingItems.length > 0 && (
+              <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+                <UmrahVoucherActions kind="general" bookingId={id} bookingStatus={formState.status}
+                  getPreviewData={canSaveDocumentVersion ? () => getVoucherPreviewData('general') : undefined}
+                  canOutput={canViewVoucher && (hasEligibleSavedVoucherBooking || canSaveForVoucher)}
+                  disabled={saving || voucherOutputLoading} onOutput={requestVoucherOutput} />
+              </div>
+            )}
             {!loading && hasUmrahItems && (
               <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">
                 <UmrahVoucherActions key={id || 'new-voucher'} bookingId={id} bookingStatus={formState.status}

@@ -12,7 +12,6 @@ const businessDate = value => {
 
 const snapshots = new Map();
 const pending = new Map();
-const lifetime = 10 * 60 * 1000;
 let session = '';
 let generation = 0;
 
@@ -24,7 +23,7 @@ export function clearTradingLedgerCache() {
 }
 
 export function ledgerSession() {
-  const identity = JSON.stringify(['token', 'userId', 'user', 'mode'].map(key => localStorage.getItem(key)));
+  const identity = JSON.stringify(['token', 'userId', 'businessOwnerId', 'user', 'mode'].map(key => localStorage.getItem(key)));
   if (identity !== session) {
     clearTradingLedgerCache();
     session = identity;
@@ -37,14 +36,31 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', clearTradingLedgerCache);
 }
 
+function discardUnauthorized(key, error) {
+  const status = error.response?.status;
+  if (status === 401 || status === 403) clearTradingLedgerCache();
+  if (status === 404) snapshots.delete(key);
+}
+
+const maxSnapshotBytes = 8 * 1024 * 1024;
+const estimateBytes = (value) => {
+  if (typeof value === 'string') return value.length * 2;
+  if (!value || typeof value !== 'object') return 8;
+  return Object.values(value).reduce((bytes, entry) => bytes + estimateBytes(entry) + 8, 24);
+};
+
 function remember(key, value) {
   snapshots.delete(key);
   if (value.weight > 24000) return;
-  snapshots.set(key, { ...value, expires: Date.now() + lifetime });
-  let available = 24000;
+  value.bytes ??= estimateBytes(value);
+  if (value.bytes > maxSnapshotBytes) return;
+  snapshots.set(key, value);
+  let availableRows = 24000;
+  let availableBytes = maxSnapshotBytes;
   for (const [id, snapshot] of Array.from(snapshots).reverse()) {
-    available -= snapshot.weight;
-    if (available < 0) snapshots.delete(id);
+    availableRows -= snapshot.weight;
+    availableBytes -= snapshot.bytes;
+    if (availableRows < 0 || availableBytes < 0) snapshots.delete(id);
   }
   while (snapshots.size > 12) snapshots.delete(snapshots.keys().next().value);
 }
@@ -69,9 +85,7 @@ export function loadTradingLedger(type, id, dates = false, asOfDate = '') {
   const current = ledgerSession();
   const key = JSON.stringify(['trading', type, id, dates, asOfDate]);
   if (pending.has(key)) return pending.get(key);
-  const snapshot = snapshots.get(key);
-  const previous = snapshot?.expires > Date.now() ? snapshot : null;
-  if (!previous) snapshots.delete(key);
+  const previous = snapshots.get(key);
   const path = dates ? 'bill-wise-aging/' + type : type + '-ledger';
   const task = axios.get(process.env.REACT_APP_API_BASE_URL + '/api/' + path + '/' + id, {
     headers: { Authorization: 'Bearer ' + localStorage.getItem('token') },
@@ -98,9 +112,7 @@ export function loadTradingLedger(type, id, dates = false, asOfDate = '') {
     remember(key, result);
     return result;
   }).catch(error => {
-    if (ledgerSession() === current && [401, 403, 404].includes(error.response?.status)) {
-      snapshots.clear();
-    }
+    if (ledgerSession() === current) discardUnauthorized(key, error);
     throw error;
   }).finally(() => {
     if (pending.get(key) === task) pending.delete(key);
@@ -111,14 +123,13 @@ export function loadTradingLedger(type, id, dates = false, asOfDate = '') {
 
 const accountPrefix = '["accounts",';
 const accountKey = (path, params) => JSON.stringify(['accounts', path, params]);
-const joinWindow = 3000;
+
 
 // Accounts use the same bounded memory, session isolation and revision checks as the ledgers above.
 // The cached copy is unverified until loadAccountData() confirms its revision.
 export function peekAccountData(path, params) {
   ledgerSession();
-  const snapshot = snapshots.get(accountKey(path, params));
-  return snapshot?.expires > Date.now() ? snapshot : null;
+  return snapshots.get(accountKey('/accounts' + path, params)) || null;
 }
 
 // After a local change an answer that is still on its way may be older than that change, so nobody may join it.
@@ -127,29 +138,74 @@ export function forgetPendingAccounts() {
 }
 
 export function loadAccountData(path, params) {
+  return loadVerifiedData('/accounts' + path, params);
+}
+
+export async function loadSupplierLedgerData(id, params) {
+  const { head, rows } = await loadVerifiedData('/supplier-ledger/' + id, params);
+  return head ? { ...head, ledger: rows } : rows[0];
+}
+
+export async function loadProfitSummaryData(params) {
+  const { rows } = await loadVerifiedData('/profit/summary', params);
+  return rows[0];
+}
+
+function loadVerifiedData(path, params) {
   const current = ledgerSession();
   const key = accountKey(path, params);
   const joined = pending.get(key);
-  if (joined && Date.now() - joined.startedAt < joinWindow) return joined;
-  const previous = peekAccountData(path, params);
-  const task = axios.get(process.env.REACT_APP_API_BASE_URL + '/api/accounts' + path, {
+  if (joined) return joined;
+  const previous = snapshots.get(key) || null;
+  const newerResult = () => {
+    const currentRequest = pending.get(key);
+    if (currentRequest === task) return null;
+    const verified = snapshots.get(key);
+    return currentRequest || (verified !== previous ? verified : null);
+  };
+  const task = axios.get(process.env.REACT_APP_API_BASE_URL + '/api' + path, {
     headers: { Authorization: 'Bearer ' + localStorage.getItem('token') },
     params: { ...params, compact: 1, revision: previous?.revision },
   }).then(({ data }) => {
     if (ledgerSession() !== current) throw new Error('ledger.unverified');
+    if (pending.get(key) !== task) return newerResult() || loadVerifiedData(path, params);
     // A server without revisions answers with the plain result, which is complete but not cacheable.
     if (!data?.revision) return { rows: Array.isArray(data) ? data : [data] };
-    let result = mergeLedger(previous, data);
-    if (data.head) result = { ...result, head: data.head };
+    const result = { ...mergeLedger(previous, data), ...(data.head ? { head: data.head } : {}) };
     remember(key, result);
     return result;
   }).catch(error => {
-    if (ledgerSession() === current && [401, 403, 404].includes(error.response?.status)) snapshots.clear();
+    if (ledgerSession() === current) {
+      if (pending.get(key) === task) discardUnauthorized(key, error);
+      else {
+        const currentResult = newerResult();
+        if (currentResult) return currentResult;
+      }
+    }
     throw error;
   }).finally(() => {
     if (pending.get(key) === task) pending.delete(key);
   });
-  task.startedAt = Date.now();
+  pending.set(key, task);
+  return task;
+}
+
+export function joinTradingRequest(domain, params, load) {
+  const current = ledgerSession();
+  const key = JSON.stringify([domain, Object.entries(params).sort(([left], [right]) => left.localeCompare(right))]);
+  if (pending.has(key)) return pending.get(key);
+  const task = Promise.resolve().then(() => {
+    if (ledgerSession() !== current) throw new Error('ledger.unverified');
+    return load();
+  }).then(result => {
+    if (ledgerSession() !== current) throw new Error('ledger.unverified');
+    return result;
+  }).catch(error => {
+    if (ledgerSession() === current) discardUnauthorized(key, error);
+    throw error;
+  }).finally(() => {
+    if (pending.get(key) === task) pending.delete(key);
+  });
   pending.set(key, task);
   return task;
 }

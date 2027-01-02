@@ -1,4 +1,5 @@
 const { sendLedger } = require("../services/tradingLedgerTransport");
+const { atSnapshot, withCounterpartySnapshot } = require("../services/tradingLedgerVerification");
 const mongoose = require("mongoose");
 const Party = require("../models/Party");
 const JournalEntry = require("../models/JournalEntry");
@@ -37,157 +38,160 @@ const getPartyLedger = async (req, res) => {
       return res.status(400).json({ message: "Invalid party ID" });
     }
 
-    const party = await Party.findOne(
-      applyModuleScopeFilter(
+    const read = async (proof) => {
+      const party = await atSnapshot(Party.findOne(
+        applyModuleScopeFilter(
+          {
+            _id: partyId,
+            userId,
+            isDeleted: false,
+          },
+          moduleScope,
+        ),
+      ).populate("account"), proof);
+
+      if (!party || !party.account) {
+        return res.status(404).json({ message: "Party not found" });
+      }
+
+      const accountId = party.account._id || party.account;
+      const accountObjectId = new mongoose.Types.ObjectId(accountId);
+
+      const matchFilter = applyPartyLedgerJournalScope(
         {
-          _id: partyId,
-          userId,
+          createdBy: userId,
           isDeleted: false,
+          sourceType: { $ne: "reversal" },
+          "lines.account": accountObjectId,
         },
         moduleScope,
-      ),
-    ).populate("account");
+      );
 
-    if (!party || !party.account) {
-      return res.status(404).json({ message: "Party not found" });
-    }
+      const ledgerDateRange = buildBusinessDateRange({
+        startDate,
+        endDate,
+      }).date;
 
-    const accountId = party.account._id || party.account;
-    const accountObjectId = new mongoose.Types.ObjectId(accountId);
+      if (ledgerDateRange) {
+        matchFilter.date = ledgerDateRange;
+      }
 
-    const matchFilter = applyPartyLedgerJournalScope(
-      {
-        createdBy: userId,
-        isDeleted: false,
-        sourceType: { $ne: "reversal" },
-        "lines.account": accountObjectId,
-      },
-      moduleScope,
-    );
+      let openingBalance = 0;
 
-    const ledgerDateRange = buildBusinessDateRange({
-      startDate,
-      endDate,
-    }).date;
+      if (startDate) {
+        const start = startOfBusinessDay(startDate);
 
-    if (ledgerDateRange) {
-      matchFilter.date = ledgerDateRange;
-    }
-
-    let openingBalance = 0;
-
-    if (startDate) {
-      const start = startOfBusinessDay(startDate);
-
-      const result = await JournalEntry.aggregate([
-        {
-          $match: applyPartyLedgerJournalScope(
-            {
-              createdBy: userId,
-              isDeleted: false,
-              sourceType: { $ne: "reversal" },
-              "lines.account": accountObjectId,
-              date: { $lt: start },
-            },
-            moduleScope,
-          ),
-        },
-        { $unwind: "$lines" },
-        {
-          $match: {
-            "lines.account": accountObjectId,
+        const result = await JournalEntry.aggregate([
+          {
+            $match: applyPartyLedgerJournalScope(
+              {
+                createdBy: userId,
+                isDeleted: false,
+                sourceType: { $ne: "reversal" },
+                "lines.account": accountObjectId,
+                date: { $lt: start },
+              },
+              moduleScope,
+            ),
           },
-        },
-        {
-          $group: {
-            _id: null,
-            balance: {
-              $sum: {
-                $cond: [
-                  { $eq: ["$lines.type", "debit"] },
-                  "$lines.amount",
-                  { $multiply: ["$lines.amount", -1] },
-                ],
+          { $unwind: "$lines" },
+          {
+            $match: {
+              "lines.account": accountObjectId,
+            },
+          },
+          {
+            $group: {
+              _id: null,
+              balance: {
+                $sum: {
+                  $cond: [
+                    { $eq: ["$lines.type", "debit"] },
+                    "$lines.amount",
+                    { $multiply: ["$lines.amount", -1] },
+                  ],
+                },
               },
             },
           },
-        },
-      ]);
+        ]);
 
-      openingBalance = result[0]?.balance || 0;
-    }
-
-    const entries = await JournalEntry.find(matchFilter)
-      .select(
-        "date time billNo description sourceType originModule moduleScope lines.account lines.amount lines.type lines.paymentType paymentType attachmentUrl attachmentType invoiceId invoiceModel isReversed isReversal referenceId partyId customerId supplierId",
-      )
-      .sort({ date: 1, time: 1, createdAt: 1, ...(moduleScope === MODULE_SCOPES.TRADING ? { _id: 1 } : {}) })
-      .lean();
-
-    let balance = openingBalance;
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    const ledger = [];
-
-    for (const entry of entries) {
-      for (const line of entry.lines || []) {
-        if (line.account?.toString() !== accountId.toString()) continue;
-
-        const debit = line.type === "debit" ? Number(line.amount || 0) : 0;
-        const credit = line.type === "credit" ? Number(line.amount || 0) : 0;
-
-        balance += debit - credit;
-        totalDebit += debit;
-        totalCredit += credit;
-
-        ledger.push({
-          _id: entry._id,
-          date: entry.date,
-          time: entry.time || "",
-          billNo: entry.billNo || "",
-          description: entry.description || "",
-          sourceType: entry.sourceType || "",
-          originModule: entry.originModule || "",
-          sourceLabel: getPartySourceLabel(entry),
-          debit,
-          credit,
-          balance: Number(balance.toFixed(2)),
-          runningBalance: Number(balance.toFixed(2)),
-          paymentType: line.paymentType || entry.paymentType || "-",
-          attachmentUrl: entry.attachmentUrl || "",
-          attachmentType: entry.attachmentType || "",
-          invoiceId: entry.invoiceId || null,
-          invoiceModel: entry.invoiceModel || null,
-          ...(entry.isReversed || entry.isReversal || (entry.moduleScope && entry.moduleScope !== "trading") ? { refundBlocked: true } : {}),
-          referenceId: entry.referenceId || null,
-          moduleScope: entry.moduleScope || moduleScope,
-          partyId: entry.partyId || party._id,
-          customerId: entry.customerId || null,
-          supplierId: entry.supplierId || null,
-        });
+        openingBalance = result[0]?.balance || 0;
       }
-    }
 
-    if (compact) return await sendLedger(req, res, "party", party, ledger);
-    return res.json({
-      partyId: party._id,
-      partyName: party.name,
-      partyPhone: party.phone || "",
-      role: party.role,
-      moduleScope,
+      const entries = await atSnapshot(JournalEntry.find(matchFilter)
+        .select(
+          "date time billNo description sourceType originModule moduleScope lines.account lines.amount lines.type lines.paymentType paymentType attachmentUrl attachmentType invoiceId invoiceModel isReversed isReversal referenceId partyId customerId supplierId",
+        )
+        .sort({ date: 1, time: 1, createdAt: 1, ...(moduleScope === MODULE_SCOPES.TRADING ? { _id: 1 } : {}) })
+        .lean(), proof);
 
-      isActive: party.isActive,
-      isDeleted: party.isDeleted,
-      hiddenReason: party.hiddenReason || null,
+      let balance = openingBalance;
+      let totalDebit = 0;
+      let totalCredit = 0;
 
-      accountId,
-      openingBalance: Number(openingBalance.toFixed(2)),
-      totalDebit: Number(totalDebit.toFixed(2)),
-      totalCredit: Number(totalCredit.toFixed(2)),
-      closingBalance: Number(balance.toFixed(2)),
-      ledger,
-    });
+      const ledger = [];
+
+      for (const entry of entries) {
+        for (const line of entry.lines || []) {
+          if (line.account?.toString() !== accountId.toString()) continue;
+
+          const debit = line.type === "debit" ? Number(line.amount || 0) : 0;
+          const credit = line.type === "credit" ? Number(line.amount || 0) : 0;
+
+          balance += debit - credit;
+          totalDebit += debit;
+          totalCredit += credit;
+
+          ledger.push({
+            _id: entry._id,
+            date: entry.date,
+            time: entry.time || "",
+            billNo: entry.billNo || "",
+            description: entry.description || "",
+            sourceType: entry.sourceType || "",
+            originModule: entry.originModule || "",
+            sourceLabel: getPartySourceLabel(entry),
+            debit,
+            credit,
+            balance: Number(balance.toFixed(2)),
+            runningBalance: Number(balance.toFixed(2)),
+            paymentType: line.paymentType || entry.paymentType || "-",
+            attachmentUrl: entry.attachmentUrl || "",
+            attachmentType: entry.attachmentType || "",
+            invoiceId: entry.invoiceId || null,
+            invoiceModel: entry.invoiceModel || null,
+            ...(entry.isReversed || entry.isReversal || (entry.moduleScope && entry.moduleScope !== "trading") ? { refundBlocked: true } : {}),
+            referenceId: entry.referenceId || null,
+            moduleScope: entry.moduleScope || moduleScope,
+            partyId: entry.partyId || party._id,
+            customerId: entry.customerId || null,
+            supplierId: entry.supplierId || null,
+          });
+        }
+      }
+
+      if (compact) return await sendLedger(req, res, "party", ledger, proof);
+      return res.json({
+        partyId: party._id,
+        partyName: party.name,
+        partyPhone: party.phone || "",
+        role: party.role,
+        moduleScope,
+
+        isActive: party.isActive,
+        isDeleted: party.isDeleted,
+        hiddenReason: party.hiddenReason || null,
+
+        accountId,
+        openingBalance: Number(openingBalance.toFixed(2)),
+        totalDebit: Number(totalDebit.toFixed(2)),
+        totalCredit: Number(totalCredit.toFixed(2)),
+        closingBalance: Number(balance.toFixed(2)),
+        ledger,
+      });
+    };
+    return compact ? await withCounterpartySnapshot(req, res, "party", [Party], read) : await read();
   } catch (err) {
     console.error("❌ Party Ledger Error:", err);
     if (err.status) return res.status(err.status).json({ message: err.message });

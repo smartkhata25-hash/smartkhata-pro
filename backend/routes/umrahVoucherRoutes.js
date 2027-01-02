@@ -11,9 +11,12 @@ const { MODULE_SCOPES, applySupplierModuleScopeFilter } = require("../utils/modu
 const TravelBooking = require("../models/TravelBooking");
 const Supplier = require("../models/Supplier");
 const Voucher = require("../models/UmrahVoucher");
+const GeneralTravelVoucher = require("../models/GeneralTravelVoucher");
+const { buildGeneralVoucherSnapshot } = require("../services/travel/travelPrintBuilder");
+const { renderTravelInvoiceHtml } = require("../templates/travelInvoiceTemplate");
 const Profiles = require("../models/UmrahVoucherProfile");
 const { populateBooking, getUserId } = require("../services/travel/travelBookingService");
-const { resolveTravelBranding, OUTPUT_TYPES } = require("../services/travel/travelBrandingService");
+const { resolveTravelBranding, resolvePremiumTravelBranding, OUTPUT_TYPES } = require("../services/travel/travelBrandingService");
 const { normalizeVoucherSettings, objectId, badRequest } = require("../services/travel/umrahVoucherFields");
 const { buildVoucherSnapshot, renderVoucher, escape } = require("../services/travel/umrahVoucherDocument");
 const { refreshVoucherMovements } = require("../services/travel/umrahVoucherTransport");
@@ -29,18 +32,20 @@ try { qrEncoder = require("qrcode"); } catch (error) {
 const digest = (token) => createHash("sha256").update(token).digest("hex");
 const documentTypes = new Set(["preview", "print", "pdf"]);
 const eligibleStatuses = new Set(["confirmed", "processing", "completed"]);
-const missing = () => Object.assign(new Error("Voucher or Umrah booking not found"), { statusCode: 404 });
+const missing = () => Object.assign(new Error("Voucher or booking not found"), { statusCode: 404 });
 const conflict = (message) => Object.assign(new Error(message), { statusCode: 409 });
 const handle = (work) => async (req, res) => {
   res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
   try { await work(req, res); } catch (error) {
-    if (!error.statusCode) console.error("Umrah voucher request failed:", error.name, error.code);
-    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : "Umrah voucher request failed." });
+    const label = req.query.kind === "general" ? "Travel voucher" : "Umrah voucher";
+    if (!error.statusCode) console.error(`${label} request failed:`, error.name, error.code);
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : `${label} request failed.` });
   }
 };
 
 const projection = "number revision issuedAt revokedAt";
-const latestVoucher = (bookingId, userId) => Voucher.findOne({ bookingId, userId }).sort({ revision: -1 });
+const voucherModel = (req) => req.query.kind === "general" ? GeneralTravelVoucher : Voucher;
+const latestVoucher = (bookingId, userId, model = Voucher) => model.findOne({ bookingId, userId }).sort({ revision: -1 });
 const bookingDisabled = (booking) => !booking || booking.isDeleted || booking.isActive === false ||
   booking.isVoided || booking.status === "cancelled";
 const voucherStatus = (voucher, latest, booking) => {
@@ -125,17 +130,50 @@ const flightAirportPaths = flightPaths.flatMap((prefix) => ["originAirportId", "
   .filter((field) => !prefix.endsWith(".sectors") || !field.startsWith("return"))
   .map((field) => prefix + "." + field));
 
+const voucherDisplayPaths = {
+  travelers: "fullName passportNumber mobile",
+  "bookingItems.travelerIds": "fullName passportNumber",
+  "bookingItems.umrahDetails.groupLeaderId": "fullName",
+  "bookingItems.umrahDetails.hotelStays.hotelId": "name city",
+  "bookingItems.umrahDetails.components.hotelId": "name city",
+};
+const generalDisplayPaths = {
+  "bookingItems.hotelDetails.hotelId": "name city",
+  "bookingItems.umrahDetails.makkahHotelId": "name city",
+  "bookingItems.umrahDetails.madinahHotelId": "name city",
+  "bookingItems.umrahDetails.components.serviceId": "name",
+  "bookingItems.ticketDetails.passengerTickets.travelerId": "fullName passportNumber",
+  "bookingItems.visaDetails.travelerId": "fullName passportNumber",
+  "bookingItems.visaDetails.travelerVisas.travelerId": "fullName passportNumber",
+  "bookingItems.serviceId": "name",
+};
+const voucherDisplayPopulate = (userId, general) => {
+  const paths = { ...voucherDisplayPaths, ...(general ? generalDisplayPaths : {}) };
+  for (const path of flightAirportPaths) paths[path] = "name iataCode icaoCode city country countryCode";
+  for (const prefix of flightPaths) {
+    paths[prefix + ".airlineId"] = "name iataCode";
+    if (!prefix.endsWith(".sectors")) paths[prefix + ".returnAirlineId"] = "name iataCode";
+  }
+  return Object.entries(paths).map(([path, select]) => ({
+    path, select, match: { userId, isDeleted: { $ne: true } }, strictPopulate: false,
+  }));
+};
+
 const readBooking = async (req, populated = false) => {
   const bookingId = objectId(req.params.id, "booking ID");
   const userId = getUserId(req);
-  const query = TravelBooking.findOne({ _id: bookingId, userId, "bookingItems.itemType": "umrah_package" });
-  const booking = await (populated
-    ? populateBooking(query).populate(flightAirportPaths.map((path) => ({
-      path, select: "name iataCode icaoCode city country countryCode", match: { userId },
-    })))
-    : query.select("status isDeleted isActive isVoided")).lean();
+  const model = voucherModel(req);
+  const query = TravelBooking.findOne({ _id: bookingId, userId, ...(model === GeneralTravelVoucher
+    ? { "bookingItems.0": { $exists: true } }
+    : { "bookingItems.itemType": "umrah_package" }) });
+  if (!populated) query.select("status isDeleted isActive isVoided");
+  else if (model === GeneralTravelVoucher) query.populate(voucherDisplayPopulate(userId, true));
+  else populateBooking(query).populate(flightAirportPaths.map((path) => ({
+    path, select: "name iataCode icaoCode city country countryCode", match: { userId },
+  })));
+  const booking = await query.lean();
   if (!booking) throw missing();
-  return { booking, bookingId, userId };
+  return { booking, bookingId, userId, model };
 };
 
 const bookingView = requirePermission("travel.bookings.view");
@@ -155,7 +193,22 @@ const voucherDefaults = (profiles) => (details, item, custom) => {
 const voucherPresentation = (userId) => Promise.all([
   resolveTravelBranding({ userId, outputType: OUTPUT_TYPES.PREVIEW, requireLogo: false }), Profiles.findById(userId).lean(),
 ]);
-const sendPreview = async (res, booking, userId) => {
+const generalBranding = (userId, documentType) => resolvePremiumTravelBranding({
+  userId, voucher: true, outputType: documentType === "pdf" ? OUTPUT_TYPES.PDF
+    : documentType === "print" ? OUTPUT_TYPES.PRINT : OUTPUT_TYPES.PREVIEW,
+});
+
+const renderGeneralVoucher = (voucher, status, branding) => renderTravelInvoiceHtml({
+  ...voucher.snapshot,
+  header: { ...voucher.snapshot.header, logoUrl: branding.logoUrl },
+  documentInfo: { ...voucher.snapshot.documentInfo, issuedAt: voucher.issuedAt, status },
+}, { voucher: true });
+
+const sendPreview = async (res, booking, userId, model) => {
+  if (model === GeneralTravelVoucher) {
+    const { branding } = await generalBranding(userId, "preview");
+    return res.type("html").send(renderGeneralVoucher({ snapshot: buildGeneralVoucherSnapshot(booking, branding) }, "Preview", branding));
+  }
   const [{ branding }, profiles] = await voucherPresentation(userId);
   res.type("html").send(renderVoucher({
     snapshot: buildVoucherSnapshot(booking, branding, voucherDefaults(profiles)),
@@ -165,90 +218,97 @@ const sendPreview = async (res, booking, userId) => {
 router.post("/preview", draftPreview, handle(async (req, res) => {
   const userId = getUserId(req);
   const input = req.body;
-  if (!Array.isArray(input?.bookingItems) || !input.bookingItems.some((item) => item?.itemType === "umrah_package")) {
-    throw badRequest("Add an Umrah package before previewing its voucher.");
+  const model = voucherModel(req);
+  const general = model === GeneralTravelVoucher;
+  if (!Array.isArray(input?.bookingItems) || !input.bookingItems.some((item) => general ? item?.itemType : item?.itemType === "umrah_package")) {
+    throw badRequest(general ? "Add a service before previewing the Travel Voucher." : "Add an Umrah package before previewing its voucher.");
   }
   // Draft datetime fields are local business times. Preserve the time shown on the form.
   const timeFields = ["departureDateTime", "arrivalDateTime", "returnDateTime", "returnArrivalDateTime"];
-  for (const item of input.bookingItems.filter((entry) => entry?.itemType === "umrah_package")) {
+  const applyBusinessTimes = (record, fields) => {
+    for (const field of fields) {
+      const local = typeof record[field] === "string" && /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?$/.exec(record[field]);
+      if (local) record[field] = parseBusinessDateTime(local[1], local[2]);
+    }
+  };
+  for (const item of input.bookingItems.filter((entry) => general ? entry?.itemType : entry?.itemType === "umrah_package")) {
     const ticket = item.ticketDetails || {};
     const components = Array.isArray(item.umrahDetails?.components) ? item.umrahDetails.components : [];
     const flights = [ticket, ...(Array.isArray(ticket.sectors) ? ticket.sectors : []),
       ...(Array.isArray(ticket.passengerTickets) ? ticket.passengerTickets : []),
       ...components.filter((row) => row?.componentType === "air_ticket").map((row) => row.operations)];
-    for (const flight of flights.filter(Boolean)) {
-      for (const field of timeFields) {
-        const local = typeof flight[field] === "string" && /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?$/.exec(flight[field]);
-        if (local) flight[field] = parseBusinessDateTime(local[1], local[2]);
+    for (const flight of flights.filter(Boolean)) applyBusinessTimes(flight, timeFields);
+    if (general) {
+      for (const record of [item.transportDetails, item.appointmentDetails,
+        ...components.filter((row) => row && row.componentType !== "air_ticket").map((row) => row.operations)].filter(Boolean)) {
+        applyBusinessTimes(record, ["dateTime"]);
       }
     }
   }
   // Cast references from the draft, then load only tenant-owned voucher display fields.
-  const booking = new TravelBooking({ travelers: input.travelers, bookingItems: input.bookingItems });
-  const match = { userId, isDeleted: { $ne: true } };
-  const paths = {
-    travelers: "fullName passportNumber",
-    "bookingItems.travelerIds": "fullName passportNumber",
-    "bookingItems.umrahDetails.groupLeaderId": "fullName",
-    "bookingItems.umrahDetails.hotelStays.hotelId": "name",
-    "bookingItems.umrahDetails.components.hotelId": "name",
-  };
-  for (const prefix of flightPaths) {
-    for (const field of ["airlineId", "returnAirlineId", "originAirportId", "destinationAirportId", "returnOriginAirportId", "returnDestinationAirportId"]) {
-      if (prefix.endsWith(".sectors") && field.startsWith("return")) continue;
-      paths[prefix + "." + field] = "name iataCode city country countryCode";
-    }
-  }
-  await booking.populate(Object.entries(paths).map(([path, select]) => ({ path, select, match, strictPopulate: false })));
-  await sendPreview(res, booking.toObject(), userId);
+  const booking = new TravelBooking({
+    travelers: input.travelers, bookingItems: input.bookingItems,
+    ...(general ? { invoiceDate: input.invoiceDate } : {}),
+  });
+  await booking.populate(voucherDisplayPopulate(userId, general));
+  const preview = booking.toObject();
+  if (general && typeof input.notes === "string") preview.notes = input.notes;
+  await sendPreview(res, preview, userId, model);
 }));
 
 router.get("/bookings/:id", bookingView, handle(async (req, res) => {
-  const { booking, bookingId, userId } = await readBooking(req);
-  const revisions = await Voucher.find({ bookingId, userId }).sort({ revision: -1 }).select(projection).lean();
+  const { booking, bookingId, userId, model } = await readBooking(req);
+  const revisions = await model.find({ bookingId, userId }).sort({ revision: -1 }).select(projection).lean();
   res.json({ canIssue: !bookingDisabled(booking) && eligibleStatuses.has(booking.status),
-    qrAvailable: Boolean(qrUrl("preview")), revisions: revisions.map((voucher) => ({
+    qrAvailable: model === Voucher && Boolean(qrUrl("preview")), revisions: revisions.map((voucher) => ({
       number: voucher.number, revision: voucher.revision, issuedAt: voucher.issuedAt,
       status: voucherStatus(voucher, revisions[0], booking),
     })) });
 }));
 
-const requireEligible = (booking) => {
+const requireEligible = (booking, model) => {
   if (bookingDisabled(booking) || !eligibleStatuses.has(booking.status)) {
-    throw badRequest("Only confirmed, processing or completed Umrah bookings can issue a voucher.");
+    throw badRequest(model === GeneralTravelVoucher
+      ? "Only confirmed, processing or completed bookings can issue a Travel Voucher."
+      : "Only confirmed, processing or completed Umrah bookings can issue a voucher.");
   }
 };
 
-const currentSnapshot = async (booking, userId) => {
+const currentSnapshot = async (booking, userId, model, generalOutputBranding) => {
+  if (model === GeneralTravelVoucher) {
+    const identity = generalOutputBranding || (await generalBranding(userId, "preview")).branding;
+    return JSON.parse(JSON.stringify(buildGeneralVoucherSnapshot(booking, identity)));
+  }
   const [[{ branding }, profiles]] = await Promise.all([
     voucherPresentation(userId), refreshVoucherMovements(booking, userId),
   ]);
   return JSON.parse(JSON.stringify(buildVoucherSnapshot(booking, branding, voucherDefaults(profiles))));
 };
 
-const createRevision = (bookingId, userId, latest, snapshot) => {
+const createRevision = (bookingId, userId, latest, snapshot, model) => {
   const issuedAt = new Date();
-  const number = latest?.number || `UMR-${issuedAt.getUTCFullYear()}-${randomBytes(8).toString("hex").toUpperCase()}`;
+  const prefix = model === GeneralTravelVoucher ? "TRV" : "UMR";
+  const number = latest?.number || `${prefix}-${issuedAt.getUTCFullYear()}-${randomBytes(8).toString("hex").toUpperCase()}`;
   const revision = (latest?.revision || 0) + 1;
   const token = randomBytes(32).toString("base64url");
-  return Voucher.create({
+  return model.create({
     _id: `${bookingId}:${revision}`, bookingId, userId, number, revision, issuedAt, token, tokenDigest: digest(token), snapshot,
   });
 };
 
 router.post("/bookings/:id", bookingEdit, handle(async (req, res) => {
-  const { booking, bookingId, userId } = await readBooking(req, true);
-  requireEligible(booking);
-  const latest = await latestVoucher(bookingId, userId).select(projection).lean();
+  const { booking, bookingId, userId, model } = await readBooking(req, true);
+  requireEligible(booking, model);
+  const latest = await latestVoucher(bookingId, userId, model).select(projection).lean();
   if (latest && req.body?.expectedRevision === undefined) {
     return res.json({ number: latest.number, revision: latest.revision });
   }
   if (req.body?.expectedRevision !== undefined && req.body.expectedRevision !== (latest?.revision || 0)) {
     throw Object.assign(new Error("Voucher has changed. Refresh before issuing a revision."), { statusCode: 409 });
   }
-  const snapshot = await currentSnapshot(booking, userId);
+  const snapshot = await currentSnapshot(booking, userId, model);
   try {
-    const { number, revision } = await createRevision(bookingId, userId, latest, snapshot);
+    const { number, revision } = await createRevision(bookingId, userId, latest, snapshot, model);
     res.status(201).json({ number, revision });
   } catch (error) {
     if (error.code === 11000) throw Object.assign(new Error("A voucher revision was issued concurrently. Refresh the voucher list."), { statusCode: 409 });
@@ -257,15 +317,15 @@ router.post("/bookings/:id", bookingEdit, handle(async (req, res) => {
 }));
 
 router.post("/bookings/:id/revoke", bookingEdit, handle(async (req, res) => {
-  const { bookingId, userId } = await readBooking(req);
-  const latest = await latestVoucher(bookingId, userId).select(projection).lean();
+  const { bookingId, userId, model } = await readBooking(req);
+  const latest = await latestVoucher(bookingId, userId, model).select(projection).lean();
   if (!latest || latest.revision !== req.body?.revision) throw missing();
-  await Voucher.updateOne({ _id: latest._id, bookingId, userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await model.updateOne({ _id: latest._id, bookingId, userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
   res.json({ status: "Revoked" });
 }));
 
-const sendDocument = async (res, documentType, voucher, status) => {
-  const html = renderVoucher(voucher, status);
+const sendDocument = async (res, documentType, voucher, status, branding) => {
+  const html = branding ? renderGeneralVoucher(voucher, status, branding) : renderVoucher(voucher, status);
   if (documentType !== "pdf") return res.type("html").send(html);
   let pdf;
   try {
@@ -274,10 +334,10 @@ const sendDocument = async (res, documentType, voucher, status) => {
     }));
     if (pdf.subarray(0, 5).toString() !== "%PDF-") throw new Error("Voucher renderer did not return PDF bytes");
   } catch (error) {
-    console.error("Umrah voucher PDF generation failed:", error.name, error.code);
+    console.error("Travel voucher PDF generation failed:", error.name, error.code);
     throw Object.assign(new Error("The voucher PDF could not be generated. Try again or use Print Voucher."), { statusCode: 502 });
   }
-  const filename = `Umrah-Voucher-${String(voucher.number).replace(/[^a-z0-9._-]/gi, "-")}.pdf`;
+  const filename = `${branding ? "Travel" : "Umrah"}-Voucher-${String(voucher.number).replace(/[^a-z0-9._-]/gi, "-")}.pdf`;
   return res.set({
     "Content-Disposition": `attachment; filename="${filename}"`,
     "Access-Control-Expose-Headers": "Content-Disposition",
@@ -288,42 +348,44 @@ const sendDocument = async (res, documentType, voucher, status) => {
 router.post("/bookings/:id/:documentType", bookingView, handle(async (req, res) => {
   const { documentType } = req.params;
   if (!["pdf", "print"].includes(documentType)) throw missing();
-  const { booking, bookingId, userId } = await readBooking(req, true);
-  requireEligible(booking);
-  const latest = await latestVoucher(bookingId, userId).select("+token").lean();
+  const { booking, bookingId, userId, model } = await readBooking(req, true);
+  requireEligible(booking, model);
+  const latest = await latestVoucher(bookingId, userId, model).select("+token").lean();
   if (latest?.revokedAt) throw conflict("This voucher was revoked. Ask an authorized administrator to reissue it.");
-  const snapshot = await currentSnapshot(booking, userId);
+  const branding = model === GeneralTravelVoucher ? (await generalBranding(userId, documentType)).branding : null;
+  const snapshot = await currentSnapshot(booking, userId, model, branding);
   const matches = (voucher) => voucher && !voucher.revokedAt &&
     isDeepStrictEqual(JSON.parse(JSON.stringify(voucher.snapshot)), snapshot);
-  if (matches(latest)) return sendDocument(res, documentType, latest, "Issued");
+  if (matches(latest)) return sendDocument(res, documentType, latest, "Issued", branding);
   if (!canCreateRevision(req.user)) {
     throw Object.assign(new Error("Ask someone with invoice editing permission to prepare the current voucher."), { statusCode: 403 });
   }
   let voucher;
   try {
-    voucher = await createRevision(bookingId, userId, latest, snapshot);
+    voucher = await createRevision(bookingId, userId, latest, snapshot, model);
   } catch (error) {
     if (error.code !== 11000) throw error;
-    voucher = await latestVoucher(bookingId, userId).select("+token").lean();
+    voucher = await latestVoucher(bookingId, userId, model).select("+token").lean();
     if (!matches(voucher)) throw conflict("The voucher changed. Retry from the current saved invoice.");
   }
-  return sendDocument(res, documentType, voucher, "Issued");
+  return sendDocument(res, documentType, voucher, "Issued", branding);
 }));
 
 router.get("/bookings/:id/:documentType", bookingView, handle(async (req, res) => {
   const { documentType } = req.params;
   if (!documentTypes.has(documentType)) throw missing();
   if (documentType === "preview" && req.query.live === "1") {
-    const { booking, userId } = await readBooking(req, true);
-    return sendPreview(res, await refreshVoucherMovements(booking, userId), userId);
+    const { booking, userId, model } = await readBooking(req, true);
+    return sendPreview(res, model === Voucher ? await refreshVoucherMovements(booking, userId) : booking, userId, model);
   }
-  const { booking, bookingId, userId } = await readBooking(req);
-  const latest = await latestVoucher(bookingId, userId).select(projection).lean();
+  const { booking, bookingId, userId, model } = await readBooking(req);
+  const latest = await latestVoucher(bookingId, userId, model).select(projection).lean();
   const revision = req.query.revision === undefined ? latest?.revision : Number(req.query.revision);
   if (!Number.isSafeInteger(revision) || revision < 1) throw missing();
-  const voucher = await Voucher.findOne({ bookingId, userId, revision }).select("+token").lean();
+  const voucher = await model.findOne({ bookingId, userId, revision }).select("+token").lean();
   if (!voucher) throw missing();
-  return sendDocument(res, documentType, voucher, voucherStatus(voucher, latest, booking));
+  const branding = model === GeneralTravelVoucher ? (await generalBranding(userId, documentType)).branding : null;
+  return sendDocument(res, documentType, voucher, voucherStatus(voucher, latest, booking), branding);
 }));
 
 module.exports = router;

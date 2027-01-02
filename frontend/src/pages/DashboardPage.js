@@ -5,7 +5,7 @@ import { t } from '../i18n/i18n';
 import PermissionGuard from '../components/PermissionGuard';
 import { hasPermission } from '../utils/permissionHelper';
 import { getAccounts, getCashSummary } from '../services/accountService';
-import { getTradingDashboardAccountBalances } from '../utils/tradingDashboardAccountBalances';
+import { getDefaultTradingCashAccount, getTradingDashboardAccountBalances } from '../utils/tradingDashboardAccountBalances';
 import { localInvoiceOptions, useTradingLocal } from '../offline/tradingData';
 
 const getCardsSessionKey = () => {
@@ -70,10 +70,8 @@ const DashboardPage = () => {
         setCurrentAccountBalances(balances);
         return balances;
       }
-      const [cashSummary, accounts] = await Promise.all([
-        getCashSummary({ moduleScope: 'trading' }),
-        getAccounts({ moduleScope: 'trading', forceRefresh }),
-      ]);
+      const accounts = await getAccounts({ moduleScope: 'trading', forceRefresh });
+      const cashSummary = getDefaultTradingCashAccount(accounts) || await getCashSummary({ moduleScope: 'trading' });
       const balances = getTradingDashboardAccountBalances(cashSummary, accounts);
       setCurrentAccountBalances(balances);
       return balances;

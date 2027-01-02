@@ -200,6 +200,7 @@
   "travel.ops.passengerPnr": "Passenger PNR",
   "travel.ops.standalonePassengerType": "Passenger Type",
   "travel.ops.invalidFlightDate": "Enter a valid flight date and time.",
+  "travel.ops.arrivalBeforeDeparture": "Arrival is earlier than departure. Check the flight date and time for",
   "travel.ops.flightLocalTime": "Enter each flight time in the local time of its airport.",
   "travel.ops.standaloneVisa.visit": "Visit Visa",
   "travel.ops.standaloneVisa.business": "Business Visa",

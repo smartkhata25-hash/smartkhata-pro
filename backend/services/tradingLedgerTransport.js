@@ -11,10 +11,10 @@ function remember(key, hashes) {
   if (hashes.length > 100000) return;
   while (manifests.size >= 96 || fingerprints + hashes.length > 100000) {
     const oldest = manifests.keys().next().value;
-    fingerprints -= manifests.get(oldest).length;
+    fingerprints -= manifests.get(oldest).hashes.length;
     manifests.delete(oldest);
   }
-  manifests.set(key, hashes);
+  manifests.set(key, { hashes });
   fingerprints += hashes.length;
 }
 
@@ -35,9 +35,9 @@ function deltaPayload(rows, context, previous, head) {
   const hashes = rows.map(row => digest(JSON.stringify(row)));
   const meta = head === undefined ? {} : { head };
   const revision = digest(JSON.stringify(head === undefined ? [context, hashes] : [context, hashes, head]));
-  if (previous === revision) return { revision };
-  const prior = manifests.get(context + previous);
+  const prior = manifests.get(context + previous)?.hashes;
   if (!manifests.has(context + revision)) remember(context + revision, hashes);
+  if (previous === revision) return { revision };
   if (!prior) return { revision, ...meta, rows };
 
   // Splice the changed middle only. Balances are derived locally so a backdate does not
@@ -61,18 +61,44 @@ async function sendCompact(req, res, payload) {
   return res.type("application/json").send(json);
 }
 
-async function sendLedger(req, res, type, entity, ledger) {
+const counterpartyLedgerContext = (req, type) => digest(JSON.stringify([
+  "trading", type, req.params, req.user?.id, req.actorId, req.user?.accountRole,
+  req.user?.permissions, req.user?.billBookEnabled, req.headers?.authorization,
+  Object.entries(req.query).filter(([key]) => key !== "revision").sort(),
+]));
+
+async function sendLedger(req, res, type, ledger, proof) {
   if (req.user?.billBookEnabled) {
-    const refs = await require("./billBook").references(req.user.id, ledger);
+    const refs = await require("./billBook").references(req.user.id, ledger, proof);
     for (const row of ledger) {
       if (row.sourceType === "sale_invoice") row.billBookNo = refs.get(String(row.invoiceId));
     }
   }
-  const context = digest(JSON.stringify([req.user.id, req.actorId, req.user.permissions, req.headers.authorization,
-    "trading", type, entity._id, entity.account?._id || entity.account]));
+  const context = counterpartyLedgerContext(req, type);
   const result = ledgerPayload(ledger, context, req.query.revision);
+  rememberSnapshotProof(context, result.revision, proof && { database: proof.database, time: proof.time });
   if (req.user?.billBookEnabled) result.bookEnabled = true;
   return sendCompact(req, res, result);
 }
 
-module.exports = { deltaPayload, digest, ledgerPayload, sendCompact, sendLedger };
+function sendSupplierLedger(req, res, { ledger, ...head }, proof) {
+  const context = counterpartyLedgerContext(req, "supplier");
+  const data = deltaPayload(ledger, context, req.query.revision, head);
+  rememberSnapshotProof(context, data.revision, proof && { database: proof.database, time: proof.time });
+  return sendCompact(req, res, data);
+}
+
+const getSnapshotProof = (context, revision) => typeof revision === "string"
+  ? manifests.get(context + revision)?.proof : undefined;
+
+function rememberSnapshotProof(context, revision, proof) {
+  const manifest = manifests.get(context + revision);
+  if (!manifest || !proof) return;
+  // A slower response must not move the verification checkpoint backwards.
+  if (manifest.proof?.database === proof.database && manifest.proof.time.compare(proof.time) > 0) return;
+  manifest.proof = proof;
+  manifests.delete(context + revision);
+  manifests.set(context + revision, manifest);
+}
+
+module.exports = { counterpartyLedgerContext, deltaPayload, digest, ledgerPayload, sendCompact, sendLedger, sendSupplierLedger, getSnapshotProof, rememberSnapshotProof };

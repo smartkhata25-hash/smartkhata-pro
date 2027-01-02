@@ -223,6 +223,7 @@
   "travel.ops.passengerPnr": "مسافر کا پی این آر",
   "travel.ops.standalonePassengerType": "مسافر کی قسم",
   "travel.ops.invalidFlightDate": "پرواز کی درست تاریخ اور وقت درج کریں۔",
+  "travel.ops.arrivalBeforeDeparture": "آمد کا وقت روانگی سے پہلے ہے۔ ان پروازوں کی تاریخ اور وقت چیک کریں",
   "travel.ops.flightLocalTime": "پرواز کا وقت متعلقہ ایئرپورٹ کے مقامی وقت کے مطابق درج کریں۔",
   "travel.ops.standaloneVisa.visit": "وزٹ ویزا",
   "travel.ops.standaloneVisa.business": "بزنس ویزا",

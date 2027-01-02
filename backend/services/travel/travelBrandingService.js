@@ -67,6 +67,7 @@ const resolveTravelBranding = async ({
   printSetting,
   fileLoader = getFileBuffer,
   requireLogo = true,
+  allowInvalidLogoKey = false,
   isLogoEnabled = isLogoEnabledForOutput,
 }) => {
   const resolvedSetting = printSetting || (await loadTravelPrintSetting(userId));
@@ -76,9 +77,10 @@ const resolveTravelBranding = async ({
   let logoDataUrl = "";
 
   if (logoEnabled) {
-    assertUserOwnedLogoKey(header.logoKey, userId);
+    if (!allowInvalidLogoKey) assertUserOwnedLogoKey(header.logoKey, userId);
 
     try {
+      if (allowInvalidLogoKey) assertUserOwnedLogoKey(header.logoKey, userId);
       const file = await fileLoader(header.logoKey);
 
       if (!file.mimeType.startsWith("image/") || !file.buffer.length) {
@@ -128,7 +130,20 @@ const resolveTravelVoucherBranding = (options) =>
     isLogoEnabled: isVoucherLogoEnabled,
   });
 
+// These documents use the saved logo for PDF and the applicable paper setting for preview and print.
+const resolvePremiumTravelBranding = ({ voucher = false, ...options }) => resolveTravelBranding({
+  ...options,
+  requireLogo: false,
+  allowInvalidLogoKey: true,
+  isLogoEnabled: (header, output) => Boolean(header.logoKey) && (
+    output === OUTPUT_TYPES.PDF || (voucher
+      ? header.showLogoOnVoucherPrint === true
+      : isLogoEnabledForOutput(header, OUTPUT_TYPES.PRINT))
+  ),
+});
+
 module.exports = {
+  resolvePremiumTravelBranding,
   OUTPUT_TYPES,
   isLogoEnabledForOutput,
   isVoucherLogoEnabled,

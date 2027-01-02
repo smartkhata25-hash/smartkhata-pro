@@ -6,13 +6,15 @@ function readBookNumber(req) {
   return { billBookNo: value.trim() || undefined };
 }
 
-const references = async (owner, rows) => {
+const references = async (owner, rows, proof) => {
   const ids = rows.filter(row => row.sourceType === "sale_invoice" && !row.refundBlocked && /^[a-f0-9]{24}$/i.test(String(row.invoiceId)) &&
     (!row.invoiceModel || row.invoiceModel === "Invoice")).map(row => row.invoiceId);
   if (!ids.length) return new Map();
-  const docs = await require("../models/Invoice").find({
+  const query = require("../models/Invoice").find({
     createdBy: owner, _id: { $in: ids }, billBookNo: { $exists: true }, isDeleted: { $ne: true }, isOpening: { $ne: true },
   }).select("billBookNo").lean();
+  if (proof) query.session(proof.session).read("primary");
+  const docs = await query;
   return new Map(docs.map(doc => [String(doc._id), doc.billBookNo]));
 };
 
